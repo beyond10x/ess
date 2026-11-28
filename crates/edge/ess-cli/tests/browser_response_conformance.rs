@@ -2842,9 +2842,11 @@ commands:
             "player.js",
             "70d21a41663f11f5d3e2203ebb36731c1d9d79047bcdd14c203440a53b742834",
         ),
+        // The sha256 of `assets/coverage-admission.js`; 0.99.16 moved it from bc60b3cc… by
+        // admitting `ESS-SYNTH-026` (`NEWEST_GENERATED_REFUSAL` 26 and its suite/65 gate).
         (
             "admission.js",
-            "bc60b3cc8abd0ea5d066c9878a95574a267608b1e528ee2af919dc0a3070064d",
+            "08868e26e1320a6d0f038e4b6663ac62157b74cd9062ef4e71e9caaecd66d46b",
         ),
     ] {
         assert_eq!(

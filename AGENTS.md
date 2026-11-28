@@ -406,6 +406,15 @@ both on CI (PR 502), while every package-scoped run of the touched crates was gr
 in `ess-cli/src/git_checkout.rs` is compiled into `ess-xtask` through `#[path]` too, so it cannot
 use `ess_cli::…`.
 
+A new refusal code of a conformance catalogue (`ESS-SYNTH`, `ESS-AUTHOR`, `ESS-MUTATE`) moves two
+more: `cargo test -p ess-conformance --test diagnostic_catalogue`, which holds each catalogue to
+its last code, and `cargo test -p ess-cli --test browser_response_conformance
+legacy_replay_emitters_stay_separate_byte_stable_and_refusing`, which pins the sha256 of
+`assets/coverage-admission.js` and so moves with its `NEWEST_GENERATED_REFUSAL` or
+`NEWEST_AUTHORED_REFUSAL`. Run both with `coverage_refusal_catalogue`. 0.99.16 added
+`ESS-SYNTH-026`, passed every package-scoped run of `ess-conformance`, and failed its release gate
+on both.
+
 ## Agent plugin
 
 The ESS agent plugin lives in `beyond10x/agentplugins` (`plugins/ess/`), with every other Beyond10x

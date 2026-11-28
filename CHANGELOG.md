@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.99.17] — 2026-11-28
+
+0.99.16 was tagged and not published: its release gate failed on two tests that pin the synthesis refusal catalogue, not on a change of behaviour. 0.99.17 carries every change of the 0.99.16 and 0.99.15 sections below: a step whose guard compares a minted identity with a literal of the suite is refused as `ESS-SYNTH-026`, not `ESS-SYNTH-019`, and a coverage suite holding that code is written at `ess-conformance/65`.
+
+### Fixed
+
+- The test that holds the `ESS-SYNTH` catalogue to its last code counts to `ESS-SYNTH-026`, and the pinned digest of the browser coverage reader `admission.js` is the one `ESS-SYNTH-026` gives it. Neither changes what `ess` does; 0.99.16's release gate stopped on both.
+
 ## [0.99.16] — 2026-11-28
 
 0.99.15 was tagged and not published: its release gate failed. 0.99.16 carries every change of the 0.99.15 section below, with the refusal code changed as follows.
