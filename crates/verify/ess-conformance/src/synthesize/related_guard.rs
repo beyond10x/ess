@@ -3181,7 +3181,7 @@ fn beside_refusals(
         driver.effect,
         subject_fact::held_owners_key(ir),
         super::earlier_runs::captured(),
-        crate::witness::under_test_key(),
+        crate::witness::under_test_read_key(),
         open_key(),
         super::dropped_key(),
         super::threads::Context::current(),

@@ -43,7 +43,19 @@ struct Kept {
     ir: *const EssIr,
     rows: BTreeMap<Key, Entry>,
     own: BTreeMap<Key, OwnEntry>,
+    /// Where they are parked when the model is no longer remembered ([`Parked`]).
+    parked: Option<Rc<Parked>>,
 }
+
+/// The rows created for a model and its setup runs, parked with the memory [`super::made`] keeps
+/// for the model ([`super::made::kept`]) between two syntheses of it.
+///
+/// A model whose actors carry attributes is read once per caller assignment, and a reading is
+/// synthesized whole and again for each command focused on (`super::caller`). [`super::made`]
+/// keeps what a model made across those syntheses where the reading keeps the model; the rows
+/// created here were dropped with each synthesis and created again by the next one, under the same
+/// keys. Parked beside that memory, they last exactly as long as it does.
+type Parked = RefCell<Option<(BTreeMap<Key, Entry>, BTreeMap<Key, OwnEntry>)>>;
 
 /// One creation's result, and how many searches for a row beside it cut.
 #[derive(Clone)]
@@ -79,30 +91,46 @@ pub(super) struct Remembered {
 impl Drop for Remembered {
     fn drop(&mut self) {
         if self.pushed {
-            KEPT.with(|kept| {
-                kept.borrow_mut().pop();
-            });
+            let top = KEPT.with(|kept| kept.borrow_mut().pop());
+            if let Some(Kept {
+                rows,
+                own,
+                parked: Some(parked),
+                ..
+            }) = top
+            {
+                *parked.borrow_mut() = Some((rows, own));
+            }
         }
     }
 }
 
 /// Remembers the rows created for `ir` until the returned guard drops. A model already remembered
-/// innermost keeps its memory.
+/// innermost keeps its memory, and one [`super::made`] remembers innermost gets back the rows
+/// parked with that memory ([`Parked`]).
 pub(super) fn remember(ir: &EssIr) -> Remembered {
     let at = std::ptr::from_ref(ir);
-    let pushed = KEPT.with(|kept| {
-        let mut kept = kept.borrow_mut();
-        if kept.last().is_some_and(|top| std::ptr::eq(top.ir, at)) {
-            return false;
-        }
-        kept.push(Kept {
+    if KEPT.with(|kept| {
+        kept.borrow()
+            .last()
+            .is_some_and(|top| std::ptr::eq(top.ir, at))
+    }) {
+        return Remembered { pushed: false };
+    }
+    let parked = super::made::kept(ir, "created rows", || Parked::new(None));
+    let (rows, own) = parked
+        .as_ref()
+        .and_then(|parked| parked.borrow_mut().take())
+        .unwrap_or_default();
+    KEPT.with(|kept| {
+        kept.borrow_mut().push(Kept {
             ir: at,
-            rows: BTreeMap::new(),
-            own: BTreeMap::new(),
+            rows,
+            own,
+            parked,
         });
-        true
     });
-    Remembered { pushed }
+    Remembered { pushed: true }
 }
 
 /// What `run` returns, how many creations it asked and how many of them were made rather than
@@ -154,6 +182,10 @@ pub(super) fn is_unkept() -> bool {
 /// The key a creation is kept under: every argument and every thread-local the creation reads.
 /// `None` for a creator the model does not declare as such (one projected for a related guard),
 /// which has no stable name to be kept by.
+///
+/// Of the rows held for the runs advancing them, only those of an entity the creating command can
+/// reach ([`reach`]) are in the key, as in [`own_key`]: a creation arranges and reads rows of no
+/// other entity.
 #[allow(clippy::too_many_arguments)]
 fn key(
     ir: &EssIr,
@@ -179,9 +211,9 @@ fn key(
         "{entity:?}|{}|{outcome}|{:?}|{actors}|{distinction:?}|{arranging:?}|{owner:?}|{input:?}|{}|{:?}|{}|{}|{}",
         creator.command.name,
         creator.effect,
-        super::subject_fact::held_key(ir),
+        super::subject_fact::held_key_within(ir, &reach(ir, creator.command)),
         super::earlier_runs::captured(),
-        crate::witness::under_test_key(),
+        crate::witness::under_test_read_key(),
         super::related_guard::open_key(),
         super::dropped_key(),
         actors = Actors(actors),
@@ -321,7 +353,7 @@ fn names_in(text: &str) -> BTreeSet<&str> {
 /// entity the command names, by its name or its identity type, and from each such entity its
 /// owner, every entity its declaration names, and every entity named by a command that creates,
 /// moves or deletes its rows, until nothing more is added. Kept per model.
-fn reach(ir: &EssIr, command: &ResolvedCommand) -> Rc<BTreeSet<QualifiedName>> {
+pub(super) fn reach(ir: &EssIr, command: &ResolvedCommand) -> Rc<BTreeSet<QualifiedName>> {
     let make = || {
         let identities: Vec<(&QualifiedName, String)> = ir
             .entities()

@@ -139,7 +139,7 @@ pub(super) fn run(
         command.name,
         super::subject_fact::held_key(ir),
         super::earlier_runs::captured(),
-        crate::witness::under_test_key(),
+        crate::witness::under_test_read_key(),
         super::related_guard::open_key(),
         super::dropped_key(),
         actors = super::memo_key::Actors(actors),

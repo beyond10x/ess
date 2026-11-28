@@ -76,11 +76,21 @@ fn an_arrangement_many_readers_ask_for_is_built_once() {
         refusals(&four)
     );
     assert_eq!(stopped, 0, "chosen-values runs stopped by the bound");
+    // The readers' scenarios no longer ask more often than one reader's: the creations around the
+    // arrangement are kept apart by the inputs the branch under test copies, not by the branch
+    // (`created_rows_kept_across_scenarios_work`). The arrangement is still asked for more often
+    // than it is built.
     assert!(
-        asked_four > asked_one,
-        "four readers ask for the arrangement more often than one: {asked_one} then {asked_four}"
+        asked_four >= asked_one,
+        "four readers ask for the arrangement as often as one at least: {asked_one} then \
+         {asked_four}"
     );
     assert!(built_one >= 1, "the arrangement is built: {built_one}");
+    assert!(
+        asked_one > built_one,
+        "the arrangement is asked for more often than it is built: asked {asked_one}, built \
+         {built_one}"
+    );
     assert_eq!(
         built_four, built_one,
         "the arrangements built with one reader and with four (asked {asked_one} and \

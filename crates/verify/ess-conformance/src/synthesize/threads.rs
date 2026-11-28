@@ -182,7 +182,6 @@ pub(super) const STATE: &[(&str, &str, Handling)] = &[
         "INPUTS_MADE",
         Handling::Counter,
     ),
-    ("synthesize/subject_fact.rs", "ROWS", Handling::Memory),
     ("web_execution/host.rs", "HOST", Handling::Unreached),
     ("witness.rs", "BUILT", Handling::Counter),
     ("witness.rs", "CLONED", Handling::Counter),
@@ -258,7 +257,7 @@ pub(super) const PREPARE_KEY: &[(&str, &str, &str)] = &[
         "REFERENCE",
         "none: set only inside the reference build of `Builder::entry`, which prepares no branch",
     ),
-    ("witness.rs", "UNDER_TEST", "witness::under_test_key"),
+    ("witness.rs", "UNDER_TEST", "witness::under_test_read_key"),
 ];
 
 /// Every `static` of the crates synthesis reads outside this one, `ess-domain` and
