@@ -14,7 +14,7 @@ relations:
 - informed_by: story:row-queries-quantify-over-a-list-of-references
 - informed_by: story:navigation-reaches-any-depth-in-guards
 - informed_by: story:a-guard-compares-fields-of-two-named-rows
-revision: 1
+revision: 2
 ---
 ## Need
 
@@ -69,3 +69,11 @@ Accept, as the next cut of the list guard.
 ## Source
 
 A second downstream, public, report of 2026-11-28 on ess 0.99.2, the second of two list-of-references guard findings.
+
+## Reported with it: a list of structs and rows of an entity, 2026-11-28
+
+The same downstream, on ess 0.99.2, a second refusal in the same area: a command refuses when some row of an entity has a field equal to one of the members of the elements of a list input, `input.<list>[*].<member>.<field>` in its words. Its guard, which the report does not carry, was read by the validator as a rows quantifier over the entity, and it got `ESS-COMMAND-005` (`missing_declaration`): "the rows of `<Entity>` this test walks are not tied to the candidate: `that:` compares no `p.<field>` with a field of the candidate in a top-level equality". The refusal is right for its shape: the rows quantifier of `ess/27` tests each candidate's related rows and needs a tie to the candidate (`website/docs/reference/predicates.md`, "From `ess/27`: a test over each candidate's related rows"), and this test has no candidate to tie.
+
+Assessed with `.agents/skills/assessing-external-requests/SKILL.md`; decision: decline, with the idiom, and no new surface. Question 3: the test is a row-set guard over the entity whose `where:` quantifies over the list, `exists: {in: input.<list>, as: x, that: <field> == x.<member>.<field>}`. That form is the `ess/23` membership in an input list (`predicates.md`, "`exists: {in: input.genres, as: g, that: code == g}`"), and it takes a member of a struct element and a member of that member. Shown running: on ess 0.99.14 a model with an entity `Pool` (field `label`), a struct `Slot {pool: Ref, size}` with `Ref {name}`, and a command whose refusal is `when_related: {entity: Pool, where: {exists: {in: input.slots, as: s, that: label == s.pool.name}}, exists: false}` validates ("1 file(s), valid"); the same with `s.pool` as a `String` member validates too. The guard reads "no row of the entity has a `label` equal to the `pool.name` of any element", and `exists: true` reads "some row has" (only `exists: false` was run).
+
+What this story takes from it: the hint of `ESS-COMMAND-005` names `when_related: {entity, where: …, exists: true}` for a test that does not depend on the candidate and does not say that `where:` may quantify over an input list of structs. Acceptance row, red first in `crates/specify/ess-domain/tests/related_rows_quantifier.rs`: the hint of the no-tie refusal names the list-quantifier form when the test compares the row with a member of a list input. The check for the downstream's own model is its to run: the report carries only the refusals, not the guard.
