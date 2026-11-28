@@ -9,7 +9,7 @@ tags:
 - gap-reports-2026-11-24
 relations:
 - serves: vision:O2
-revision: 3
+revision: 4
 ---
 ## Need
 
@@ -279,3 +279,16 @@ specification of reusable building blocks.
 ## A third report of the same gap (2026-11-28)
 
 A downstream that described an existing operator UI in `ess-ui/1` on 0.99.2 (received 2026-11-28) asks for this story's check: `ess ui check` does not check fixture rows against the types of the view's fields, so a mistyped value passes. It is the same gap as the two reports above, from a third adopter. `main` at `3dc2eabde1` has no such check (the Checks table of `website/docs/reference/ess-ui.md` names none that reads a fixture row's values). No decision changes.
+
+## Fixture files and coverage (2026-11-28)
+
+The same downstream (2026-11-28, its review on 0.99.2) asks that `ess ui check`, with `--model`, read a document's fixtures and refuse three things. This story is the feature for all three:
+
+1. A fixture index entry whose file is missing. Reproduced on 0.99.9: a document with `fixtures: {dir: fx, views: {<view>: missing.yaml}}` and no such file gets no finding for it, with or without `--model`. The Checks table of `website/docs/reference/ess-ui.md` on `main` at `3dc2eabde1` names no check that opens a fixture file.
+2. A view of the document with no fixture while the document declares fixtures. Released as a warning: `fixture_per_view` ("no fixture answers view …", `crates/ui/ess-ui-check/src/lib.rs:125`, `Severity::Warning`). The ask is a refusal.
+3. A fixture row with a field the view does not declare or a value outside its type: this story's Outcome, unchanged.
+
+- **SX-D3, a missing fixture file.** A: an error under a new check id `fixture_files`, at the index entry's node path, with or without `--model` (recommended: a renderer in fixture mode cannot answer the read, and the check needs no model to see it). B: a warning. Cost: a document that cannot run passes.
+- **SX-D4, a view without a fixture.** A: `fixture_per_view` stays a warning (recommended: the same document also runs against the served surface, `ess ui run --model`, where no fixture is read, so a view without one is a gap of fixture mode only, and the warning already names it). B: an error whenever the document declares `fixtures`. Cost: a document whose fixtures cover part of its views is refused even where it is only run against the served surface. C: an error only under a new `ess ui check --fixtures-complete` switch. Cost: a switch.
+
+Acceptance added by this report: a fixture index entry naming a missing file is reported at its node path under the pick of SX-D3; a view without a fixture is reported under the pick of SX-D4.
