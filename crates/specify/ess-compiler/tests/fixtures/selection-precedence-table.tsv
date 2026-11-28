@@ -1,4 +1,4 @@
-#	models=413	commands=865
+#	models=414	commands=871
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	ir=c87449d062a2da60a227a5a4fe21bf6e78c1108f81fca3463834272ed4c44788:14663
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker.ops.Record	default: recorded
 crates/edge/ess-cli/tests/fixtures/bounded-accessor.yaml	ir=d47970055f083eda582673dfe528f0af87f902defa07339aa014f6c8d50be57f:5099
@@ -870,7 +870,7 @@ crates/verify/ess-conformance/tests/fixtures/one-time-followup/external-before-u
 crates/verify/ess-conformance/tests/fixtures/one-time-followup/unknown-first.yaml	ir=61bb22cfb19ecc11ead29a86aae021cad374ad37dd6e140f1792644045cae528:9064
 crates/verify/ess-conformance/tests/fixtures/one-time-followup/unknown-first.yaml	devices.api.PairDevice	default: paired
 crates/verify/ess-conformance/tests/fixtures/one-time-followup/unknown-first.yaml	devices.api.RenameDevice	existence: no-device | default: renamed
-crates/verify/ess-conformance/tests/fixtures/one-time-followup/unreachable-subject-guard.yaml	ir=902b6acc775d2bfa9efea3588033d2d15deeb71c9044e1840550e681c593f0e3:17725
+crates/verify/ess-conformance/tests/fixtures/one-time-followup/unreachable-subject-guard.yaml	ir=1c9dddf4276f1aedd0035328b7206bdc48709389b54aca4a0176da7735e6e0ea:17725
 crates/verify/ess-conformance/tests/fixtures/one-time-followup/unreachable-subject-guard.yaml	depot.yard.AddMarker	default: added
 crates/verify/ess-conformance/tests/fixtures/one-time-followup/unreachable-subject-guard.yaml	depot.yard.IssuePass	default: issued
 crates/verify/ess-conformance/tests/fixtures/one-time-followup/unreachable-subject-guard.yaml	depot.yard.RelabelCrate	existence: not-found | held_state: sealed | present_related: missing-marker | default: relabelled
@@ -878,6 +878,13 @@ crates/verify/ess-conformance/tests/fixtures/one-time-followup/unreachable-subje
 crates/verify/ess-conformance/tests/fixtures/one-time-followup/wrong-state-first.yaml	ir=9b757c3d248ef46e4aed82d7db3c8af8da25f2c1cc2c05c8cc982214671412e8:8523
 crates/verify/ess-conformance/tests/fixtures/one-time-followup/wrong-state-first.yaml	devices.api.PairDevice	default: paired
 crates/verify/ess-conformance/tests/fixtures/one-time-followup/wrong-state-first.yaml	devices.api.RetireDevice	held_state: not-active | default: retired
+crates/verify/ess-conformance/tests/fixtures/one-time-observers/model.yaml	ir=4208533cd99b5a454fb278b926a96aa00389d4088bfc35f2b7b477f9aa7de2e3:23613
+crates/verify/ess-conformance/tests/fixtures/one-time-observers/model.yaml	vault.api.AddShelf	default: added
+crates/verify/ess-conformance/tests/fixtures/one-time-observers/model.yaml	vault.api.IssueKey	default: issued
+crates/verify/ess-conformance/tests/fixtures/one-time-observers/model.yaml	vault.api.LabelKey	existence: unknown | default: labelled
+crates/verify/ess-conformance/tests/fixtures/one-time-observers/model.yaml	vault.api.RemoveShelf	existence: unknown | default: removed
+crates/verify/ess-conformance/tests/fixtures/one-time-observers/model.yaml	vault.api.RenameShelf	existence: unknown | default: renamed
+crates/verify/ess-conformance/tests/fixtures/one-time-observers/model.yaml	vault.api.WriteNote	related_row: unknown-key | default: written
 crates/verify/ess-conformance/tests/fixtures/optional-input-narrowed.yaml	ir=e0025ea080b66f2bd4c475cef54f63ee37d555bc2081aa084acc61482d1332ea:8455
 crates/verify/ess-conformance/tests/fixtures/optional-input-narrowed.yaml	demo.notes.SubmitNote	input_refusal: account-missing | default: submitted
 crates/verify/ess-conformance/tests/fixtures/ordered-related-head.yaml	ir=e19568fafe85126b8e2020980f84a5c8efbd8d9855a2d2744080915a853e80b1:20387

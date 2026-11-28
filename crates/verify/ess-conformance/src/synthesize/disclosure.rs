@@ -190,6 +190,7 @@ pub(super) fn augment(ir: &EssIr, synthesis: &mut Synthesis) {
                     }
                 }
             }
+            let observers = Observers::of(ir, command, outcome);
             let mut shared = SharedOrigin::default();
             for field in &outcome.one_time_response {
                 followups(
@@ -197,7 +198,7 @@ pub(super) fn augment(ir: &EssIr, synthesis: &mut Synthesis) {
                     readings.as_ref(),
                     synthesis,
                     (command, outcome, field),
-                    &defaults,
+                    (&defaults, &observers),
                     &mut shared,
                 );
             }
@@ -561,15 +562,105 @@ fn stateless(command: &ResolvedCommand, outcome: &ResolvedOutcome) -> bool {
         && !subject_fact::uses(command)
 }
 
+/// The commands and views that can observe a value a marked branch originates
+/// (`docs/design/one-time-response-values.md`, "Which follow-ups can observe a value"): only these
+/// get a follow-up, denied or read cell.
+///
+/// A target that keeps the plaintext keeps it in what the origin writes, the rows of its subject,
+/// of its `instances:` selection and of its `affects:` entries, or hands it on in the events the
+/// origin emits. A command observes the value when it is the origin's own command, when a binding
+/// reacting to an event the origin emits invokes it, or when its declaration names one of those
+/// entities anywhere (a subject, a related row a guard or a source reads, a selection, an
+/// affected row). A view observes it when it projects one of those entities or reads a row of one
+/// through a reference. An origin that writes no row has nothing to narrow by: every command and
+/// view observes it.
+struct Observers {
+    /// The entities the origin writes; empty for an origin that writes no row.
+    written: BTreeSet<String>,
+    /// The commands that observe the value through the origin's own command or its events.
+    commands: BTreeSet<QualifiedName>,
+}
+
+impl Observers {
+    fn of(ir: &EssIr, origin: &ResolvedCommand, outcome: &ResolvedOutcome) -> Self {
+        let written: BTreeSet<String> = outcome
+            .subject
+            .iter()
+            .map(|subject| subject.entity.to_string())
+            .chain(
+                outcome
+                    .instances
+                    .iter()
+                    .map(|instances| instances.entity.to_string()),
+            )
+            .chain(
+                outcome
+                    .affects
+                    .iter()
+                    .map(|affect| affect.entity.to_string()),
+            )
+            .collect();
+        let mut commands: BTreeSet<QualifiedName> = ir
+            .bindings()
+            .values()
+            .filter(|binding| {
+                binding
+                    .cause
+                    .event()
+                    .is_some_and(|event| outcome.emits.contains(event))
+            })
+            .map(|binding| binding.command.name().clone())
+            .collect();
+        commands.insert(origin.name.clone());
+        Self { written, commands }
+    }
+
+    /// Whether `command` can observe the value.
+    fn command(&self, command: &ResolvedCommand) -> bool {
+        self.written.is_empty()
+            || self.commands.contains(&command.name)
+            || serde_json::to_value(command).is_ok_and(|value| self.names_written(&value))
+    }
+
+    /// Whether `view` can observe the value.
+    fn view(&self, view: &ess_compiler::ir::ResolvedView) -> bool {
+        self.written.is_empty()
+            || self.written.contains(&view.source.to_string())
+            || view
+                .references
+                .iter()
+                .any(|reference| self.written.contains(&reference.entity.to_string()))
+    }
+
+    /// Whether a serialized declaration holds the name of a written entity as one whole string,
+    /// the form every entity handle it carries is written in. A type or a field spelled the same
+    /// way would count too, which keeps a cell rather than drops one.
+    fn names_written(&self, value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::String(text) => self.written.contains(text),
+            serde_json::Value::Array(items) => items.iter().any(|item| self.names_written(item)),
+            serde_json::Value::Object(members) => {
+                members.values().any(|member| self.names_written(member))
+            }
+            _ => false,
+        }
+    }
+}
+
 #[allow(clippy::too_many_lines)] // One pass over the marked branches, each cell in order.
 fn followups(
     ir: &EssIr,
     readings: Option<&Readings>,
     synthesis: &mut Synthesis,
     (origin, outcome, field): (&ResolvedCommand, &ResolvedOutcome, &str),
-    defaults: &BTreeMap<QualifiedName, ActorRef>,
+    (defaults, observers): (&BTreeMap<QualifiedName, ActorRef>, &Observers),
     shared: &mut SharedOrigin,
 ) {
+    let observing: Vec<&ResolvedCommand> = ir
+        .commands()
+        .values()
+        .filter(|command| observers.command(command))
+        .collect();
     let actors: Vec<_> = if ir.actors().is_empty() {
         vec![None]
     } else {
@@ -579,7 +670,7 @@ fn followups(
             .collect()
     };
     for actor in actors {
-        for command in ir.commands().values() {
+        for &command in &observing {
             let granted = actor.as_ref().is_none_or(|actor| {
                 ir.actors()[actor.name()]
                     .may
@@ -668,7 +759,7 @@ fn followups(
             outcome,
             field,
             actor.as_ref(),
-            defaults,
+            (defaults, observers),
         );
     }
 }
@@ -680,9 +771,9 @@ fn read_cells(
     outcome: &ResolvedOutcome,
     field: &str,
     actor: Option<&ActorRef>,
-    defaults: &BTreeMap<QualifiedName, ActorRef>,
+    (defaults, observers): (&BTreeMap<QualifiedName, ActorRef>, &Observers),
 ) {
-    for view in ir.views().values() {
+    for view in ir.views().values().filter(|view| observers.view(view)) {
         let id = cell(
             origin,
             outcome,

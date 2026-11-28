@@ -44,15 +44,11 @@ commands:
     input:
       - {name: pass_id, type: Uuid}
       - {name: holder, type: String}
-    response:
-      - {name: code, type: String}
     outcomes:
       - name: issued
         creates: depot.yard.Pass
         instance: pass_id
         sets: {holder: input.holder}
-        returns: true
-        one_time_response: [code]
         emits: [depot.yard.PassIssued]
         payload:
           depot.yard.PassIssued: {pass_id: input.pass_id}
@@ -73,11 +69,15 @@ commands:
   - name: depot.yard.StoreCrate
     input:
       - {name: markers, type: "List<String>"}
+    response:
+      - {name: code, type: String}
     outcomes:
       - name: stored
         creates: depot.yard.Crate
         instance: crate_id
         sets: {mode: Loose, markers: input.markers}
+        returns: true
+        one_time_response: [code]
         emits: [depot.yard.CrateStored]
         payload:
           depot.yard.CrateStored: {crate_id: {generated: true}}

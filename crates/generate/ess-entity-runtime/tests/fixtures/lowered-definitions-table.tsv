@@ -1,4 +1,4 @@
-#	models=495	lines=678
+#	models=496	lines=678
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	components=1
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	definition=6994335e6a9e9266f5f0ce33a640350814ba12cce3c4ce7439fe61643a3a9cdb:5797
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	create	recorded
@@ -322,6 +322,7 @@ crates/verify/ess-conformance/tests/fixtures/one-time-followup/external-before-u
 crates/verify/ess-conformance/tests/fixtures/one-time-followup/unknown-first.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/one-time-followup/unreachable-subject-guard.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/one-time-followup/wrong-state-first.yaml	components=0
+crates/verify/ess-conformance/tests/fixtures/one-time-observers/model.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/optional-input-narrowed.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/ordered-related-head.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/orders-without-a-view.yaml	components=1
@@ -594,8 +595,7 @@ system-dir:crates/verify/ess-conformance/tests/fixtures/caller-model-seed/attr	s
 system-dir:crates/verify/ess-conformance/tests/fixtures/caller-model-seed/plain	components=1
 system-dir:crates/verify/ess-conformance/tests/fixtures/caller-model-seed/plain	svc	REFUSED	c2ec73ca7d377aa0c4996c557b15b389e09f26fba2ae84d12b208618f8610a4e:324
 system-dir:crates/verify/ess-conformance/tests/fixtures/component-cause	components=2
-system-dir:crates/verify/ess-conformance/tests/fixtures/component-cause	note-service	vault.notes.Note	definition=f00c4ff22ade778c7aa2fef5f68816164a9ec83cd368a4bed8478b60aab69b21:1859
-system-dir:crates/verify/ess-conformance/tests/fixtures/component-cause	note-service	vault.notes.Note	vault.notes.EditNote	edited
+system-dir:crates/verify/ess-conformance/tests/fixtures/component-cause	note-service	REFUSED	be1746e13df346a32020ab7eedc77d8c173c0138c242d5eabf83ce59a10b5bb5:380
 system-dir:crates/verify/ess-conformance/tests/fixtures/component-cause	token-service	vault.tokens.Token	definition=14f4a20352e456693a276561337bb3955021251fd99bcb27a1737c1168a8d3c5:1902
 system-dir:crates/verify/ess-conformance/tests/fixtures/component-cause	token-service	vault.tokens.Token	create	issued
 system-dir:crates/verify/ess-conformance/tests/fixtures/component-unrealised	components=1

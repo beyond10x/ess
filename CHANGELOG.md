@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `ess verify conform synthesize` writes a one-time disclosure cell only for a command or view that can observe the value: the origin's own command, a command a binding runs on an event the origin emits, a command naming an entity the origin writes (its subject, a related row it reads, a selection or an `affects:` entry), and a view projecting such an entity or reading one through a reference. Every other command and view got one cell per marked field and caller, written or refused, and on a model with many unrelated commands the synthesis did not finish; such a suite now holds fewer disclosure scenarios and refusals. The rule is in `docs/design/one-time-response-values.md`, "Which follow-ups can observe a value".
+
 ## [0.99.13] — 2026-11-28
 
 ### Fixed

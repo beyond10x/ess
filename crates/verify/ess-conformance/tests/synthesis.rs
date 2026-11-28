@@ -4325,9 +4325,10 @@ fn a_component_synthesizes_only_the_commands_it_accepts() {
 
 /// A refusal of the component's own operation whose cause is another component's refusal stands
 /// as its own: `token-service`'s run does not report `EditNote`'s refusal, so its disclosure cells
-/// refused for that cause name no cause. Before, three of them kept naming the dropped refusal, and
-/// the text output counted them without printing them, since a derived refusal prints only under
-/// its cause.
+/// refused for that cause name no cause. Before, they kept naming the dropped refusal, and the text
+/// output counted them without printing them, since a derived refusal prints only under its cause.
+/// `EditNote` reads a token, so it can observe the value `IssueToken` issues: four cells send it,
+/// one per branch as `Owner` and one denied as each of `Guest` and `Auditor`.
 #[test]
 fn a_component_refusal_whose_cause_is_another_components_names_no_cause() {
     let ir = example("../crates/verify/ess-conformance/tests/fixtures/component-cause");
@@ -4362,7 +4363,7 @@ fn a_component_refusal_whose_cause_is_another_components_names_no_cause() {
                 })
         })
         .count();
-    assert_eq!(unlinked, 3, "{:#?}", alone.refusals);
+    assert_eq!(unlinked, 4, "{:#?}", alone.refusals);
 }
 
 /// The operations no component realises are read off the component map, without synthesis: no

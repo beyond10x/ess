@@ -203,7 +203,7 @@ fn a_per_row_event_follow_up_composed_after_a_disclosure_passes() {
     let run = run(&model);
     assert!(
         run.has(
-            "demo.w.keys.Issue/disclosure/issued/secret/command/demo.w.seats.Park/parked/as/anonymous"
+            "demo.w.seats.Reserve/disclosure/reserved/secret/command/demo.w.seats.Park/parked/as/anonymous"
         ),
         "{:#?}",
         run.refusals()

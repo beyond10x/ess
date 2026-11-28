@@ -1,6 +1,6 @@
 domain: vault.notes
 
-summary: Notes that are edited, though nothing in the specification creates one.
+summary: Notes that are edited with a token, though nothing in the specification creates one.
 
 types:
   - {name: vault.notes.NoteId, kind: newtype, of: Uuid}
@@ -17,6 +17,9 @@ actors:
   - {name: vault.notes.Guest, may: []}
   - {name: vault.notes.Auditor, may: []}
 
+errors:
+  - {name: vault.notes.UnknownToken, summary: No token has this id.}
+
 events:
   - name: vault.notes.NoteEdited
     fields:
@@ -27,7 +30,11 @@ commands:
     input:
       - {name: note_id, type: vault.notes.NoteId}
       - {name: body, type: String}
+      - {name: token_id, type: vault.tokens.TokenId}
     outcomes:
+      - name: no-token
+        when_related: {via: input.token_id, exists: false}
+        error: vault.notes.UnknownToken
       - name: edited
         updates: vault.notes.Note
         instance: note_id
