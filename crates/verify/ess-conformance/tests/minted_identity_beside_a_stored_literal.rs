@@ -102,6 +102,10 @@ fn the_unreachable_branch_is_refused_naming_the_branch_first() {
         "the refusal names the branch answering first and the minted input: {}",
         refusals[0]
     );
+    assert_minted_identity_refusal(
+        &refusals[0],
+        "`area_id` and `plan_id` are sent as an identity",
+    );
 }
 
 /// The slot no arrangement reaches is refused too, naming the branch over the plan's list that
@@ -128,5 +132,26 @@ fn the_unreachable_slot_is_refused_naming_the_list_branch() {
         refusals[0].contains("site-not-in-plan"),
         "the refusal names the branch answering first: {}",
         refusals[0]
+    );
+    assert_minted_identity_refusal(&refusals[0], "`plan_id` is sent as an identity");
+}
+
+/// The refusal is `ESS-SYNTH-026`, a guard comparing a minted identity with a literal of the suite,
+/// and not `ESS-SYNTH-019`, whose help calls the refusal a defect in ess: the specification is
+/// sound, and the help names what its author can do (0.99.16).
+fn assert_minted_identity_refusal(refusal: &str, minted: &str) {
+    assert!(
+        refusal.starts_with("refusal[ESS-SYNTH-026]"),
+        "the refusal has its own code: {refusal}"
+    );
+    assert!(
+        refusal.contains(minted),
+        "the refusal names the minted input ({minted}): {refusal}"
+    );
+    assert!(
+        refusal.contains("help: no literal of the suite equals an identity the target mints")
+            && refusal.contains("authored scenario (ess-scenario/5)")
+            && !refusal.contains("defect in ess"),
+        "the help names the author's repair: {refusal}"
     );
 }

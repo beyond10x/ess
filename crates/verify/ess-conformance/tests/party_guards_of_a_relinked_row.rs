@@ -93,3 +93,20 @@ fn a_relinked_row_the_creating_act_refuses_stays_refused() {
         );
     }
 }
+
+/// No refusal of the model is the precedence alarm `ESS-SYNTH-019`, whose help calls it a defect in
+/// ess, or `ESS-SYNTH-026`: no row here is created under a minted identity a literal is compared
+/// with, so every refusal is one the model's own guards explain (0.99.16).
+#[test]
+fn no_refusal_is_a_precedence_alarm_or_a_minted_identity_comparison() {
+    let synthesis = synthesize(&ir(MODEL));
+    let alarms: Vec<String> = synthesis
+        .refusals
+        .iter()
+        .filter(|refusal| {
+            ["ESS-SYNTH-019", "ESS-SYNTH-026"].contains(&refusal.code().to_string().as_str())
+        })
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(alarms, Vec::<String>::new());
+}
