@@ -30,7 +30,7 @@ scope:
   path: crates/verify/ess-conformance/tests/fixtures/a-guard-over-a-minted-identity.yaml
 - confidence: cited
   path: crates/verify/ess-conformance/tests/fixtures/synthesis-suite-bytes-table.tsv
-revision: 13
+revision: 14
 ---
 ## Outcome
 
@@ -120,3 +120,12 @@ Self-check, answered. Synthesis runs no scenario against the interpreter: `Inter
 ## A second downstream (2026-11-28)
 
 A second downstream (a control-plane specification, 2026-11-28, on 0.99.2, finding W1) hits this shape: a guard `tenant_id != caller.tenant_id` on commands whose tenant row is created by a command that mints its identity. Synthesis sets the caller's attribute from a literal while the row the scenario addresses carries the captured, minted identity, so the guard holds and 11 scenarios (two domains, among them a registration command's accepting outcome) expect an outcome the interpreter does not give. The reporter's words: tie the caller attribute to the captured identity, or refuse the scenario naming the guard and the input. The second is this story's Outcome; the first is a design option this story's Decisions should name beside it (a caller whose attribute is set from an identity the run captured, where the arrangement creates the row before the caller acts).
+
+## Delivery
+
+0.99.15 is approved and not yet tagged (2026-11-28 16:41 CET): branch `hotfix/0.99.15`, head `4ae5283079` (committed 16:07 CET), pull request 855 open; the operator session decided at 16:12 CET to tag that commit after 0.99.14 is published. Two of its fixes belong here, both of the family "a guard holds only for an identity the target mints":
+
+- A comparison of a caller field with a minted identity (`tenant_id != caller.tenant_id`) is decided in `crates/verify/ess-conformance/src/synthesize/caller.rs` (`minted_against_caller`: `==` never holds, `!=` always does), and the step is withdrawn as `ESS-SYNTH-019` naming the branch that answers first. Test `caller_value_of_a_minted_identity`, red on 0.99.14, green. The shape is on 0.99.2 already.
+- A related-row guard that compares a stored literal, or a stored list of literals, with a minted input (`area_id != input.area_id`) is evaluated over the row a literal creation stored before the minted row answers (`crates/verify/ess-conformance/src/synthesize.rs`, `minted_row_answers_first`), with the same withdrawal. Test `minted_identity_beside_a_stored_literal`, red on 0.99.14, green. The shape fails on 0.99.2 to 0.99.8 and 0.99.14; the downstream suites first fail on 0.99.8, whose arrangements reach it.
+
+On two downstream suites, 0.99.14 against the 0.99.15 build: 526 scenarios with 31 failing become 496 with 1 failing, and 678 with 61 failing become 618 with 1 failing; the scenarios removed are exactly those that failed, none changed. The one left in each is the defect on `story:the-already-configured-scenario-of-a-create-once-command-fails-against-the-interpreted-target`. No existing byte pin moved; the three new fixtures add rows to the synthesis, precedence and lowered-definitions tables. Not released when this was written.

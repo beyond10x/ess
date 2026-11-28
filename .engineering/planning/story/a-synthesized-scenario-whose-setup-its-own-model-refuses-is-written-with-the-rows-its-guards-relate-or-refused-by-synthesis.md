@@ -14,7 +14,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:a-guard-compares-a-link-field-with-an-input
 - informed_by: story:a-setup-runs-refusal-names-the-real-cause-where-its-branch-has-a-scenario-of-its-own
-revision: 11
+revision: 13
 ---
 ## Summary
 
@@ -138,6 +138,8 @@ N93: in 0.99.7, prepared on branch `hotfix/0.99.7` at `e4232da4eb`; not tagged w
 
 0.99.7 is released (2026-11-26 13:17 CET) with the N93 fix, a branch reading the row the subject links is sent that row: https://github.com/beyond10x/ess/releases/tag/0.99.7. It is on `main` through pull request 839 (https://github.com/beyond10x/ess/pull/839, merge commit `a861afd90e`, merged 2026-11-26 18:33 CET).
 
+0.99.15 is approved and not yet tagged (2026-11-28 16:41 CET): branch `hotfix/0.99.15`, head `4ae5283079`, pull request 855 open; the operator session decided at 16:12 CET to tag that commit after 0.99.14 is published. One of its fixes belongs here: the scenarios lost since 0.99.4. The group 3 fix `39f1b33bc3` made `relink()` in `crates/verify/ess-conformance/src/synthesize/related_guard/stored.rs` refuse every rewrite of a creating act whose guards relate the row its input names to another input, also where a party guard over a row the caller opened (`party_a: {caller: party}`) is decided not to hold for a send from that party. `still_taken()` now evaluates each such branch over what the arranged row holds and the literals the act is sent, and the refusal stays wherever one holds or is undecided. Test `party_guards_of_a_relinked_row`, red on 0.99.14 (1 of 2), green; its shelf pair, which failed on 0.99.2, stays refused. On a public block library 1074 scenarios become 1081: the 7 lost at 0.99.4 are written again, every other scenario is byte-identical, and the library's root suite passes 1136 of 1136 against the interpreter. Not released when this was written.
+
 ## Left open
 
 The 23 scenarios are refused by synthesis and not arranged; arranging them is not built.
@@ -196,3 +198,14 @@ other scenario.
 Acceptance, added: on the reproduction above, the three `ESS-SYNTH-003` refusals become scenarios
 that pass `ess verify conform run --target interpreted`; a model whose creating command's check
 cannot hold for any value of the parent keeps the refusal and names the check.
+
+## Reported again on 0.99.2: four groups of ESS-SYNTH-003 beside a command's other refusals (2026-11-28)
+
+Reported 2026-11-28 by a downstream control-plane specification, on 0.99.2: one command P, addressing a request R and a cluster C by two inputs, has 10 outcomes refused `ESS-SYNTH-003`, "no candidate of the N tried satisfies ...", in four groups by refusal text. Another 26 outcomes of the same command are refused `ESS-SYNTH-001` for a different cause, on `story:a-selector-rows-test-over-a-related-entity-whose-tie-key-is-a-minted-identity-is-arranged-by-the-identity-its-creator-answers`. The four groups, with the number the refusal gives:
+
+1. 1 outcome: "no candidate of the 3 tried satisfies `<R>` stored related row selecting this branch, over the rows 3 bounded arrangements left".
+2. 3 outcomes: "no candidate of the 1 tried satisfies a row of `<C>` for `input.c_id` of `<P>` on which no branch answering before `<outcome>` is selected, beside the row the scenario is arranged around". Each of the three branches tests a pair of fields of the row `input.c_id` names.
+3. 3 outcomes: "no candidate of the 16 tried satisfies `<C>` stored related row selecting this branch, over the rows 16 bounded arrangements left; a move toward it reads a related row of `<C>` itself, which is arranged one level deep and only where its lifecycle starts".
+4. 3 outcomes, each an `external:` refusal: "no candidate of the 1 tried satisfies `<outcome>` forced beside a present related row on which no `when_related` branch claims the input: none of" the command's earlier `when_related` branches, each listed with its guard.
+
+Each group names a bound of the arrangement search: the candidates tried (1, 3 or 16), the bounded arrangements left, or the arrangement depth (one level). They fall under this story's "arranging it is not built", and a fix would raise those bounds or choose the candidates by the guards that answer first. The downstream asks for the scenarios, not for a change of its model. No group is reproduced here with a neutral model; the log of the run holds the four texts. A neutral reproduction of each group is owed before a fix is planned.

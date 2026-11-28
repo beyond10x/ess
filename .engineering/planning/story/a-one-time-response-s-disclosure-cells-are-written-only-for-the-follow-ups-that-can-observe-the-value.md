@@ -15,7 +15,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:disclosure-scenarios-bind-the-caller
 - informed_by: story:synthesis-time-on-large-specifications-after-0-97-3
-revision: 1
+revision: 2
 ---
 ## Need
 
@@ -63,3 +63,7 @@ A fix is being built on the branch `fix/one-time-response-disclosure-fan-out`, h
 - cited: `docs/design/one-time-response-values.md`, `website/docs/guides/verify/one-time-responses.md`
 - inferred: the disclosure inventory in `crates/verify/ess-conformance/src/` (synthesis of one-time responses), `crates/verify/ess-conformance/tests/`
 - inferred: `CHANGELOG.md`
+
+## Delivery
+
+0.99.14 is tagged (2026-11-28 14:34 CET): tag 0.99.14 on `809bd95abc` (branch `hotfix/0.99.14`), carrying the fix commit `0f37e7206c`: synthesis of a model with `one_time_response` writes disclosure scenarios only for the follow-ups that can observe the value. The rule is the design section "Which follow-ups can observe a value" in `docs/design/one-time-response-values.md`. The tag's release preparation run, https://github.com/beyond10x/ess/actions/runs/46150526169, was in progress at 2026-11-28 16:34 CET and release 0.99.14 did not exist yet. Not released when this was written.
