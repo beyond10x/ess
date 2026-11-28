@@ -5450,7 +5450,7 @@ fn arranged_at_on(
             if let (Some(other), Some(link)) =
                 (beside, linked_through(ir, command, outcome, (named, of)))
             {
-                stored::point(ir, command, &mut setup, link, &other.row.instance)?;
+                stored::point(ir, command, &mut setup, link, &other.row)?;
                 continue;
             }
             return Err(RefusalCause::GuardUnsatisfiable {

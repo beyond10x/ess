@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.99.15] — 2026-11-28
+
+### Fixed
+
+- `ess verify conform synthesize` no longer writes a scenario that compares an identity the target mints while the scenario runs with a literal of the suite. A step's caller values are literals (`docs/design/caller-values.md`), so a guard such as `tenant_id != caller.tenant_id` refuses every input sent as a created row's minted identity, and a scenario expecting the command to accept that input failed against the model itself (`ESS-CF-OUTCOME`, observed the caller's refusal). The same holds for a related-row guard comparing a stored field the row's creation wrote from a literal with such an input (`area_id != input.area_id`), and for a stored list of literals that does not hold an identity a creation was sent (`not: {exists: {in: sites, …}}`). Each such scenario, and every scenario arranging through such a step, is withdrawn and refused as `ESS-SYNTH-019` (precedence contradicted), naming the branch that answers first; the input reads `<minted identity>`.
+- `ess verify conform synthesize` writes the scenarios of a command that reads a row through a stored reference where the act that stored the reference relates that row to its other inputs, when the row arranged for it holds what they name. Since 0.99.4 synthesis refused every such rewrite (`ESS-SYNTH-003`, "relates the row `input.<x>` names to another of its inputs before storing it"), also where a party guard such as `all: [party_a != input.from, party_b != input.from]` was decided not to hold over a row the caller created with `party_a: {caller: party}` and a send from that party. The rewrite is still refused wherever such a guard holds or is undecided over the row, such as a slot the arranged row does not list or a state the creating act refuses.
+
+A pinned suite of a model with a minted-identity guard loses those scenarios when it is synthesized again, and one with a decided relating guard gains its scenarios. The fix changes no format key.
+
 ## [0.99.14] — 2026-11-28
 
 ### Fixed

@@ -1319,6 +1319,84 @@ fn write_predicate(
     }
 }
 
+/// `guard` as a step decides it that sends each input of `minted` as an identity the target mints
+/// while the scenario runs and is sent as `caller`; `None` where the guard compares no such input
+/// with an attribute `caller` carries.
+///
+/// A step's caller values are literals the suite writes (`docs/design/caller-values.md`,
+/// "Authored scenarios"), and a minted identity is never one of them, so such an input is unequal
+/// to every caller attribute: `==` is false and `!=` true. Every other caller read takes the
+/// caller's literal, as the reading the step was synthesized under wrote it.
+pub(super) fn minted_against_caller(
+    guard: &Predicate,
+    minted: &BTreeSet<&str>,
+    caller: &BTreeMap<String, Node>,
+) -> Option<Predicate> {
+    fn decide(
+        guard: &Predicate,
+        minted: &BTreeSet<&str>,
+        caller: &BTreeMap<String, Node>,
+        changed: &mut bool,
+    ) -> Predicate {
+        let pair = |input: &Operand, read: &Operand| match (input, read) {
+            (Operand::Fact(input), Operand::Fact(read)) => {
+                input.segments().len() == 1
+                    && minted.contains(input.segments()[0].as_str())
+                    && read.namespace() == CALLER_NAMESPACE
+                    && read.segments().len() == 2
+                    && caller.contains_key(&read.segments()[1])
+            }
+            _ => false,
+        };
+        match guard {
+            Predicate::All(children) => Predicate::All(
+                children
+                    .iter()
+                    .map(|child| decide(child, minted, caller, changed))
+                    .collect(),
+            ),
+            Predicate::Any(children) => Predicate::Any(
+                children
+                    .iter()
+                    .map(|child| decide(child, minted, caller, changed))
+                    .collect(),
+            ),
+            Predicate::Not(child) => {
+                Predicate::Not(Box::new(decide(child, minted, caller, changed)))
+            }
+            Predicate::Compare {
+                left, op, right, ..
+            } if pair(left, right) || pair(right, left) => match op {
+                CompareOp::Eq => {
+                    *changed = true;
+                    Predicate::Never
+                }
+                CompareOp::Ne => {
+                    *changed = true;
+                    Predicate::Always
+                }
+                _ => guard.clone(),
+            },
+            other => other.clone(),
+        }
+    }
+    if minted.is_empty() || caller.is_empty() {
+        return None;
+    }
+    let mut changed = false;
+    let decided = decide(guard, minted, caller, &mut changed);
+    if !changed {
+        return None;
+    }
+    let fact = |path: &FactPath| {
+        (path.namespace() == CALLER_NAMESPACE && path.segments().len() == 2)
+            .then(|| caller.get(&path.segments()[1]))
+            .flatten()
+            .and_then(caller_fact)
+    };
+    Some(write_predicate(&decided, &fact))
+}
+
 /// Whether the scenario sends any of `commands`.
 fn sends_any(scenario: &ConformanceScenario, commands: &BTreeSet<QualifiedName>) -> bool {
     scenario.steps.iter().any(|step| match step {

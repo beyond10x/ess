@@ -1,4 +1,4 @@
-#	models=496	lines=678
+#	models=499	lines=681
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	components=1
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	definition=6994335e6a9e9266f5f0ce33a640350814ba12cce3c4ce7439fe61643a3a9cdb:5797
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	create	recorded
@@ -199,6 +199,7 @@ crates/verify/ess-conformance/tests/fixtures/caller-struct-identity.yaml	compone
 crates/verify/ess-conformance/tests/fixtures/caller-swap-command-under-test.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/caller-swap-related-tie.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/caller-swap-unread-members.yaml	components=0
+crates/verify/ess-conformance/tests/fixtures/caller-tenant-of-a-created-row.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/captured-identities.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/claim-search/door-gentle.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/claim-search/door-offline-gentle.yaml	components=0
@@ -286,6 +287,7 @@ crates/verify/ess-conformance/tests/fixtures/list-identity-guard-beside-updates.
 crates/verify/ess-conformance/tests/fixtures/list-identity-guard-beside-updates.yaml	demo-service	REFUSED	f3bf81a300a8398a8f68034b7a30c41ca0138106bee5a8c66dcd1fe0ac6468dc:1233
 crates/verify/ess-conformance/tests/fixtures/list-of-references.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/marks-beside-input-refusal.yaml	components=0
+crates/verify/ess-conformance/tests/fixtures/minted-identity-beside-a-stored-literal.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/minted-value-sources.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/mutation-arms.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/mutation-authored.yaml	components=0
@@ -328,6 +330,7 @@ crates/verify/ess-conformance/tests/fixtures/ordered-related-head.yaml	component
 crates/verify/ess-conformance/tests/fixtures/orders-without-a-view.yaml	components=1
 crates/verify/ess-conformance/tests/fixtures/orders-without-a-view.yaml	orders-server	REFUSED	61a2a96c940475ba9db78e903eade6f2ec6c9e62f644201717a7bb5db4d1b7b9:204
 crates/verify/ess-conformance/tests/fixtures/owned-subject.yaml	components=0
+crates/verify/ess-conformance/tests/fixtures/party-guards-of-a-relinked-row.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/period-bounded-views.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/pre-execution-fixtures.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/predicate-refusal-policy-arranged-row/system.yaml	ASSEMBLE
