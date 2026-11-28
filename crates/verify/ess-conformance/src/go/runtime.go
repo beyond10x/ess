@@ -58,7 +58,7 @@ import (
 // whose effect is check_not_emitted (ess_conformance's synthesize::CHECK_NOT_EMITTED).
 // tests/coverage_refusal_catalogue.rs holds all three to the Rust catalogues, vector by vector.
 const (
-	newestGeneratedRefusal = 25
+	newestGeneratedRefusal = 26
 	newestAuthoredRefusal  = 47
 )
 
@@ -4936,6 +4936,10 @@ func admitSuiteDocument(raw string, explicit bool) (Suite, error) {
 				// An input that breaks an entity invariant (beyond10x/ess#738).
 				if row, ok := item.(map[string]any); ok && row["code"] == "ESS-SYNTH-025" && major < 65 {
 					return suite, fmt.Errorf("invariant input refusals require suite/65")
+				}
+				// A guard comparing a minted identity with a literal of the suite (0.99.16).
+				if row, ok := item.(map[string]any); ok && row["code"] == "ESS-SYNTH-026" && major < 65 {
+					return suite, fmt.Errorf("minted identity refusals require suite/65")
 				}
 			}
 		}

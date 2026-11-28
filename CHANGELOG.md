@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.99.16] — 2026-11-28
+
+0.99.15 was tagged and not published: its release gate failed. 0.99.16 carries every change of the 0.99.15 section below, with the refusal code changed as follows.
+
+### Fixed
+
+- `ess verify conform synthesize` refuses a step whose guard compares an identity the target mints while the scenario runs with a literal of the suite as `ESS-SYNTH-026`, a code of its own. 0.99.15 refused such a step as `ESS-SYNTH-019`, whose help says there is nothing to change in the specification and that the refusal is a defect in ess to report; it is neither. The refusal names the branch that answers first, its guard, and the inputs sent as a minted identity (`tenant_id: <minted identity>`). Its help names what the author can do: cover the branch with an authored scenario (`ess-scenario/5`) that arranges the row with `setup:` under an identity the file states, or let the creating command take the identity as an input rather than minting it. `ESS-SYNTH-019` stays the alarm for a step the precedence order contradicts over the literals alone.
+
+A coverage suite whose inventory holds `ESS-SYNTH-026` is written at `ess-conformance/65`, as one holding `ESS-SYNTH-025` is, and the Rust, Go, TypeScript and browser readers refuse the code under a lower major. A suite without it keeps its format and bytes.
+
 ## [0.99.15] — 2026-11-28
 
 ### Fixed

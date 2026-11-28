@@ -86,4 +86,25 @@ fn the_unreachable_branch_is_refused_naming_the_caller() {
         "the refusal names the caller attribute: {}",
         refusals[0]
     );
+    assert_minted_identity_refusal(&refusals[0], "`tenant_id` is sent as an identity");
+}
+
+/// The refusal is `ESS-SYNTH-026`, a guard comparing a minted identity with a literal of the suite,
+/// and not `ESS-SYNTH-019`, whose help calls the refusal a defect in ess: the specification is
+/// sound, and the help names what its author can do (0.99.16).
+fn assert_minted_identity_refusal(refusal: &str, minted: &str) {
+    assert!(
+        refusal.starts_with("refusal[ESS-SYNTH-026]"),
+        "the refusal has its own code: {refusal}"
+    );
+    assert!(
+        refusal.contains(minted),
+        "the refusal names the minted input ({minted}): {refusal}"
+    );
+    assert!(
+        refusal.contains("help: no literal of the suite equals an identity the target mints")
+            && refusal.contains("authored scenario (ess-scenario/5)")
+            && !refusal.contains("defect in ess"),
+        "the help names the author's repair: {refusal}"
+    );
 }

@@ -1283,6 +1283,28 @@ pub enum RefusalCause {
         /// The input the step sends, by field, as it reads.
         input: String,
     },
+    /// A synthesized step requires a branch that a guard comparing an input sent as an identity the
+    /// target mints while the scenario runs with a literal of the suite — a caller attribute, or a
+    /// field a row's creation stored from a literal — answers otherwise (0.99.15, 0.99.16).
+    ///
+    /// No literal the suite writes equals a minted identity, so `==` is false and `!=` true, and
+    /// the step fails every target that honours the specification. The scenario is withdrawn
+    /// rather than emitted. Not a defect in ess: [`RefusalCause::PrecedenceContradicted`] stays
+    /// the alarm for a step the precedence order contradicts over the literals alone.
+    MintedIdentityCompared {
+        /// The branch the step requires.
+        required: OutcomeName,
+        /// The branch that answers the input first, or `None` where the required branch's own
+        /// guard refutes it.
+        first: Option<OutcomeName>,
+        /// The guard that decides it, as it reads.
+        guard: String,
+        /// The input the step sends, by field, as it reads; a minted identity reads
+        /// `<minted identity>`.
+        input: String,
+        /// The input fields the step sends as a minted identity, in order.
+        minted: Vec<String>,
+    },
     /// A scenario needs a step of a command the system issues itself whose outcome addresses no
     /// existing record — it creates one, or it names no `instance:` — so there is no instance to
     /// await its outcome on, and the command is never driven in its place (beyond10x/ess#542,
@@ -1324,6 +1346,17 @@ pub enum RefusalCause {
 /// `RefusalCause::InvariantInputUnanswered`'s number in the `SYNTH` family, the next after
 /// [`SYSTEM_DECIDED_REFUSAL`] (beyond10x/ess#738).
 pub const INVARIANT_INPUT_UNANSWERED: u16 = 25;
+
+/// `RefusalCause::MintedIdentityCompared`'s number in the `SYNTH` family, the next after
+/// [`INVARIANT_INPUT_UNANSWERED`] (0.99.16).
+pub const MINTED_IDENTITY_COMPARED: u16 = 26;
+
+/// The repair for a guard comparing a minted identity with a literal of the suite (0.99.16).
+const MINTED_IDENTITY_REPAIR: &str = "no literal of the suite equals an identity the target mints \
+     while the scenario runs; cover the branch with an authored scenario (ess-scenario/5) that \
+     arranges the row with `setup:` under an identity the file states and sends that instance \
+     where the guard compares it, or let the creating command take the identity as an input \
+     rather than minting it";
 
 /// The repair for an input that breaks an entity invariant with no outcome declared for it
 /// (beyond10x/ess#738).
@@ -1775,6 +1808,7 @@ impl RefusalCause {
                 "nothing to change in the specification; this is a defect in ess to report, with \
                  the specification that produced it"
             }
+            Self::MintedIdentityCompared { .. } => MINTED_IDENTITY_REPAIR,
             Self::AbsenceUnwitnessed { .. } => ABSENCE_REPAIR,
             Self::ChildUnwitnessed { .. } => CHILD_REPAIR,
             Self::SystemIssuedUnaddressed { .. } => UNADDRESSED_REPAIR,
@@ -1975,6 +2009,11 @@ crate::authored::diagnostic_catalogue! {
              its invariants, so the model declares no outcome for an input outside it; the \
              invariant scenario stands without that input.",
             INVARIANT_INPUT_REPAIR;
+        Self::MintedIdentityCompared { .. } => MINTED_IDENTITY_COMPARED,
+            "A synthesized step requires a branch that a guard comparing an identity the target \
+             mints with a literal of the suite, a caller attribute or a stored field, answers \
+             otherwise; no literal equals a minted identity, so the step is withdrawn.",
+            MINTED_IDENTITY_REPAIR;
     }
 }
 
@@ -2151,6 +2190,38 @@ impl fmt::Display for RefusalCause {
                 f,
                 "a step requires `{required}` for {input}, which its own guard ({guard}) refutes"
             ),
+            Self::MintedIdentityCompared {
+                required,
+                first,
+                guard,
+                input,
+                minted,
+            } => {
+                match first {
+                    Some(first) => write!(
+                        f,
+                        "a step requires `{required}` for {input}, which `{first}` ({guard}) \
+                         answers first"
+                    )?,
+                    None => write!(
+                        f,
+                        "a step requires `{required}` for {input}, which its own guard ({guard}) \
+                         refutes"
+                    )?,
+                }
+                let fields: Vec<String> = minted.iter().map(|field| format!("`{field}`")).collect();
+                let (named, verb) = match fields.as_slice() {
+                    [one] => (one.clone(), "is"),
+                    [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "are"),
+                    [] => ("an input".to_owned(), "is"),
+                };
+                write!(
+                    f,
+                    "; {named} {verb} sent as an identity the target mints while the scenario \
+                     runs, which equals no literal of the suite, and the guard is decided over \
+                     the literals beside it, a caller attribute or a field a row stored from one"
+                )
+            }
             Self::AbsenceUnwitnessed { reference, reason } => {
                 write!(f, "no arrangement leaves `{reference}` absent: {reason}")
             }
@@ -21439,15 +21510,21 @@ fn contradicted(ir: &EssIr, steps: &[ScenarioStep]) -> Option<RefusalCause> {
                 _ => None,
             })
             .collect();
+        // A guard that compares a minted identity with a literal of the suite has its own code,
+        // `ESS-SYNTH-026`: the specification is sound, and the repair is the author's (0.99.16).
+        let minted_compared = |first: Option<&ResolvedOutcome>, guard: &Predicate| {
+            RefusalCause::MintedIdentityCompared {
+                required: outcome.name.clone(),
+                first: first.map(|first| first.name.clone()),
+                guard: guard.to_string(),
+                input: sent_as_text(input, &minting),
+                minted: minting.iter().map(|field| (*field).to_owned()).collect(),
+            }
+        };
         if let Some((first, guard)) =
             minted_row_answers_first(ir, command, outcome, &named, (&minting, &literals))
         {
-            return Some(RefusalCause::PrecedenceContradicted {
-                required: outcome.name.clone(),
-                first: Some(first.name.clone()),
-                guard: guard.to_string(),
-                input: sent_as_text(input, &minting),
-            });
+            return Some(minted_compared(Some(first), guard));
         }
         // No guard to decide, so nothing the literals could contradict: the input is not replayed.
         if before.is_empty() && own.is_none() {
@@ -21464,9 +21541,12 @@ fn contradicted(ir: &EssIr, steps: &[ScenarioStep]) -> Option<RefusalCause> {
         };
         // What the literals decide of `guard`; nothing where it reads an opaque field or anything
         // but the command's input — a caller attribute, a binder — which `defined()` would read
-        // as absent. A comparison of a minted input with a caller attribute is decided first.
+        // as absent. A comparison of a minted input with a caller attribute is decided first, and
+        // a guard only that comparison let the literals decide is reported as such: without it
+        // the guard reads a caller attribute and is left undecided.
         let decided = |guard: &Predicate| {
             let rewritten = caller::minted_against_caller(guard, &minting, caller);
+            let minted = rewritten.is_some();
             let guard = rewritten.as_ref().unwrap_or(guard);
             let input_only = guard.fact_paths().iter().all(|path| {
                 path.segments().first().is_some_and(|root| {
@@ -21474,9 +21554,12 @@ fn contradicted(ir: &EssIr, steps: &[ScenarioStep]) -> Option<RefusalCause> {
                         && command.input.iter().any(|field| field.name == *root)
                 })
             });
-            input_only.then(|| facts.decide(guard))
+            input_only.then(|| (facts.decide(guard), minted))
         };
-        let contradiction = |first: Option<&ResolvedOutcome>, guard: &Predicate| {
+        let contradiction = |first: Option<&ResolvedOutcome>, guard: &Predicate, minted: bool| {
+            if minted {
+                return minted_compared(first, guard);
+            }
             RefusalCause::PrecedenceContradicted {
                 required: outcome.name.clone(),
                 first: first.map(|first| first.name.clone()),
@@ -21485,14 +21568,14 @@ fn contradicted(ir: &EssIr, steps: &[ScenarioStep]) -> Option<RefusalCause> {
             }
         };
         for (first, guard) in before {
-            if matches!(decided(guard), Some(Decision::Satisfied)) {
-                return Some(contradiction(Some(first), guard));
+            if let Some((Decision::Satisfied, minted)) = decided(guard) {
+                return Some(contradiction(Some(first), guard, minted));
             }
         }
         // The branch's own `when:` over the input, where that alone selects it.
         if let Some(predicate) = own {
-            if matches!(decided(predicate), Some(Decision::Refuted(_))) {
-                return Some(contradiction(None, predicate));
+            if let Some((Decision::Refuted(_), minted)) = decided(predicate) {
+                return Some(contradiction(None, predicate, minted));
             }
         }
     }
