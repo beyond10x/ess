@@ -14,7 +14,7 @@ tags:
 relations:
 - serves: vision:O2
 - informed_by: epic:ess-ui-renderer-neutral-ui
-revision: 2
+revision: 3
 ---
 ## Need
 
@@ -91,3 +91,9 @@ The same need on an action, from a consumer's document on ess 0.94.0: an action'
 cannot depend on whether another read returned rows. No reproduction of our own for the action;
 the expression forms are the ones the Need section lists, so the spelling this draft asks for
 ("this read has a row") is asked for an action's `visible` too.
+
+## Reported again (2026-11-28)
+
+A downstream that described an existing operator UI in `ess-ui/1` on 0.99.2 (received 2026-11-28) lists under `unmapped` a section that hides itself while its read has no row: a panel of open alerts that is not drawn at all when there are none. It is this draft's need, for a section's own read.
+
+Fact, on `main` at `3dc2eabde1` and since 0.99.2: `section.<name>.row` reads the first row of another section that reads, "absent while the section loads and when it is empty" (`website/docs/reference/ess-ui.md`, Expressions), so `visible: section.<other>.row` hides a section while another one is empty. A section's own `visible` cannot use its own row the same way without a rule for the read of a section that is not drawn, which is the second point under "What a design has to settle" above. The fit review owed above answers it for a section's own read too.

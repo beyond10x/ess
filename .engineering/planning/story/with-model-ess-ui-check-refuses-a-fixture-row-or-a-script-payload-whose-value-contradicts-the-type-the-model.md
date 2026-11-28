@@ -9,7 +9,7 @@ tags:
 - gap-reports-2026-11-24
 relations:
 - serves: vision:O2
-revision: 2
+revision: 3
 ---
 ## Need
 
@@ -275,3 +275,7 @@ specification of reusable building blocks.
   Recommended: A. The rows a journey reads are the ones a test writes; leaving them out keeps the hole
   where the report found it. Fails closed.
 - **SX-D1 and SX-D2** stand open as written above, with the recommendations given there.
+
+## A third report of the same gap (2026-11-28)
+
+A downstream that described an existing operator UI in `ess-ui/1` on 0.99.2 (received 2026-11-28) asks for this story's check: `ess ui check` does not check fixture rows against the types of the view's fields, so a mistyped value passes. It is the same gap as the two reports above, from a third adopter. `main` at `3dc2eabde1` has no such check (the Checks table of `website/docs/reference/ess-ui.md` names none that reads a fixture row's values). No decision changes.

@@ -11,7 +11,7 @@ tags:
 relations:
 - serves: vision:O2
 - informed_by: epic:ess-ui-renderer-neutral-ui
-revision: 1
+revision: 2
 ---
 ## Outcome
 
@@ -115,3 +115,7 @@ Would add to `ess-ui/1`: `navigate` on a column or record `Field`, the shape of 
 ## Source
 
 A downstream page generator, report of 2026-11-25, requirement 3.
+
+## Reported again (2026-11-28)
+
+A downstream that described an existing operator UI in `ess-ui/1` on 0.99.2 (received 2026-11-28) lists under `unmapped` a link from a cell to another page with a parameter read from the row: the same need as this story's Outcome, from a second adopter. It changes no decision; CL-D1 A and CL-D2 A cover it.
