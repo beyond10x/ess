@@ -6878,12 +6878,61 @@ pub(super) fn held_key_within(ir: &EssIr, within: &BTreeSet<QualifiedName>) -> S
     })
 }
 
+/// The rows of `ir` held on this thread ([`holding`]) of an entity that owns another (`owns`), as
+/// [`held_key`] writes them: the held rows a search reads through the owner of a row it arranges.
+/// [`held_owner`] answers only such a row, and [`held`] is asked through the link a row is filed
+/// under its owner by (beyond10x/ess#553); [`held_unowning`] counts the times it was asked for any
+/// other.
+pub(super) fn held_owners_key(ir: &EssIr) -> String {
+    let owning = owning(ir);
+    HELD.with(|held| {
+        held.borrow()
+            .iter()
+            .filter(|held| std::ptr::eq(held.model, ir) && owning.contains(held.entity.name()))
+            .map(|held| held.digest().to_string())
+            .collect::<Vec<_>>()
+            .join(";")
+    })
+}
+
+/// The entities of `ir` that own another (`owns`). Kept per model.
+fn owning(ir: &EssIr) -> std::rc::Rc<BTreeSet<QualifiedName>> {
+    let make = || {
+        ir.entities()
+            .keys()
+            .flat_map(|name| ir.relations_carried_by(name).into_values())
+            .filter(|carried| carried.relation.kind == ess_domain::entity::RelationKind::Owns)
+            .map(|carried| carried.source.clone())
+            .collect::<BTreeSet<QualifiedName>>()
+    };
+    super::made::kept(ir, "owning entities", make).unwrap_or_else(|| std::rc::Rc::new(make()))
+}
+
+thread_local! {
+    /// How many times [`held`] was asked on this thread for a row of an entity that owns none.
+    static HELD_UNOWNING: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times [`held`] was asked on this thread for a row of an entity that owns none, held
+/// or not: a read [`held_owners_key`] does not name.
+pub(super) fn held_unowning() -> u64 {
+    HELD_UNOWNING.with(std::cell::Cell::get)
+}
+
+/// Adds `more` to the count of [`HELD_UNOWNING`] on this thread.
+pub(super) fn add_held_unowning(more: u64) {
+    HELD_UNOWNING.with(|count| count.set(count.get() + more));
+}
+
 /// The held row of `entity` named `instance` ([`holding`]), as the steps so far leave it.
 pub(super) fn held(
     ir: &EssIr,
     entity: &EntityHandle,
     instance: &super::InstanceName,
 ) -> Option<Arrangement> {
+    if !owning(ir).contains(entity.name()) {
+        HELD_UNOWNING.with(|count| count.set(count.get() + 1));
+    }
     HELD.with(|held| {
         held.borrow()
             .iter()

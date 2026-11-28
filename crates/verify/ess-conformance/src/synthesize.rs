@@ -3630,6 +3630,15 @@ pub fn beside_rows_checked<R>(run: impl FnOnce() -> R) -> (R, u64) {
     related_guard::beside_checks(run)
 }
 
+/// What `run` returns, how many arrangements of a run reading several rows on this thread found
+/// no row beside the one the run is arranged around, and how many of them searched for those
+/// rows rather than answered from what the synthesis found before: the work a test bounds where
+/// a wall-clock bound would depend on the machine. Not part of the suite.
+#[doc(hidden)]
+pub fn failed_beside_arrangements<R>(run: impl FnOnce() -> R) -> (R, (u64, u64)) {
+    related_guard::strict_beside_refusals(run)
+}
+
 /// What `run` returns, how many rows of creating branches it asked for on this thread, and how
 /// many of them were made rather than answered from what the synthesis made before: the work a
 /// test bounds. Not part of the suite.

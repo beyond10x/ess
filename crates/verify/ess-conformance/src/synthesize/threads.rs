@@ -151,6 +151,11 @@ pub(super) const STATE: &[(&str, &str, Handling)] = &[
         Handling::Counter,
     ),
     ("synthesize/related_guard.rs", "OWN_WORK", Handling::Counter),
+    (
+        "synthesize/related_guard.rs",
+        "STRICT_REFUSED",
+        Handling::Counter,
+    ),
     ("synthesize/row_set.rs", "ATTEMPTS", Handling::Counter),
     ("synthesize/row_set.rs", "SELECTORS", Handling::Counter),
     ("synthesize/row_set.rs", "TRIED", Handling::Counter),
@@ -167,6 +172,11 @@ pub(super) const STATE: &[(&str, &str, Handling)] = &[
         Handling::Counter,
     ),
     ("synthesize/subject_fact.rs", "HELD", Handling::Scope),
+    (
+        "synthesize/subject_fact.rs",
+        "HELD_UNOWNING",
+        Handling::Counter,
+    ),
     (
         "synthesize/subject_fact.rs",
         "INPUTS_MADE",
@@ -520,6 +530,8 @@ work! {
     own_arranged: u64 = related_guard::taken_own_work().0;
     own_strict: u64 = related_guard::taken_own_work().1;
     own_deepest: usize = related_guard::taken_own_work().2;
+    strict_refused: u64 = related_guard::taken_strict_refused().0;
+    strict_searched: u64 = related_guard::taken_strict_refused().1;
     attempts: u64 = row_set::taken_attempts();
     selectors: u64 = row_set::taken_selectors();
     tried: u64 = row_set::taken_tried();
@@ -527,6 +539,7 @@ work! {
     run_made: u64 = run_memo::taken_made();
     traversals: u64 = super::shorthand::taken_traversals();
     fields_bound: u64 = subject_fact::taken_fields_bound();
+    held_unowning: u64 = subject_fact::held_unowning();
     inputs_asked: u64 = subject_fact::taken_inputs_made().0;
     inputs_made: u64 = subject_fact::taken_inputs_made().1;
     inputs_built: usize = crate::witness::taken_built();
@@ -573,6 +586,7 @@ impl Work {
         "synthesize/related_guard.rs:FIXED_TRIED",
         "synthesize/related_guard.rs:OWN_OVERLAY_WORK",
         "synthesize/related_guard.rs:OWN_WORK",
+        "synthesize/related_guard.rs:STRICT_REFUSED",
         "synthesize/row_set.rs:ATTEMPTS",
         "synthesize/row_set.rs:SELECTORS",
         "synthesize/row_set.rs:TRIED",
@@ -580,6 +594,7 @@ impl Work {
         "synthesize/run_memo.rs:MADE",
         "synthesize/shorthand.rs:TRAVERSALS",
         "synthesize/subject_fact.rs:FIELDS_BOUND",
+        "synthesize/subject_fact.rs:HELD_UNOWNING",
         "synthesize/subject_fact.rs:INPUTS_MADE",
         "witness.rs:BUILT",
         "witness.rs:CLONED",
@@ -628,6 +643,7 @@ impl Work {
             self.own_overlay_asked,
         ));
         related_guard::add_own_work((self.own_arranged, self.own_strict, self.own_deepest));
+        related_guard::add_strict_refused((self.strict_refused, self.strict_searched));
         row_set::add_attempts(self.attempts);
         row_set::add_selectors(self.selectors);
         row_set::add_tried(self.tried);
@@ -635,6 +651,7 @@ impl Work {
         run_memo::add_made(self.run_made);
         super::shorthand::add_traversals(self.traversals);
         subject_fact::add_fields_bound(self.fields_bound);
+        subject_fact::add_held_unowning(self.held_unowning);
         subject_fact::add_inputs_made((self.inputs_asked, self.inputs_made));
         crate::witness::add_built(self.inputs_built);
         crate::witness::add_cloned(self.builders_cloned);
