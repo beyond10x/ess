@@ -13,7 +13,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:periodic-binding-trigger-contract
 - informed_by: story:system-issued-command-is-awaited-not-driven
-revision: 3
+revision: 4
 ---
 ## Need
 
@@ -79,3 +79,12 @@ Open, lettered. The form is open. Recommended: C.
 ## Status
 
 Pull request 842 (https://github.com/beyond10x/ess/pull/842, "feat: component steps, and batch 10's units") is open and not delivered (2026-11-27): red test `e7df708f0e` and fix `b6991cb9de` for component steps; the pull request also carries the open-format batch of `ess/38` and the story of the comparison over an absent Optional field. Delivery form D162 A. Not in any release.
+
+## Authored scenarios and system-issued commands, 2026-11-28
+
+A downstream consumer asks (2026-11-28, ess 0.99.14) for authored scenarios that exercise commands the system issues itself, and reads the authoring refusals `ESS-AUTHOR-044`, `ESS-AUTHOR-045` and `ESS-AUTHOR-046` as the obstacle. Assessed with `.agents/skills/assessing-external-requests/SKILL.md`; decision: decline the driven form with the released idiom, and take the step-effect part into this story.
+
+- **Released today: the awaited form.** An authored act that names a system-issued command and no actor is read as the system's own step. It compiles to `await_outcome` for an accepting or external outcome and to `expect_not_issued` for a refusal outcome, its `input:` is the stated, partial input, and the identity input is required (`docs/design/system-issued-commands.md`, "Every lane", row "authored"). The three codes refuse the forms that cannot be that: `ESS-AUTHOR-044` an act that sends such a command as a system actor, `ESS-AUTHOR-045` an awaited act that names no record, `ESS-AUTHOR-046` a refusal act that claims what only an issued command answers (`website/docs/reference/diagnostics.md`).
+- **Refused by design: driving a system-issued command with inputs the author chooses.** The design page decides "Every input of a system-issued command is decided by the system" (`docs/design/system-issued-commands.md`, "Inputs: decided and minted"), and names the alternative it rejected, "authored scenarios only (an author marks steps as awaited)", as insufficient for synthesis, not as a form to add for authors. A caller cannot be the system, so a driven act names a non-system actor and is checked as a grant refusal.
+- **What this story takes.** The `steps:` of `ess/38` (on `main`, unreleased) run after each command a scenario sends, on the interpreted target, with the inputs read from a view row or none (`docs/design/component-steps.md`); they run steps, not chosen inputs. An authored scenario that sends a command and then reads a view therefore already sees the steps' effect on the interpreted target. What is missing, and is acceptance of this story: a documented authored form that states the step's effect (`await_outcome` on the step's command, reached through a step rather than only through a command the scenario sent), and an authored scenario of a time step that states the period it advances.
+- Decision recorded for the requester: the driven form is declined with the awaited idiom; the step form joins D3 of this story. No new story: the findings are covered by this feature.
