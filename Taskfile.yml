@@ -667,6 +667,7 @@ tasks:
       - rm -f {{.NEXTEST_ARCHIVES}}/workspace-{{.OTHER_GROUP}}.tar.zst
       - cargo nextest list --archive-file {{.NEXTEST_ARCHIVES}}/workspace-{{.GROUP}}.tar.zst --workspace-remap . --extract-to . --extract-overwrite > /dev/null
       - rm {{.NEXTEST_ARCHIVES}}/workspace-{{.GROUP}}.tar.zst
+      - task: restore-harness-modes
       - rm -f target/nextest/ci/junit.xml
       - defer: { task: test-slowest }
       - '{{.TEST_STEP}} test-shard 1483 cargo nextest run --binaries-metadata target/nextest/binaries-metadata.json --cargo-metadata target/nextest/cargo-metadata.json --workspace-remap . --target-dir-remap target --profile ci --no-fail-fast --partition slice:{{.PART}}'
@@ -713,6 +714,17 @@ tasks:
     desc: Extract the feature-off archive `test-feature-off` runs.
     cmds:
       - cargo nextest list --archive-file {{.NEXTEST_ARCHIVES}}/feature-off.tar.zst --workspace-remap . --extract-to . --extract-overwrite > /dev/null
+      - task: restore-harness-modes
+
+  restore-harness-modes:
+    desc: Give the harness executables under the nextest archives directory back their execute bit, which `actions/upload-artifact` drops.
+    cmds:
+      - |
+        find {{.NEXTEST_ARCHIVES}}/ -type f ! -name '*.tar.zst' | while IFS= read -r file; do
+          if [ "$(head -c 4 "$file" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; then
+            chmod +x "$file"
+          fi
+        done
 
   test-slowest:
     desc: Print the ten slowest tests of the last nextest run under the `ci` profile, from its JUnit report; prints and never fails.

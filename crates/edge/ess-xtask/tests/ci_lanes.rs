@@ -992,6 +992,96 @@ fn the_test_shards_run_the_archives_two_jobs_build_side_by_side_and_compile_noth
     }
 }
 
+/// `actions/upload-artifact` stores files without their Unix modes, so the harness executables the
+/// archive jobs build into `target/nextest-archives/` arrive in a shard without `+x` (PR 852: eight
+/// of twenty shards died with "Permission denied (os error 13)"). Every task a shard runs reaches
+/// `restore-harness-modes`, and that task gives every executable back its bit.
+#[test]
+fn harness_executables_uploaded_as_plain_artifacts_get_their_execute_bit_back_in_every_shard() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let ci = yaml(".github/workflows/ci.yml");
+    let taskfile = yaml("Taskfile.yml");
+    let directory = text(&taskfile["vars"]["NEXTEST_ARCHIVES"]);
+    let uploads_the_directory = ci["jobs"]
+        .as_mapping()
+        .into_iter()
+        .flatten()
+        .flat_map(|(_, job)| job["steps"].as_sequence().into_iter().flatten())
+        .any(|step| {
+            text(&step["uses"]).starts_with("actions/upload-artifact@")
+                && text(&step["with"]["path"]) == directory
+        });
+    assert!(
+        uploads_the_directory,
+        "no job uploads `{directory}`; this case guards that upload"
+    );
+    for shard_task in ["test-shard", "test-feature-off"] {
+        let mut reach = BTreeSet::new();
+        reached(&taskfile, shard_task, &mut reach);
+        assert!(
+            reach.contains("restore-harness-modes"),
+            "`{shard_task}` runs files of an artifact upload, which drops the execute bit, without \
+             `restore-harness-modes`"
+        );
+    }
+
+    let [restore] = shell_commands(&taskfile, "restore-harness-modes")
+        .try_into()
+        .expect("`restore-harness-modes` runs one command");
+    let restore = restore.replace("{{.NEXTEST_ARCHIVES}}", directory);
+    assert!(
+        !restore.contains("{{"),
+        "a template this case cannot expand: {restore}"
+    );
+    let scratch = Scratch::new("restore-harness-modes");
+    let elf: &[u8] = b"\x7fELF\x02\x01\x01\x00 harness";
+    let files: [(&str, &[u8], bool); 6] = [
+        ("http-binding-servers/0123abcd", elf, true),
+        ("http-binding-servers/4567ef01", b"", false),
+        (
+            "schema-contract-native-crates/0123abcd/default/behavior-1",
+            elf,
+            true,
+        ),
+        (
+            "schema-contract-native-crates/0123abcd.default.failed",
+            b"error\n",
+            false,
+        ),
+        ("json-body-closure-harness", elf, true),
+        ("workspace-a.tar.zst", b"\x28\xb5\x2f\xfd archive", false),
+    ];
+    for (name, bytes, _) in files {
+        let path = scratch.0.join(directory).join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, bytes).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg(&restore)
+        .current_dir(&scratch.0)
+        .output()
+        .expect("sh runs");
+    assert!(
+        output.status.success(),
+        "`restore-harness-modes` fails: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for (name, _, executable) in files {
+        let mode = fs::metadata(scratch.0.join(directory).join(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o111 != 0,
+            executable,
+            "`restore-harness-modes` leaves {name} at mode {mode:o}"
+        );
+    }
+}
+
 /// Every archive a shard downloads, with the step id of its first attempt and the task that runs
 /// it.
 const ARCHIVE_DOWNLOADS: [(&str, &str, &str); 2] = [
