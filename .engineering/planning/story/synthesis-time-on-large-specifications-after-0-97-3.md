@@ -49,7 +49,7 @@ scope:
   path: crates/verify/ess-conformance/tests/fixtures/synthesis-suite-bytes-table.tsv
 - confidence: inferred
   path: crates/verify/ess-conformance/tests/stored_rows_decided_once_work.rs
-revision: 26
+revision: 28
 ---
 ## Outcome
 
@@ -261,3 +261,26 @@ work-bound test on a generic model with long step lists, and a before and after 
 `examples/billing`) applies to this adopter too, and the adopter's own run is the check that the
 figure comes down. A bisect between 0.99.2 and 0.99.9 with the timing as the test is the first
 step, as `AGENTS.md` asks of a step that got slower.
+
+## Delivery
+
+0.99.13 removes the cost that commit `10c8356d23` (pull request 835, shipped in 0.99.8; the first slow commit of the table above) put on a creator beside a row-set refusal. Two changes, tag 0.99.13 on `a3a78c82fd` (branch `hotfix/0.99.13`, commits `29b3cf817e` and `da3d470e5e`):
+
+- the memo key of an arranged creation leaves out the fields the creating command copies into its row and reads nowhere (unread chosen fields), and the identities of the rows it reads that it names itself (via-field identities), so such inputs are arranged once: a reduced model took 585 s (beyond 600 s on 0.99.11) and takes 378 s, same suite;
+- whether a row arranged beside a creator leaves the branch under test to answer an input (`Around::admits`) is decided once per model and synthesis: a model set of 1,074 scenarios took 263 s (47 s on 0.99.7) and takes 93 s, same suite.
+
+[0.99.13](https://github.com/beyond10x/ess/releases/tag/0.99.13) is released, published 2026-11-28 14:02 CET by the organization bot with four archives and `SHA256SUMS`. Pull request 853 brings `hotfix/0.99.13` to `main`; it was open when this was written. The figures above are the CHANGELOG's; this story's acceptance (at most twice 0.99.7's 57 ms per scenario, under 4 GB) waits for the adopters' runs on 0.99.13.
+
+## Reports of 2026-11-28 on 0.99.2
+
+Four downstream reports of 2026-11-28, all on 0.99.2, each asked for a run on 0.99.13. Shapes named generically; the specifications are private.
+
+1. A governance specification: 386 s against 78 s for the same repository without its governance packs (three runs at once, `--jobs 4`). Two guard shapes carry most of it, each found by removing it:
+   - an `exists` over a list field of a related record inside a refusal guard, beside four equality disjuncts and an expiry test in one `any:` (`when_related: {via: input.<grant>, predicate: {any: [… , {exists: {in: <list field>, as: e, that: e == input.<case>}}]}}`): about 170 s of 386 s. Split into five related branches it cost more (325 s), not less;
+   - a guard across a cross-domain relation (a proposal in one domain that references a decision in another): about 156 s.
+   After both were reshaped the tree still took 211 s against 81 s, spread over the arrangement of the rows two domains share; no single removal saved more than about 20 s.
+2. The same downstream's earlier report (finding F4): its synthesis went from 28 s to 215 s, and a reduced model with a related read of a list field of prohibited scopes beside coverage refusals took over 13 minutes against about 100 s without that read. Whether this is the shape 0.99.13 addresses (Delivery above) is open.
+3. An infrastructure specification (finding C2): a command reading two related rows, 8.5 s for each read alone and 22.1 s for both. 0.99.13's first fix arranges a creation that reads two related rows once per input that differs only in fields it does not read. The reporter's profile named `witness::search_with`, `input::bind`, `EssIr::named_type` and `relations_carried_by`.
+4. A control-plane specification (finding W2): 36 outcomes of one command refused by three row-set guards, which 0.99.8's `10c8356d23` (pull request 835) likely fixed, and 33 `ESS-SYNTH-003` refusals of one arrangement.
+
+What each run on 0.99.13 must report: wall time, peak memory, scenario and refusal counts, and the suite hash against 0.99.2. A shape still over this story's acceptance after 0.99.13 gets a neutral reproduction under `.engineering/repro/` and a bisect, as `AGENTS.md` asks.

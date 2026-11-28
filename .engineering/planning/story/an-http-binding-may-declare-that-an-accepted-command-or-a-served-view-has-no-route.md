@@ -33,7 +33,7 @@ scope:
   path: docs/design/http-presentation-binding.md
 - confidence: inferred
   path: website/docs/guides/http-routes.md
-revision: 15
+revision: 16
 ---
 ## Outcome
 
@@ -230,3 +230,7 @@ If IF-D1 is A and IF-D2 is A, the first request's `unserved:` list and this key 
 ### Scope
 
 Same files as the first request (the Scope list above). Added in this section: `crates/generate/ess-gen/tests/openapi.rs` as the schema-use check it names; no new crate. Out of scope here: a named interface in `ess/N`, a composition that selects operations, an HTTP conformance target, an `ess verify diff` of bindings.
+
+## Requester's answer (2026-11-28)
+
+The requester of the second request (an interface that exports a named subset of a component) accepted IF-D1 to IF-D4 as A on 2026-11-28. It is owed the version of the release that ships the key, named when it ships.

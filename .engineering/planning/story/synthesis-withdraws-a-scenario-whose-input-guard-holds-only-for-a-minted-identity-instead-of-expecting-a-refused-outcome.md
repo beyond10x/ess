@@ -30,7 +30,7 @@ scope:
   path: crates/verify/ess-conformance/tests/fixtures/a-guard-over-a-minted-identity.yaml
 - confidence: cited
   path: crates/verify/ess-conformance/tests/fixtures/synthesis-suite-bytes-table.tsv
-revision: 12
+revision: 13
 ---
 ## Outcome
 
@@ -116,3 +116,7 @@ Self-check, answered. Synthesis runs no scenario against the interpreter: `Inter
   - B: a check inside `synthesize` that runs every scenario against `Interpreted` and withdraws a failing one. Strong, but it adds a run to every synthesis and hides a synthesis defect instead of naming it.
   - C: nothing beyond the fixtures.
 - D3. Release path. A (recommended): a wave story; the defect is not adopter-reported and the suite it removes is wrong today. B: a hotfix on request, by the Hotfix section of `AGENTS.md`; it changes suites of existing models, so the notes say so.
+
+## A second downstream (2026-11-28)
+
+A second downstream (a control-plane specification, 2026-11-28, on 0.99.2, finding W1) hits this shape: a guard `tenant_id != caller.tenant_id` on commands whose tenant row is created by a command that mints its identity. Synthesis sets the caller's attribute from a literal while the row the scenario addresses carries the captured, minted identity, so the guard holds and 11 scenarios (two domains, among them a registration command's accepting outcome) expect an outcome the interpreter does not give. The reporter's words: tie the caller attribute to the captured identity, or refuse the scenario naming the guard and the input. The second is this story's Outcome; the first is a design option this story's Decisions should name beside it (a caller whose attribute is set from an identity the run captured, where the arrangement creates the row before the caller acts).

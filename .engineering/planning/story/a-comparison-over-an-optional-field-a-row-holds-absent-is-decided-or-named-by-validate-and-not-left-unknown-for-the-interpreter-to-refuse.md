@@ -12,7 +12,7 @@ tags:
 relations:
 - serves: vision:O2
 - informed_by: story:an-absent-optional-under-false-and-unknown-is-arranged
-revision: 3
+revision: 4
 ---
 ## Need
 
@@ -67,3 +67,13 @@ Open, lettered. Recommended: B.
 ## Status
 
 Pull request 842 (https://github.com/beyond10x/ess/pull/842) is open and not delivered (2026-11-27): red test `f016bb9345` and fix `90b61d2a6a`; a refusal from `ess/38`, a warning below. Not in any release.
+
+## A view filter, where the targets disagree (2026-11-28)
+
+A further site of the same Unknown, where the targets disagree (checked read-only on `main` at `3dc2eabde1`, 2026-11-28, after a downstream asked whether "unknown is never silently false" holds for view filters):
+
+- The interpreter answers a view whose `filter:` is Unknown on a row as unsupported: `crates/verify/ess-conformance/src/interpret/views.rs:214` and `:223` (`Truth::Unknown => return Err(unsupported())`). Two cases hide the row instead: an absent text operand (`:210`) and a path through a reference that names no row (`:211-213`, from `ess/28`).
+- The generated Rust query keeps a row only where the filter is `Some(true)`, so Unknown hides it: `crates/generate/ess-synth/src/rust/behaviour/query.rs:110-112` ("false or unknown hides it", `retain(|held| … == Some(true))`). The Go query does the same (`crates/generate/ess-synth/src/go/behaviour/query.rs:5`, `:146`). This has been so since 0.46.0 ("a false or unknown filter drops it").
+- `docs/design/conditional-aggregate-measures.md` (Need: "fails on Unknown"; and "Unknown is never silently false") states the interpreter's rule for a view's filter and its measure conditions.
+
+So over a row whose filter compares an absent `Optional` field, the interpreter refuses the read and a generated server answers the rows without it. The view filter is one more site for this story's decision: decided or named by `validate`, as for the other sites, and where a generated query still meets Unknown it answers as the interpreter does (undetermined), not by hiding the row. The acceptance gains one case: a view filter over an absent `Optional` field, the same verdict from the interpreter and the Rust and Go queries.
