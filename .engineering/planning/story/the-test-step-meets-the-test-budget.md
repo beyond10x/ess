@@ -36,7 +36,7 @@ scope:
   path: crates/generate/ess-synth/tests/generated_view_queries.rs
 - confidence: cited
   path: crates/verify/ess-conformance/tests
-revision: 33
+revision: 34
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-21T21:10:59Z", actor: "human:timo", revision: 5}
 - {from: "proposed", to: "active", at: "2026-11-21T21:11:00Z", actor: "human:timo", revision: 6}
@@ -520,3 +520,28 @@ Acceptance, added: the four tests run in 60 s or less each, with the override en
 ## The slot build node holds no .git, 2026-11-29
 
 The slot build node holds no `.git` (found 2026-11-29 while gating a release branch on it): its copy of the tree has no repository, so the build script of `ess-xtask` refuses there. The gate's xtask steps ran only with a throwaway repository file made on the node, and 10 to 13 `test-xtask` tests failed in one run under the substituted `GIT_DIR`. The defect is slot's, not this repository's: a gate run on that node is not the local gate this story's budget is measured on until the node carries what the build script reads, and slot's own store is the place for the story that fixes it. Recorded here so that a red `ess-xtask` build or xtask step on that node is not read as a test over its bound.
+
+## Rounds 1 and 2 of the budget defects, 2026-11-29
+
+Three kinds of entry for the budget defects of 2026-11-29: the tests that ran over the bound on CI that day, the two rounds that removed the overrides, and what is left.
+
+**Seen over the bound on CI, 2026-11-29** (each a defect of this story, none a flake to rerun):
+
+- `ess-conformance` `adversary_one_row_pass2`, `adv2_one_row_no_repository_model_loses_a_one_row_snapshot`: killed at 95 s in the release run of 0.99.21 (shard 8; it passed on the pull request before). Fixed from 65 s to 2.3 s on branch `fix/test-budget-one-row` (commit `894c40e797`), override removed.
+- `ess-conformance` `adversary_273_pass1`, `sweep_every_input_identity_an_event_copies_is_compared`: killed at 70 s in a pull request run of 0.99.22 (shard 10; its override was 70 s, measured 58.2 s on CI earlier). Under round 1 it leaves the list of overrides.
+- `ess-conformance` `synthesis_suite_bytes_table`, `every_repository_model_keeps_its_synthesized_bytes`: killed at 67 s in the slow lane of the release run of 0.99.22 (override 67 s; no byte mismatch). It reads the shared synthesized corpus under round 1 (0.58 s on the build node).
+- The release run of 0.99.23's preparation, slow lane on the build node, 631 s: five tests over 60 s (two of `287` as wasm host builds, a `u22` sweep at 240 s, a `w3_266_267` dump at 277 s, a `u22` test at 66 s). Round 2 takes the wasm pair and D1 below the `u22` sweeps; its results do not name the `w3_266_267` dump, which stays open until measured.
+
+**Round 1** (pull request 862, branch `integration/test-budget-1129`, green 33 of 33 on `95f046da8e`; main merged as `14a18e9e8c`; open when this was written): three branches from the one-row fix, `fix/test-budget-cli` (40 of 40 overrides removed; a task `ui-tui-desk` builds the desk once, 128 s in the `build-tests` job), `fix/test-budget-synth` (26 of 35 removed, 4 lowered) and `fix/test-budget-conf` (39 of 43 removed; a task `synthesized-corpus` writes the synthesized corpus once under `target/`, tests read it). Runner overrides 119 to 13, and 2 at the default.
+
+**Round 2** (branch `fix/test-budget-round2`, head `1e1dca264f`, gate 7 of 7): overrides 13 to 2, both in the slow lane: `244b` window-free bytes at 115 s and the `u22` step-bound test at 99 s, each one product synthesis (55 to 65 s in a debug build; no smaller chain is cut short: 23 smaller shapes probed). The two wasm tests of `ess-synth` went from 81.9 s to 0.4 s and from 78.4 s to 1.4 s (their hosts are built by a task, once, shared); a cross-process dependency target is shared by the Rust-building tests; the step-limit test of `ci_lanes` was a flake at a one-second clock boundary and is deterministic.
+
+**What is not met.** The slow-lane step of `ess-conformance` ends under 120 s only at the build node's width (69 s with 61 tests); the whole `task test-slow` took 171 s with its setup, and at 6 test threads the `ess-conformance` step took 211 to 223 s, because the `u22` seed sweeps add up to 573 to 822 s of the summed test time (63 % of it). Decision D1 (2026-11-29, taken by the host operator): A, the sweeps run only when the synthesis stamp differs from the base's (the sources of synthesis changed), not on every pull request; B (release lane only), C (halve the seeds) and D (accept) were the others. The round 2 branch is to implement A; the cost of the sweeps themselves is `story:the-cost-per-seed-of-the-u22-sweeps-is-cut-so-that-a-synthesis-pull-request-s-slow-lane-ends-within-120-s` (new draft), so that a pull request that changes synthesis has a slow lane under 120 s.
+
+**A finding for the profile** (not adopted, `story:the-test-build-compiles-the-four-core-synthesis-crates-at-opt-level-1-when-it-cuts-the-slowest-tests` carries it): building four core crates at `opt-level = 1` cut two tests from 72 s to 25 s and from 64 s to 23 s.
+
+Acceptance, added:
+
+- No test of the list above runs over 60 s in a CI run of a pull request or of a release, and the runner configuration holds no override for it; the two slow-lane overrides left (`244b`, the `u22` step-bound test) are removed or each has a story naming its product cost.
+- The slow-lane step of `ess-conformance` ends within 120 s at 6 test threads on a pull request that changes synthesis (the `u22` story) and on one that does not; the measured time is recorded here.
+- A synthesis source change moves the stamp, and a pull request whose stamp equals the base's runs no `u22` sweep (D1 A), pinned by a case of `ci_lanes.rs` for each side.

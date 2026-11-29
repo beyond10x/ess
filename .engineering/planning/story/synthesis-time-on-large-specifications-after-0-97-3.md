@@ -49,7 +49,7 @@ scope:
   path: crates/verify/ess-conformance/tests/fixtures/synthesis-suite-bytes-table.tsv
 - confidence: inferred
   path: crates/verify/ess-conformance/tests/stored_rows_decided_once_work.rs
-revision: 33
+revision: 35
 ---
 ## Outcome
 
@@ -295,6 +295,8 @@ What each run on 0.99.13 must report: wall time, peak memory, scenario and refus
 
 Not sent: the release that carries the speed-ups of the two rounds (0.99.18, in release), owed to two downstream sessions that were stopped on 2026-11-28 22:21 CET; the 0.99.18 line owed from 2026-11-29 02:01 CET names level steps in `ess/38` for one downstream's scale-refusal case and the two rounds. Both sessions were allowed to run again on 2026-11-29 06:14 CET.
 
+Owed to the reporting downstream of the three subsets (2026-11-29): the id of `story:synthesis-time-does-not-grow-with-each-row-set-refusal-whose-filter-tests-that-a-related-row-does-not-exist`, and the 0.99.23 release when it is published; not sent (session not messaged). The measurement of the three subsets on 0.99.23 is owed back from the downstream.
+
 ## Round 2 of the memory and time fixes, 2026-11-29
 
 Round 2, 2026-11-29: the result, and the target is missed. A downstream's subset of its specification took 781 s and 7.4 GiB at `--jobs 4` after 0.99.19's related-row change, and did not finish within 900 s at `--jobs 2`. Two causes in the creation of a row a related-row guard needs were found and fixed on branch `fix/synthesis-blowup` (commit `98ed5f523b`): a created row was kept under a key that held every related-row search open on the thread, though the creation sends no command those searches are for, so each row of a chain created its unit again for every row above it (in a neutral chain of 60 rows the unit's related-row search ran 10,174 times for 95 distinct questions, 200 after); and the guard-directed witness search built the whole command input for each combination of a ladder group, where only the group's own atoms are read.
@@ -308,3 +310,19 @@ Measured, one synthesis at a time, memory-capped at 12 GiB, off the build pool:
 Why the rest is not shared: over 240 s of the downstream synthesis the creating command's most searched guard set was searched at 334 distinctions and gave 334 distinct answers, whose projections onto the paths the guards read are also 334 distinct, because every leaf a guard reads is built from the creation's distinction. A memo of an answer therefore shares no work between creations.
 
 The same downstream's reruns on 0.99.19 did not finish: two of its three subsets ran 3,912 s at 8.9 GB and 3,481 s at 7.3 GB with no suite, the third was not run, and the three are rerun on 0.99.21 one at a time under a 12 GiB memory cap and a 900 s limit; the second and third have not been measured on 0.99.21 and that is the open risk. The fix is in 0.99.21 (pull request 860, in preparation, not tagged when this was written (2026-11-29 12:48 CET)); 0.99.20, which it carries, was tagged and never published.
+
+## A downstream's three subsets on 0.99.21, 2026-11-29
+
+The downstream of the round 2 section measured its three subsets on 0.99.21, one at a time, under a 12 GiB memory cap and a 900 s limit:
+
+| subset | 0.99.13 | 0.99.21 | peak memory | scenarios |
+|---|---|---|---|---|
+| A | 143 s | 711 s | 7.2 GiB | 554 |
+| B | not measured | 706 s | 7.5 GiB | 588 |
+| C | 202 s | killed at 900 s, no suite | 12 GiB cap | none |
+
+All three are over this story's acceptance (about 300 s, under 4 GiB). The 0.99.13 era times are the same subsets on that release; A took 5 times as long on 0.99.21 and C more than 4 times, so the slowdown from 0.99.13 to 0.99.21 is the finding: the round 2 fixes that 0.99.21 carries did not remove it.
+
+Whether the row-set defect of that story is the cause here is not known. The next measurement is subset C on the release that carries its fix (0.99.23), then A and B. A subset still over its bound after that gets a neutral reproduction under `.engineering/repro/` and a bisect between 0.99.13 and 0.99.21 with the timing as the test, as `AGENTS.md` asks of a step that got slower.
+
+The row-set slowdown of the section "A slowdown from 0.99.8 on an adopter's specification" has a cause this story's profile did not name, and its own story: `story:synthesis-time-does-not-grow-with-each-row-set-refusal-whose-filter-tests-that-a-related-row-does-not-exist` (the creator search of each arranged row asked again for every count vector; its fix is in 0.99.23).
