@@ -12,7 +12,7 @@ tags:
 relations:
 - serves: vision:O2
 - informed_by: story:an-absent-optional-under-false-and-unknown-is-arranged
-revision: 6
+revision: 8
 ---
 ## Need
 
@@ -83,3 +83,25 @@ So over a row whose filter compares an absent `Optional` field, the interpreter 
 0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG: `ess specify validate` names a comparison over an `Optional` stored field that a row may hold absent, in a row-set selector, a related predicate, a `when_subject:` predicate or an `affects:` filter, with no `defined(<field>)` beside it; from `ess/38` it is refused as `missing_declaration`, below it a warning, and the answers and IR bytes do not move.
 
 0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.
+
+## A view filter, the requesting runtime's own case (2026-11-29)
+
+Requester input (a runtime that follows ESS's validation and interpreter, 2026-11-29): a view filter `<field> == param.<field>`, where `<field>` is an `Optional` field and a row holds no value, is refused by the interpreter, and the model's author asks for "absent never matches". This is the view-filter site of the story above, read through a requester's own case and run on the 0.99.22 release binary (no build) on a neutral model: an entity with an `Optional<String>` field, three views over it with a `String` parameter, and one authored scenario that creates one row with the value and one without and reads each view with the value.
+
+| View filter | `validate` | Interpreted run, row with the field absent |
+|---|---|---|
+| `tag == param.tag` | exit 0, valid, no warning | `unsupported`: `ESS-CF-TARGET: cannot expose interpreted view: the model does not determine a complete typed view observation` (7 passed, 1 unsupported) |
+| `all: [defined(tag), tag == param.tag]` | exit 0, valid | passed: the absent row is not a member, the row with the value is the one row read |
+| `all: [tag == param.tag, defined(tag)]` | exit 0, valid | passed: the same, so the order inside `all:` does not matter (a false term decides the conjunction; Unknown does not) |
+
+What this adds to the story, not decided here:
+
+- The form that says "absent never matches" exists today and is the page's own idiom (`defined(f)` beside the comparison, `docs/design/cross-record-and-stored-field-guards.md:185-188`). Nothing names it to the author of a view filter: `validate` exits 0 on the plain form with no warning, and the answer the author meets is `unsupported` from the interpreter, where a generated Rust or Go query hides the row (`crates/generate/ess-synth/src/rust/behaviour/query.rs:110-112`, the Go query beside it, per the section above).
+- D160 = B (a refusal from `ess/38`, a warning below it) covers a row-set selector, a related predicate, a `when_subject:` predicate and an `affects:` filter. It does not name a view filter, so on 0.99.22 the plain view filter above gets no warning. The view filter is the fifth site of the same decision and needs the same naming: decided or named by `validate`, with the `defined(f) and f == x` form in its hint.
+- The requester's wanted outcome is satisfied by the idiom alone, so under D160 = B nothing about the meaning of an absent comparison changes for them; their choice is between writing the idiom and waiting for A.
+
+The requester's own wording of the need is the first line of this section; their proposal is not a syntax (no key is asked for).
+
+## Owed lines
+
+The id of this story and of its section of 2026-11-29 (a view filter over an absent Optional, the requesting runtime's own case) is owed to the requesting runtime, with the two answers: the plain filter is refused by the interpreter and hides the row in generated Rust and Go, and `all: [defined(f), f == param.f]` gives "absent never matches". Not sent from the store.
