@@ -2457,3 +2457,12 @@ mod adversary_wrong_payload {
         assert!(missed.is_empty(), "{}", missed.join("\n"));
     }
 }
+
+/// Emits every package this file's tests run, for `task explore-lanes` to compile before them.
+/// A step of that task, never a test of the suite.
+#[test]
+#[ignore = "generator: `task explore-lanes` runs it before the tests"]
+fn write_the_explore_lanes() {
+    explore_lanes::write(&RUNNER, &[EXPLORE, BILLING, RETRY, PAIR].map(root_of));
+    explore_lanes::write(&WALK_RUNNER, &[reachable_external_spec(), calc_spec()]);
+}

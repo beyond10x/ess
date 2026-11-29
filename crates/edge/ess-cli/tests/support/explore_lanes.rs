@@ -1,19 +1,25 @@
 #![allow(dead_code)]
 
-//! Each case of a concurrent-explorer lane run once per test run, not once per test.
+//! Each package of a concurrent-explorer lane compiled once before the tests, and each case of a
+//! lane run once per test run, not once per test.
 //!
 //! Nextest runs every test in its own process, so a lane built behind a `OnceLock` was built again
 //! by every test that read it: each of `explore_concurrent`'s tests emitted, compiled and ran all
 //! eight lanes, 150 s on an idle build host and up to 316 s on CI, where each test only read one or
 //! a few cases (the organization rule `Tests stay fast`).
 //!
-//! Here each emitted package and each case's output is a directory under `CARGO_TARGET_TMPDIR`,
-//! keyed by the digest of what makes it: the `ess` binary and this test binary (path, length and
-//! modification time), the specification's bytes, every file placed into the package, the driver,
-//! and the case. The first test that needs one builds it under an exclusive `flock`; a test beside
-//! it waits on the lock and then reads it, and a later test reads it at once. A lock dies with its
-//! process, so a killed builder leaves no lock behind, and a directory without its `done` marker is
-//! built again. A test asks only for the cases it reads, and the cases it asks for run side by side.
+//! The packages are compiled by `task explore-lanes`, before the tests: each test binary's ignored
+//! `write_the_explore_lanes` emits its packages ([`write`]), and the task compiles each into the
+//! directory `ESS_EXPLORE_LANES` names, under the digest of its emitted files. Compiled by the first
+//! test that needed one, on a CI shard whose cache is always cold, a test paid up to eight package
+//! builds inside its 60 s and was killed beside two others doing the same (2026-11-29).
+//!
+//! Each case's output is a directory under `CARGO_TARGET_TMPDIR`, keyed by the package, the
+//! specification, the `ess` binary and this test binary (path, length and modification time) and
+//! the case. The first test that needs one runs it under an exclusive `flock`; a test beside it
+//! waits on the lock and then reads it, and a later test reads it at once. A lock dies with its
+//! process, so a killed runner leaves no lock behind, and a directory without its `done` marker is
+//! run again. A test asks only for the cases it reads, and the cases it asks for run side by side.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -231,102 +237,187 @@ fn once(lock: &Path, done: &Path, build: impl FnOnce()) {
     }
 }
 
-/// The lane directory of `runner` for `spec` in `language`, with its package emitted and compiled.
-fn package(runner: &Runner, spec: &Path, language: Language) -> PathBuf {
-    let mut hasher = Sha256::new();
-    for part in [
-        runner.name,
-        language.name(),
-        runner.go_module,
-        runner.go_run,
-        runner.ts_driver,
-        runner.env_cases,
-        runner.env_out,
-        runner.env_spec,
-    ] {
-        hasher.update(part.as_bytes());
-        hasher.update([0]);
+/// The variable that names the directory `task explore-lanes` compiles every package into.
+const BUILT: &str = "ESS_EXPLORE_LANES";
+
+/// The variable `task explore-lanes` sets for [`write`]: where each package's sources go before the
+/// task compiles them.
+const SOURCES: &str = "ESS_EXPLORE_LANES_SOURCES";
+
+/// How `task explore-lanes` compiles a package; part of every key, so a change to the task's
+/// commands names a change here.
+const RECIPE: &str = "explore-lanes/1: go: `GOWORK=off go test -c -o essconform.test .`; \
+typescript: `tsc --project runtime-test.tsconfig.json`; both in `<module>/essconform`";
+
+/// Emits the package `runner` runs for `spec` in `language` into the module directory `module`,
+/// with every file of the runner placed into it and what its compile reads beside it, and returns
+/// its name under [`BUILT`]: the runner, the language and the digest of every file of the module.
+///
+/// The name follows from the bytes `ess` emits, so a package emitted by another `ess` (another
+/// tree, or the feature-off build when its bytes differ) has another name, and a test never runs a
+/// package compiled from sources other than its own.
+fn emit_module(runner: &Runner, spec: &Path, language: Language, module: &Path) -> String {
+    if module.exists() {
+        fs::remove_dir_all(module).unwrap();
     }
-    hasher.update(identity(Path::new(env!("CARGO_BIN_EXE_ess"))).as_bytes());
-    hasher.update(identity(&std::env::current_exe().expect("this test binary")).as_bytes());
-    hasher.update(spec.to_string_lossy().as_bytes());
-    digest_tree(&mut hasher, spec);
+    let emitted = Command::new(env!("CARGO_BIN_EXE_ess"))
+        .current_dir(root())
+        .args(["verify", "conform", "synthesize", "--path"])
+        .arg(spec)
+        .args(["--target", language.name(), "--out"])
+        .arg(module)
+        .output()
+        .expect("the `ess` binary runs");
+    assert!(emitted.status.success(), "{}", printed(&emitted));
+    // The output-ownership record `ess` keeps beside what it wrote names a fresh anchor on every
+    // run; no compile and no run reads it, and the name follows the package's bytes alone.
+    fs::remove_dir_all(module.join(".ess-output")).expect("`ess` records the output it owns");
+    let package = module.join("essconform");
     let files = match language {
         Language::Go => runner.go_files,
         Language::TypeScript => runner.ts_files,
     };
     for (name, source) in files {
-        hasher.update(name.as_bytes());
-        hasher.update([0]);
-        hasher.update(source_bytes(source));
-        hasher.update([0]);
+        fs::write(package.join(name), source_bytes(source)).unwrap();
     }
+    match language {
+        Language::Go => fs::write(
+            module.join("go.mod"),
+            format!("module {}\n\ngo 1.24\n", runner.go_module),
+        )
+        .unwrap(),
+        Language::TypeScript => fs::write(
+            package.join("runtime-test.tsconfig.json"),
+            r#"{"extends":"./tsconfig.json","compilerOptions":{"types":[],"noCheck":true}}"#,
+        )
+        .unwrap(),
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(RECIPE.as_bytes());
+    hasher.update([0]);
+    digest_tree(&mut hasher, module);
+    let key = hex(&hasher.finalize());
+    format!("{}-{}-{}", runner.name, language.name(), &key[..32])
+}
+
+/// A directory of this process's own under `CARGO_TARGET_TMPDIR`, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(label: &str) -> Self {
+        Self::new_in(
+            &Path::new(env!("CARGO_TARGET_TMPDIR")).join("explore-lanes/emitted"),
+            label,
+        )
+    }
+
+    /// A directory in `parent`, so what is emitted into it moves out with a rename.
+    fn new_in(parent: &Path, label: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let path = parent.join(format!(
+            "{label}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The generator `task explore-lanes` runs through each test binary's ignored
+/// `write_the_explore_lanes`: emits the package of `runner` for every one of `specs` in both
+/// languages under [`SOURCES`], each in the directory named as [`BUILT`] will hold it compiled, for
+/// the task to compile. Never a test of the suite.
+pub fn write(runner: &Runner, specs: &[PathBuf]) {
+    let sources = std::env::var_os(SOURCES).unwrap_or_else(|| {
+        panic!("{SOURCES} is unset: `task explore-lanes` runs this generator and sets it")
+    });
+    let sources = PathBuf::from(sources);
+    fs::create_dir_all(&sources).unwrap();
+    std::thread::scope(|scope| {
+        for spec in specs {
+            for language in [Language::Go, Language::TypeScript] {
+                let sources = &sources;
+                scope.spawn(move || {
+                    let scratch = Scratch::new_in(sources, &format!(".{}", runner.name));
+                    let module = scratch.0.join("module");
+                    let name = emit_module(runner, spec, language, &module);
+                    let at = sources.join(&name);
+                    if at.exists() {
+                        return;
+                    }
+                    fs::create_dir_all(&at).unwrap();
+                    fs::rename(&module, at.join("module")).unwrap();
+                    fs::write(at.join("language"), language.name()).unwrap();
+                    println!("{name}: {}", spec.display());
+                });
+            }
+        }
+    });
+}
+
+/// The compiled package of `runner` for `spec` in `language`, as `task explore-lanes` built it
+/// (its module directory), and the lane directory under `CARGO_TARGET_TMPDIR` its cases write
+/// into.
+///
+/// The test emits the package again (about 0.1 s) and reads the compiled copy of exactly those
+/// bytes; no test compiles one. A package that is missing — the task did not run, or ran for
+/// another tree — fails naming the task, and one the task could not compile fails with the
+/// compiler's output.
+fn package(runner: &Runner, spec: &Path, language: Language) -> (PathBuf, PathBuf) {
+    let scratch = Scratch::new(runner.name);
+    let name = emit_module(runner, spec, language, &scratch.0.join("module"));
+    drop(scratch);
+    let built = std::env::var_os(BUILT).unwrap_or_else(|| {
+        panic!(
+            "{BUILT} is unset: run `task explore-lanes` and point {BUILT} at the directory it \
+             builds (`task test` and the CI shards set it)"
+        )
+    });
+    let module = Path::new(&built).join(&name);
+    if !module.join("built").is_file() {
+        let failed = Path::new(&built).join(format!("{name}.failed"));
+        match fs::read_to_string(&failed) {
+            Ok(log) => panic!(
+                "`task explore-lanes` could not compile {name} ({} in {language:?}):\n{log}",
+                spec.display()
+            ),
+            Err(_) => panic!(
+                "{} holds no package {name} ({} in {language:?}): run `task explore-lanes` \
+                 after building this tree's `ess`",
+                Path::new(&built).display(),
+                spec.display()
+            ),
+        }
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(name.as_bytes());
+    hasher.update(spec.to_string_lossy().as_bytes());
+    digest_tree(&mut hasher, spec);
+    hasher.update(identity(Path::new(env!("CARGO_BIN_EXE_ess"))).as_bytes());
+    hasher.update(identity(&std::env::current_exe().expect("this test binary")).as_bytes());
     let key = hex(&hasher.finalize());
     let lane = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("explore-lanes")
         .join(runner.name)
         .join(format!("{}-{}", &key[..20], language.name()));
-    once(
-        &lane.join("package.lock"),
-        &lane.join("package.done"),
-        || {
-            let module = lane.join("package");
-            if module.exists() {
-                fs::remove_dir_all(&module).unwrap();
-            }
-            let emitted = Command::new(env!("CARGO_BIN_EXE_ess"))
-                .current_dir(root())
-                .args(["verify", "conform", "synthesize", "--path"])
-                .arg(spec)
-                .args(["--target", language.name(), "--out"])
-                .arg(&module)
-                .output()
-                .expect("the `ess` binary runs");
-            assert!(emitted.status.success(), "{}", printed(&emitted));
-            let package = module.join("essconform");
-            for (name, source) in files {
-                fs::write(package.join(name), source_bytes(source)).unwrap();
-            }
-            let compiled = match language {
-                Language::Go => {
-                    fs::write(
-                        module.join("go.mod"),
-                        format!("module {}\n\ngo 1.24\n", runner.go_module),
-                    )
-                    .unwrap();
-                    Command::new("go")
-                        .args(["test", "-c", "-o", "essconform.test", "."])
-                        .env("GOWORK", "off")
-                        .current_dir(&package)
-                        .output()
-                        .expect("`go` is on PATH: the concurrent lane does not skip")
-                }
-                Language::TypeScript => {
-                    fs::write(
-                    package.join("runtime-test.tsconfig.json"),
-                    r#"{"extends":"./tsconfig.json","compilerOptions":{"types":[],"noCheck":true}}"#,
-                )
-                .unwrap();
-                    Command::new("tsc")
-                        .args(["--project", "runtime-test.tsconfig.json"])
-                        .current_dir(&package)
-                        .output()
-                        .expect("`tsc` is on PATH: the concurrent lane does not skip")
-                }
-            };
-            assert!(compiled.status.success(), "{}", printed(&compiled));
-        },
-    );
-    lane
+    (module, lane)
 }
 
-/// Runs `case` in the lane's package under `checker` unless an earlier test did; leaves what the
+/// Runs `case` in the compiled package `module` under `checker` unless an earlier test did; leaves what the
 /// driver wrote in the lane's `out` (`out-histories` under [`Checker::True`]) and returns the
 /// driver's log.
 fn case(
     runner: &Runner,
     spec: &Path,
     language: Language,
+    module: &Path,
     lane: &Path,
     case: &Value,
     checker: Checker,
@@ -350,7 +441,7 @@ fn case(
             fs::create_dir_all(&empty).unwrap();
             sent["pathEnv"] = Value::String(empty.display().to_string());
         }
-        let package = lane.join("package/essconform");
+        let package = module.join("essconform");
         let mut command = match language {
             Language::Go => {
                 let mut command = Command::new(package.join("essconform.test"));
@@ -454,13 +545,14 @@ pub fn run_with(
     cases: &[Value],
     checker: Checker,
 ) -> Ran {
-    let lane = package(runner, spec, language);
+    let (module, lane) = package(runner, spec, language);
     let logs = std::thread::scope(|scope| {
         let handles: Vec<_> = cases
             .iter()
             .map(|one| {
                 let lane = &lane;
-                scope.spawn(move || case(runner, spec, language, lane, one, checker))
+                let module = &module;
+                scope.spawn(move || case(runner, spec, language, module, lane, one, checker))
             })
             .collect();
         handles

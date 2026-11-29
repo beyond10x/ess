@@ -736,3 +736,14 @@ fn correct_targets_over_200_seeds_wider_and_injected_give_no_violation() {
         );
     }
 }
+
+/// Emits every package this file's tests run, for `task explore-lanes` to compile before them.
+/// A step of that task, never a test of the suite.
+#[test]
+#[ignore = "generator: `task explore-lanes` runs it before the tests"]
+fn write_the_explore_lanes() {
+    explore_lanes::write(
+        &RUNNER,
+        &[EXPLORE, BILLING, RETRY].map(|spec| root().join(spec)),
+    );
+}

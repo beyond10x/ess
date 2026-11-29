@@ -677,3 +677,11 @@ fn the_pending_command_docs_do_not_say_every_error_is_indeterminate() {
     }
     assert!(stale.is_empty(), "{}", stale.join("\n"));
 }
+
+/// Emits every package this file's tests run, for `task explore-lanes` to compile before them.
+/// A step of that task, never a test of the suite.
+#[test]
+#[ignore = "generator: `task explore-lanes` runs it before the tests"]
+fn write_the_explore_lanes() {
+    explore_lanes::write(&RUNNER, &[spec_path()]);
+}
