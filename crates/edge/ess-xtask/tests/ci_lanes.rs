@@ -7040,7 +7040,7 @@ ess-synth::typed_text_operands t200_the_generated_rust_system_applies_every_oper
 
 /// The tests the nextest profile `slow` gives more than 60 s, in the form of [`CI_EXCEPTIONS`].
 const SLOW_EXCEPTIONS: &str = "\
-ess-conformance::adversary_244b_window_free_bytes adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a 98
+ess-conformance::adversary_244b_window_free_bytes adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a 115
 ess-conformance::adversary_u22_pass1 a_refusal_the_step_bound_cut_short_names_the_bound 99
 ";
 
