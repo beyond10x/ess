@@ -3649,7 +3649,8 @@ fn answered_before<'c>(
 /// refusal and no accepting `when:` the precedence plan reads before it claims the input; no
 /// branch the stored row selects that the plan reads before it is selected, whatever its
 /// declaration order ([`answered_before`]), a stored guard the row leaves undecided counting as
-/// selected; and the row rests in a state its move starts from.
+/// selected; no branch the held state selects that the plan reads before it admits the row's state
+/// without the input refuting its guard; and the row rests in a state its move starts from.
 fn leaves_external(
     ir: &EssIr,
     command: &ResolvedCommand,
@@ -3708,6 +3709,20 @@ fn leaves_external(
             Truth::True => {}
         }
         let refuted = match input_guard(&branch.condition) {
+            Some(guard) => decides(&facts, &[guard], false)?,
+            None => false,
+        };
+        if !refuted {
+            return Ok(false);
+        }
+    }
+    // A branch the held state selects (`when_subject_state:`, `when_state_changes:`) answers every
+    // row resting in a state it admits before an external branch, whatever its declaration order,
+    // unless the input refutes its own guard (beyond10x/ess#464). It has no stored guard, so the
+    // loop above passed it by, and a row was arranged in its creation's state where such a branch
+    // answered first.
+    for branch in super::held_state_before(ir.format(), command, outcome, &arrangement.state) {
+        let refuted = match super::held_state_guard(branch) {
             Some(guard) => decides(&facts, &[guard], false)?,
             None => false,
         };

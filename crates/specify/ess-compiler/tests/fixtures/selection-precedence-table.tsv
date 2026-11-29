@@ -1,4 +1,4 @@
-#	models=419	commands=888
+#	models=423	commands=902
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	ir=c87449d062a2da60a227a5a4fe21bf6e78c1108f81fca3463834272ed4c44788:14663
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker.ops.Record	default: recorded
 crates/edge/ess-cli/tests/fixtures/bounded-accessor.yaml	ir=d47970055f083eda582673dfe528f0af87f902defa07339aa014f6c8d50be57f:5099
@@ -703,6 +703,12 @@ crates/verify/ess-conformance/tests/fixtures/expression-roots.yaml	demo.review.S
 crates/verify/ess-conformance/tests/fixtures/external-beside-held-guard.yaml	ir=5b9804acff0e81eee23558ad3a1f1e3df0cb34e7ec8f77eb2e74cd02dfa92bc7:12384
 crates/verify/ess-conformance/tests/fixtures/external-beside-held-guard.yaml	demo.desk.CheckPick	held_state: stale, wrong-state | accepting: unlisted | default: accepted
 crates/verify/ess-conformance/tests/fixtures/external-beside-held-guard.yaml	demo.desk.MakePick	default: picked
+crates/verify/ess-conformance/tests/fixtures/external-beside-held-state-and-subject-guard.yaml	ir=0e3cec82f58f251382ef1e0d2d1c7b59cf5808224fc2201142392daa31f3b802:20088
+crates/verify/ess-conformance/tests/fixtures/external-beside-held-state-and-subject-guard.yaml	demo.pool.AwakenPool	existence: no-such-pool | held_state: wrong-state | default: awake
+crates/verify/ess-conformance/tests/fixtures/external-beside-held-state-and-subject-guard.yaml	demo.pool.OpenPool	default: opened
+crates/verify/ess-conformance/tests/fixtures/external-beside-held-state-and-subject-guard.yaml	demo.pool.RetirePool	existence: no-such-pool | held_state: wrong-state | default: retired
+crates/verify/ess-conformance/tests/fixtures/external-beside-held-state-and-subject-guard.yaml	demo.pool.SleepPool	existence: no-such-pool | held_state: wrong-state | default: slept
+crates/verify/ess-conformance/tests/fixtures/external-beside-held-state-and-subject-guard.yaml	demo.pool.WakePool	existence: no-such-pool | held_state: cannot-run, waking, already | accepting: over-quota | default: retired
 crates/verify/ess-conformance/tests/fixtures/external-creator-beside-related-guard.yaml	ir=e2bb47b1d79545634b30c95389aa3e9e6c727f984713786a98c9f1b0184df502:15546
 crates/verify/ess-conformance/tests/fixtures/external-creator-beside-related-guard.yaml	demo.studio.LoadPatch	default: loaded
 crates/verify/ess-conformance/tests/fixtures/external-creator-beside-related-guard.yaml	demo.studio.RenderPatch	present_related: no-such-patch | accepting: rendered-limited | default: rendered
@@ -727,6 +733,9 @@ crates/verify/ess-conformance/tests/fixtures/fleet-sites.yaml	demo.fleet.AddMach
 crates/verify/ess-conformance/tests/fixtures/fleet-sites.yaml	demo.fleet.FreezeSite	held_state: already-frozen | default: frozen
 crates/verify/ess-conformance/tests/fixtures/fleet-sites.yaml	demo.fleet.OpenSite	default: opened
 crates/verify/ess-conformance/tests/fixtures/fleet-sites.yaml	demo.fleet.StartMachine	held_state: wrong-state | present_related: frozen | default: started
+crates/verify/ess-conformance/tests/fixtures/generated-present-field-in-view-filters.yaml	ir=4c5fc49d091d13d5e7a030af93be000f56d7dade4fb43d5088144f630937e780:14147
+crates/verify/ess-conformance/tests/fixtures/generated-present-field-in-view-filters.yaml	demo.crew.FormCrew	default: formed
+crates/verify/ess-conformance/tests/fixtures/generated-present-field-in-view-filters.yaml	demo.crew.RecordLeft	existence: no-such-crew | held_state: empty | accepting: left-pausing | default: left
 crates/verify/ess-conformance/tests/fixtures/guard-pair-corpus.yaml	ir=8a5e4a3ff72b5286ecf3f95aecdfbf0e81a229e9d3dcb49cc75f999421738521:52106
 crates/verify/ess-conformance/tests/fixtures/guard-pair-corpus.yaml	demo.pairs.AbsentBesideRelated	input_absent: no-input | present_related: unknown-tier, closed | default: changed
 crates/verify/ess-conformance/tests/fixtures/guard-pair-corpus.yaml	demo.pairs.BeforeRowBesideRelated	input_refusal: bad-secret | existence: unknown-seat | present_related: unknown-tier, closed | default: changed
@@ -771,6 +780,11 @@ crates/verify/ess-conformance/tests/fixtures/list-of-references.yaml	ledger.desk
 crates/verify/ess-conformance/tests/fixtures/marks-beside-input-refusal.yaml	ir=f89954126fe188b242f8a96512509df0d44db0a03509c9253c77900851f474a8:13157
 crates/verify/ess-conformance/tests/fixtures/marks-beside-input-refusal.yaml	example.marks.RecordDecision	existence: exists | default: recorded
 crates/verify/ess-conformance/tests/fixtures/marks-beside-input-refusal.yaml	example.marks.RecordMark	input_refusal: not-permitted | existence: exists | present_related: no-decision | default: recorded
+crates/verify/ess-conformance/tests/fixtures/minted-caller-before-an-absent-row.yaml	ir=fafbbf8e943c094a6f70ba6a3cc978cedb572864a173fd1e667840e7dd5fb2a2:22145
+crates/verify/ess-conformance/tests/fixtures/minted-caller-before-an-absent-row.yaml	demo.gate.AddDoor	input_refusal: not-callers-scope | present_related: no-such-scope, box-missing, scope-closed | default: added
+crates/verify/ess-conformance/tests/fixtures/minted-caller-before-an-absent-row.yaml	demo.gate.CloseScope	existence: no-such-scope | held_state: wrong-state | default: closed
+crates/verify/ess-conformance/tests/fixtures/minted-caller-before-an-absent-row.yaml	demo.gate.MakeBox	input_refusal: not-callers-scope | present_related: no-such-scope, scope-open, scope-shut | default: made
+crates/verify/ess-conformance/tests/fixtures/minted-caller-before-an-absent-row.yaml	demo.gate.OpenScope	default: opened
 crates/verify/ess-conformance/tests/fixtures/minted-identity-beside-a-stored-literal.yaml	ir=6634219564f8e17693d67d3ba417b14e96e638be853bcdfca57b8f29f40aaa06:30845
 crates/verify/ess-conformance/tests/fixtures/minted-identity-beside-a-stored-literal.yaml	demo.plans.CreatePlan	input_refusal: not-callers-area | default: created
 crates/verify/ess-conformance/tests/fixtures/minted-identity-beside-a-stored-literal.yaml	demo.plans.DeclareSite	existence: already-declared | default: declared
@@ -1011,6 +1025,10 @@ crates/verify/ess-conformance/tests/fixtures/related-guard-unknown-instance.yaml
 crates/verify/ess-conformance/tests/fixtures/related-guard-unknown-instance.yaml	demo.seats.ChangeTier	existence: unknown-seat | present_related: unknown-tier, tier-closed | default: changed
 crates/verify/ess-conformance/tests/fixtures/related-guard-unknown-instance.yaml	demo.seats.DefineTier	default: defined
 crates/verify/ess-conformance/tests/fixtures/related-guard-unknown-instance.yaml	demo.seats.Issue	default: issued
+crates/verify/ess-conformance/tests/fixtures/related-list-names-a-guarded-row.yaml	ir=7a239b90bbbb18ffd2d65def3483e4c825a47cef4729f21ee44c2f5c3e3334f8:16586
+crates/verify/ess-conformance/tests/fixtures/related-list-names-a-guarded-row.yaml	demo.calls.PublishRev	default: published
+crates/verify/ess-conformance/tests/fixtures/related-list-names-a-guarded-row.yaml	demo.calls.PublishTool	default: published
+crates/verify/ess-conformance/tests/fixtures/related-list-names-a-guarded-row.yaml	demo.calls.Request	present_related: no-tool, no-rev, not-listed | default: requested
 crates/verify/ess-conformance/tests/fixtures/related-owner/system.yaml	ASSEMBLE
 crates/verify/ess-conformance/tests/fixtures/related-refusal-shadowed.yaml	ir=33d106da01775532abef5fa4e651e1631ac948a9ffa9d63050ad662c6367570f:21108
 crates/verify/ess-conformance/tests/fixtures/related-refusal-shadowed.yaml	parcels.locker.CloseLocker	existence: no-such-locker | default: closed

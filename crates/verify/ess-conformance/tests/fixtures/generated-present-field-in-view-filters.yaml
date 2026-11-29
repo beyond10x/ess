@@ -1,0 +1,107 @@
+format: ess/37
+system: demo
+version: v1
+domain: demo.crew
+types:
+  - {name: demo.crew.CrewId, kind: newtype, of: Uuid}
+entities:
+  - name: demo.crew.Crew
+    identity: {name: crew_id, type: demo.crew.CrewId}
+    fields:
+      - {name: wanted, type: Integer}
+      - {name: running, type: Integer}
+      - {name: pause_until, type: Optional<Timestamp>}
+    lifecycle:
+      initial: Active
+      states: [Active]
+      terminal: [Active]
+      transitions: []
+errors:
+  - {name: demo.crew.NotFound, summary: No such crew., fields: []}
+  - {name: demo.crew.InvalidCount, summary: The count is out of range., fields: []}
+events:
+  - name: demo.crew.CrewFormed
+    fields:
+      - {name: crew_id, type: demo.crew.CrewId}
+  - name: demo.crew.MemberLeft
+    fields:
+      - {name: crew_id, type: demo.crew.CrewId}
+      - {name: pause, type: Boolean}
+actors:
+  - name: demo.crew.Lead
+    may: [demo.crew.FormCrew, demo.crew.RecordLeft]
+commands:
+  - name: demo.crew.FormCrew
+    input: []
+    outcomes:
+      - name: formed
+        creates: demo.crew.Crew
+        instance: crew_id
+        sets:
+          wanted: 1
+          running: 1
+        emits: [demo.crew.CrewFormed]
+        payload:
+          demo.crew.CrewFormed: {crew_id: {generated: true}}
+  - name: demo.crew.RecordLeft
+    input:
+      - {name: crew_id, type: demo.crew.CrewId}
+      - {name: pause, type: Boolean}
+    outcomes:
+      - name: no-such-crew
+        unknown_instance: true
+        error: demo.crew.NotFound
+      - name: empty
+        when_subject: {predicate: running < 1}
+        error: demo.crew.InvalidCount
+      - name: left-pausing
+        when: pause == true
+        updates: demo.crew.Crew
+        instance: crew_id
+        sets:
+          running: {increment: -1}
+          pause_until: {generated: true, present: true}
+        emits: [demo.crew.MemberLeft]
+        payload:
+          demo.crew.MemberLeft:
+            crew_id: input.crew_id
+            pause: input.pause
+      - name: left
+        updates: demo.crew.Crew
+        instance: crew_id
+        sets:
+          running: {increment: -1}
+        emits: [demo.crew.MemberLeft]
+        payload:
+          demo.crew.MemberLeft:
+            crew_id: input.crew_id
+            pause: input.pause
+views:
+  - name: demo.crew.Crews
+    source: demo.crew.Crew
+    consistency: read_your_writes
+    fields:
+      - {name: crew_id, type: demo.crew.CrewId}
+      - {name: wanted, type: Integer}
+      - {name: running, type: Integer}
+  - name: demo.crew.CrewsBelowWanted
+    source: demo.crew.Crew
+    consistency: read_your_writes
+    filter:
+      all:
+        - running < wanted
+        - not defined(pause_until)
+    fields:
+      - {name: crew_id, type: demo.crew.CrewId}
+      - {name: wanted, type: Integer}
+      - {name: running, type: Integer}
+  - name: demo.crew.PausesDue
+    source: demo.crew.Crew
+    consistency: read_your_writes
+    filter:
+      all:
+        - defined(pause_until)
+        - pause_until <= now
+    fields:
+      - {name: crew_id, type: demo.crew.CrewId}
+      - {name: pause_until, type: Optional<Timestamp>}
