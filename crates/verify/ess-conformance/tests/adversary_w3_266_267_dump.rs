@@ -4,7 +4,11 @@
 //! toolchain model, twice each, and requires one document per model. With `ADV_DUMP_DIR` set it
 //! also writes each canonical suite and its refusals there, so the same file run at the unit's base
 //! commit gives a byte-for-byte comparison. Uses only API the base already has, and reads every
-//! model from `ADV_MODEL_ROOT` (default: this checkout) so both runs read the same inputs.
+//! model from `ADV_MODEL_ROOT` (default: this checkout) so both runs read the same inputs. Without
+//! either variable it reads each model's synthesis from the synthesized corpus
+//! (`tests/support_corpus`).
+
+mod support_corpus;
 
 use std::path::{Path, PathBuf};
 
@@ -80,20 +84,29 @@ fn synthesized(files: &[PathBuf], base: &Path) -> String {
     out
 }
 
-#[ignore = "slow lane: synthesizes every model once and dumps for base comparison, over 180 s at load 118"]
-#[test]
-fn adv_every_model_synthesizes_one_document_and_dumps_for_base_comparison() {
+/// The fixture directories whose single files the probe reads, and the systems it reads whole.
+const FILE_DIRECTORIES: [&str; 7] = [
+    "crates/verify/ess-conformance/tests/fixtures",
+    "crates/generate/ess-synth/tests/fixtures",
+    "crates/edge/ess-cli/tests/fixtures",
+    "crates/specify/ess-compiler/tests/fixtures",
+    "crates/specify/ess-domain/tests/fixtures",
+    "crates/specify/ess-service-contract/tests/fixtures",
+    "crates/generate/ess-entity-runtime/tests/fixtures/contract",
+];
+const SYSTEMS: [&str; 4] = [
+    "examples/billing",
+    "examples/gatepass",
+    "examples/oracle-fixture",
+    "models/toolchain",
+];
+
+/// The probe: every model synthesized twice, one document required, each written under
+/// `ADV_DUMP_DIR` where it is set. Returns how many synthesized.
+fn dump() -> usize {
     let root = root();
     let mut models: Vec<(String, Vec<PathBuf>, PathBuf)> = Vec::new();
-    for dir in [
-        "crates/verify/ess-conformance/tests/fixtures",
-        "crates/generate/ess-synth/tests/fixtures",
-        "crates/edge/ess-cli/tests/fixtures",
-        "crates/specify/ess-compiler/tests/fixtures",
-        "crates/specify/ess-domain/tests/fixtures",
-        "crates/specify/ess-service-contract/tests/fixtures",
-        "crates/generate/ess-entity-runtime/tests/fixtures/contract",
-    ] {
+    for dir in FILE_DIRECTORIES {
         for file in yaml_under(&root.join(dir), false) {
             let name = format!(
                 "{}__{}",
@@ -107,12 +120,7 @@ fn adv_every_model_synthesizes_one_document_and_dumps_for_base_comparison() {
             ));
         }
     }
-    for dir in [
-        "examples/billing",
-        "examples/gatepass",
-        "examples/oracle-fixture",
-        "models/toolchain",
-    ] {
+    for dir in SYSTEMS {
         let base = root.join(dir);
         models.push((dir.replace('/', "_"), yaml_under(&base, true), base));
     }
@@ -134,5 +142,47 @@ fn adv_every_model_synthesizes_one_document_and_dumps_for_base_comparison() {
         }
     }
     eprintln!("models: {}, synthesized: {synthesized_count}", models.len());
+    synthesized_count
+}
+
+/// Every model synthesizes to one document. With `ADV_DUMP_DIR` or `ADV_MODEL_ROOT` set, the probe
+/// [`dump`] runs: each model synthesized twice here and written for a base comparison. Without, the
+/// models are read from the synthesized corpus (`tests/support_corpus`): two syntheses of each here
+/// took 283.7 s on CI, over the 60 s test budget. That two syntheses of a model write one document
+/// is held for every repository model by `synthesis_suite_bytes_table.rs`, which synthesizes each
+/// at one, two and seven jobs and compares the bytes.
+#[ignore = "slow lane: reads every model's synthesis from the synthesized corpus; dumps for base comparison where ADV_DUMP_DIR is set"]
+#[test]
+fn adv_every_model_synthesizes_one_document_and_dumps_for_base_comparison() {
+    let synthesized_count = if std::env::var_os("ADV_DUMP_DIR").is_some()
+        || std::env::var_os("ADV_MODEL_ROOT").is_some()
+    {
+        dump()
+    } else {
+        let entries = support_corpus::entries(&|label| {
+            FILE_DIRECTORIES.iter().any(|dir| {
+                label
+                    .strip_prefix(dir)
+                    .and_then(|rest| rest.strip_prefix('/'))
+                    .is_some_and(|file| {
+                        !file.contains('/')
+                            && std::path::Path::new(file)
+                                .extension()
+                                .is_some_and(|extension| extension == "yaml")
+                    })
+            }) || label
+                .strip_prefix("system-dir:")
+                .is_some_and(|system| SYSTEMS.contains(&system))
+        });
+        let systems = entries
+            .iter()
+            .filter(|entry| entry.label.starts_with("system-dir:"))
+            .count();
+        assert_eq!(systems, SYSTEMS.len(), "the corpus holds every system");
+        entries
+            .iter()
+            .filter(|entry| ["SYNTHESIZED", "PANIC"].contains(&entry.stage.as_str()))
+            .count()
+    };
     assert!(synthesized_count >= 70, "{synthesized_count}");
 }

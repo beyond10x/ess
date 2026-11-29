@@ -36,23 +36,26 @@
 //! The test step synthesizes nothing here: `the_synthesis_sources_digest_matches_the_committed_stamp`
 //! compares a SHA-256 over the `src/` of the crates synthesis runs through and over every model
 //! file with `tests/fixtures/synthesis-sources.digest`. The tests that re-synthesize every model
-//! are marked for the slow lane (`task test-slow`) and compare the bytes with the tables.
+//! are marked for the slow lane (`task test-slow`) and compare the bytes with the tables; the
+//! whole-suite table's lines are the synthesized corpus's (`tests/support_corpus`), which
+//! `task synthesized-corpus` makes once per run from this tree, and which a run without
+//! `ESS_SYNTHESIZED_CORPUS` makes in the test.
 //! `SYNTHESIS_SOURCES_STAMP_WRITE=<path>` writes the stamp to `<path>` instead of comparing it:
 //! `SYNTHESIS_SOURCES_STAMP_WRITE="$PWD/crates/verify/ess-conformance/tests/fixtures/\
 //! synthesis-sources.digest" cargo test -p ess-conformance --test synthesis_suite_bytes_table
 //! the_synthesis_sources_digest_matches_the_committed_stamp`.
+mod support_corpus;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
-use ess_compiler::ir::EssIr;
-use ess_compiler::{resolve::compile, source::SourceMap};
-use ess_conformance::synthesize::{synthesize, synthesize_for, with_jobs};
-use ess_domain::spec::{RawSpecFile, Specification};
-use ess_domain::system::Source;
-use sha2::{Digest, Sha256};
+use ess_conformance::synthesize::{synthesize_for, with_jobs};
+use support_corpus::{
+    compiled, digest, entry, listed, models, root, sources_digest, Model, UNAFFORDABLE,
+};
 
 const TABLE: &str = include_str!("fixtures/synthesis-suite-bytes-table.tsv");
 const COMPONENT_TABLE: &str = include_str!("fixtures/synthesis-component-suites-table.tsv");
@@ -78,14 +81,6 @@ const COMPONENT_REPIN: &str = "re-pin from the repository root with \
      which writes the header counts with the table; nothing else \
      needs editing";
 
-/// The models these tables do not synthesize, each pinned as `EXCLUDED` in the whole-suite table:
-/// synthesis of `conditional-measures-generated.yaml` takes minutes in a debug build (about 224
-/// seconds measured). Its suite bytes are pinned by the slow probe
-/// `adversary_244b_window_free_bytes` (`#[ignore = "slow lane: ..."]`, run by `task test-slow`), as `external_beside_held_guard.rs`
-/// excludes it.
-const UNAFFORDABLE: &[&str] =
-    &["crates/generate/ess-synth/tests/fixtures/conditional-measures-generated.yaml"];
-
 /// The counts the header line states.
 fn header(table: &str, repin: &str) -> (usize, usize) {
     let first = table.lines().next().unwrap_or_default();
@@ -101,145 +96,19 @@ fn header(table: &str, repin: &str) -> (usize, usize) {
     })
 }
 
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .unwrap()
-}
-
-fn digest(bytes: &[u8]) -> String {
-    let hex = Sha256::digest(bytes)
-        .iter()
-        .fold(String::new(), |mut hex, byte| {
-            write!(hex, "{byte:02x}").unwrap();
-            hex
-        });
-    format!("{hex}:{}", bytes.len())
-}
-
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        if path.is_dir() {
-            if !["target", "node_modules", ".git", ".engineering"].contains(&name.as_str()) {
-                walk(&path, out);
-            }
-        } else if path
-            .extension()
-            .is_some_and(|ext| ext == "yaml" || ext == "yml")
-        {
-            out.push(path);
-        }
-    }
-}
-
-/// Whether a YAML file is an ESS source: a line starts `format: ess/`.
-fn is_ess_source(text: &str) -> bool {
-    text.lines().any(|line| line.starts_with("format: ess/"))
-}
-
-/// The documents and sources of one model; `None` for one that does not parse.
-type Model = Option<(Vec<(Source, RawSpecFile)>, SourceMap)>;
-
-/// Every model this tree holds, by label: each ESS source file alone, and each directory holding a
-/// `system.yaml` as one system of every YAML file under it, as the `ess` CLI reads a specification
-/// directory.
-fn models(root: &Path) -> Vec<(String, Model)> {
-    let mut files = Vec::new();
-    walk(root, &mut files);
-    files.sort();
-    let mut found = Vec::new();
-    let mut systems = Vec::new();
-    for path in &files {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            continue;
-        };
-        if !is_ess_source(&text) {
-            continue;
-        }
-        if path.file_name().is_some_and(|name| name == "system.yaml") {
-            systems.push(path.parent().unwrap().to_path_buf());
-        }
-        let label = path.strip_prefix(root).unwrap().display().to_string();
-        let model = RawSpecFile::parse(&text).ok().map(|raw| {
-            let mut sources = SourceMap::new();
-            sources.insert(label.clone(), text.clone());
-            (vec![(Source::new(label.clone()), raw)], sources)
-        });
-        found.push((label, model));
-    }
-    for dir in systems {
-        let mut members = Vec::new();
-        walk(&dir, &mut members);
-        members.sort();
-        let mut sources = SourceMap::new();
-        let mut documents = Vec::new();
-        let mut unparsed = false;
-        for path in members {
-            let text = std::fs::read_to_string(&path).unwrap();
-            let label = path.strip_prefix(&dir).unwrap().display().to_string();
-            match RawSpecFile::parse(&text) {
-                Ok(raw) => {
-                    sources.insert(label.clone(), text);
-                    documents.push((Source::new(label), raw));
-                }
-                Err(_) => unparsed = true,
-            }
-        }
-        let name = dir.strip_prefix(root).unwrap().display().to_string();
-        found.push((
-            format!("system-dir:{name}"),
-            (!unparsed).then_some((documents, sources)),
-        ));
-    }
-    found
-}
-
-/// The count and digest of `items` as each prints, one per line, in synthesis order.
-fn listed<T: ToString>(items: &[T]) -> String {
-    let printed: Vec<String> = items.iter().map(ToString::to_string).collect();
-    format!(
-        "{} {}",
-        printed.len(),
-        digest(printed.join("\n").as_bytes())
-    )
-}
-
-/// A model compiled, or the stage it stopped at.
-fn compiled(model: Model) -> Result<EssIr, &'static str> {
-    let (documents, sources) = model.ok_or("PARSE")?;
-    let spec = Specification::assemble(documents).map_err(|_| "ASSEMBLE")?;
-    compile(&spec, &sources).map_err(|_| "COMPILE")
-}
-
 /// One model's line: the stage it stopped at, or its suite's canonical JSON, claimable scenarios
-/// kept, and its refusals, notes and out-of-scope scenarios.
+/// kept, and its refusals, notes and out-of-scope scenarios (`support_corpus::entry`).
 fn model_lines(label: &str, model: Model) -> Vec<String> {
-    if UNAFFORDABLE.contains(&label) {
-        return vec![format!("{label}\tEXCLUDED")];
-    }
-    let ir = match compiled(model) {
-        Ok(ir) => ir,
-        Err(stage) => return vec![format!("{label}\t{stage}")],
-    };
-    let synthesis = synthesize(&ir);
-    let suite = synthesis
-        .suite
-        .to_canonical_json()
-        .unwrap_or_else(|error| format!("SUITE-ERROR {error:?}"));
-    vec![format!(
-        "{label}\tsuite={} {}\trefusals={}\tnotes={}\toutside={}",
-        synthesis.suite.scenarios.len(),
-        digest(suite.as_bytes()),
-        listed(&synthesis.refusals),
-        listed(&synthesis.notes),
-        listed(&synthesis.outside),
-    )]
+    vec![entry(label, model).line]
+}
+
+/// Every model's line as the synthesized corpus holds it (`tests/support_corpus`): read from the
+/// corpus `ESS_SYNTHESIZED_CORPUS` names, else synthesized here, each at one job.
+fn corpus_lines() -> Vec<(String, Vec<String>)> {
+    support_corpus::entries(&|_| true)
+        .into_iter()
+        .map(|entry| (entry.label, vec![entry.line]))
+        .collect()
 }
 
 /// One line per component of a model that compiles and declares one: the component's suite and
@@ -369,20 +238,6 @@ fn compare<'t>(
         .collect()
 }
 
-/// The crates whose `src/` synthesis runs through: `ess-conformance` and what it depends on
-/// (`ess-gen` through `ess-transport` and `ess-http`, `ess-compiler`, `ess-domain`,
-/// `ess-primitives`, `ess-yaml`). `ess-synth` depends on `ess-conformance`, so it is not here.
-const SYNTHESIS_CRATES: &[&str] = &[
-    "ess-compiler",
-    "ess-conformance",
-    "ess-domain",
-    "ess-gen",
-    "ess-http",
-    "ess-primitives",
-    "ess-transport",
-    "ess-yaml",
-];
-
 /// The stamp of the sources of synthesis, written by the command the failing test prints.
 const STAMP_PATH: &str = "tests/fixtures/synthesis-sources.digest";
 
@@ -392,88 +247,6 @@ const STAMP_REPIN: &str = "re-stamp from the repository root with \
      synthesis-sources.digest\" cargo test -p ess-conformance --locked --test \
      synthesis_suite_bytes_table the_synthesis_sources_digest_matches_the_committed_stamp, in \
      the same change as the source or model it follows";
-
-/// Every file under `dir`, recursively, in no order.
-fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            files_under(&path, out);
-        } else {
-            out.push(path);
-        }
-    }
-}
-
-/// The SHA-256 of the sources of synthesis, the crate count and the model count. It hashes, as
-/// sorted records, every file under `src/` of each crate of [`SYNTHESIS_CRATES`] found under
-/// `crates/<area>/<crate>/` (`S`, by path) and every model file [`walk`] finds (`M`, by label).
-/// Manifests, lock files and `.tsv` tables are not hashed, so a version bump re-stamps nothing.
-fn sources_digest(root: &Path) -> (String, usize, usize) {
-    let mut records: Vec<(u8, String, Vec<u8>)> = Vec::new();
-    let mut crates = 0;
-    for area in std::fs::read_dir(root.join("crates")).unwrap() {
-        let area = area.unwrap().path();
-        let Ok(members) = std::fs::read_dir(&area) else {
-            continue;
-        };
-        for member in members {
-            let member = member.unwrap().path();
-            let name = member.file_name().unwrap().to_string_lossy().to_string();
-            if !SYNTHESIS_CRATES.contains(&name.as_str()) || !member.join("src").is_dir() {
-                continue;
-            }
-            crates += 1;
-            let mut files = Vec::new();
-            files_under(&member.join("src"), &mut files);
-            for file in files {
-                let label = file
-                    .strip_prefix(root)
-                    .unwrap()
-                    .components()
-                    .map(|part| part.as_os_str().to_string_lossy().to_string())
-                    .collect::<Vec<_>>()
-                    .join("/");
-                records.push((b'S', label, std::fs::read(&file).unwrap()));
-            }
-        }
-    }
-    let mut yaml = Vec::new();
-    walk(root, &mut yaml);
-    let mut models = 0;
-    for path in yaml {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        if !is_ess_source(&text) {
-            continue;
-        }
-        models += 1;
-        let label = path.strip_prefix(root).unwrap().display().to_string();
-        records.push((b'M', label, text.into_bytes()));
-    }
-    records.sort_by(|a, b| (a.0, a.1.as_bytes()).cmp(&(b.0, b.1.as_bytes())));
-    let mut hasher = Sha256::new();
-    for (kind, label, bytes) in &records {
-        hasher.update([*kind, 0]);
-        hasher.update(label.as_bytes());
-        hasher.update([0]);
-        hasher.update(bytes.len().to_string().as_bytes());
-        hasher.update([0]);
-        hasher.update(bytes);
-    }
-    let hex = hasher
-        .finalize()
-        .iter()
-        .fold(String::new(), |mut hex, byte| {
-            write!(hex, "{byte:02x}").unwrap();
-            hex
-        });
-    (hex, crates, models)
-}
 
 #[test]
 fn the_synthesis_sources_digest_matches_the_committed_stamp() {
@@ -552,12 +325,13 @@ fn the_sources_digest_moves_with_a_source_byte_a_model_byte_and_a_new_model_and_
 }
 
 #[test]
-#[ignore = "slow lane: re-synthesizes every repository model and compares its suite bytes"]
+#[ignore = "slow lane: compares every repository model's synthesized bytes, read from the synthesized corpus"]
 fn every_repository_model_keeps_its_synthesized_bytes() {
-    let (here, written) = table(model_lines, "SYNTHESIS_SUITE_BYTES_TABLE_WRITE");
-    if written {
+    if std::env::var_os("SYNTHESIS_SUITE_BYTES_TABLE_WRITE").is_some() {
+        table(model_lines, "SYNTHESIS_SUITE_BYTES_TABLE_WRITE");
         return;
     }
+    let here = corpus_lines();
     let pinned = compare(TABLE, &here, REPIN);
     let excluded: Vec<&str> = pinned
         .iter()
@@ -600,7 +374,12 @@ fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jo
         ("model", model_lines as fn(&str, Model) -> Vec<String>),
         ("component", component_lines),
     ] {
-        let one = lines_at(1, lines);
+        // The model lines at one job are the synthesized corpus's, made at one job.
+        let one = if name == "model" {
+            corpus_lines()
+        } else {
+            lines_at(1, lines)
+        };
         for count in [2, 7] {
             let many = lines_at(count, lines);
             assert_eq!(one.len(), many.len(), "{name} lines at {count} jobs");

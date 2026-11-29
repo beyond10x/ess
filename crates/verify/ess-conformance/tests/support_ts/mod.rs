@@ -23,29 +23,7 @@ impl Package {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("ts-transcript-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for artifact in ess_conformance::ts::emit(suite).unwrap_or_else(|error| panic!("{error}")) {
-            let path = root.join(artifact.path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, artifact.contents).unwrap();
-        }
-        let package = root.join("essconform");
-        let mut compile = Command::new("tsc");
-        if let Some(modules) = std::env::var_os("ESS_TYPES_NODE") {
-            compile
-                .arg("--typeRoots")
-                .arg(Path::new(&modules).join("@types"));
-        }
-        let output = compile
-            .args(["--project", "tsconfig.json", "--noCheck"])
-            .current_dir(&package)
-            .output()
-            .expect("the TypeScript compiler runs");
-        assert!(
-            output.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let package = compiled_package(&root, suite);
         std::fs::write(
             package.join("transcript.mjs"),
             include_str!("../fixtures/transcript-target-ts.mjs"),
@@ -109,6 +87,97 @@ impl Package {
 impl Drop for Package {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Writes the package `ess_conformance::ts::emit` gives `suite` under `root` and returns its
+/// `essconform/` directory, with `dist/` compiled.
+///
+/// `tsc` reads only `src/**/*.ts`, `tsconfig.json` and `package.json`, which are the same for every
+/// suite, so one compile serves every package of a test run: `dist/` is copied from a compile kept
+/// under the build's temporary directory, keyed by the digest of every emitted file but the suite's
+/// own (`suite.json`, `README.md`) and of `ESS_TYPES_NODE`. The first process to miss compiles in
+/// its own package, copies `dist/` aside and renames the copy into place, so a parallel process
+/// reads a whole compile or none. The copy, never a link, leaves a test free to edit its `dist/`.
+pub fn compiled_package(root: &Path, suite: &ConformanceSuite) -> PathBuf {
+    use sha2::{Digest, Sha256};
+
+    let mut digest = Sha256::new();
+    for artifact in ess_conformance::ts::emit(suite).unwrap_or_else(|error| panic!("{error}")) {
+        let name = artifact.path.rsplit('/').next().unwrap_or_default();
+        if !matches!(name, "suite.json" | "README.md") {
+            digest.update(artifact.path.as_bytes());
+            digest.update([0]);
+            digest.update(artifact.contents.as_bytes());
+            digest.update([0]);
+        }
+        let path = root.join(artifact.path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, artifact.contents).unwrap();
+    }
+    let modules = std::env::var_os("ESS_TYPES_NODE");
+    if let Some(modules) = &modules {
+        digest.update(modules.as_encoded_bytes());
+    }
+    let key = digest
+        .finalize()
+        .iter()
+        .fold(String::new(), |mut key, byte| {
+            use std::fmt::Write;
+            write!(key, "{byte:02x}").unwrap();
+            key
+        });
+    let package = root.join("essconform");
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("ts-dist")
+        .join(key);
+    if cache.is_dir() {
+        copy_tree(&cache.join("dist"), &package.join("dist"));
+        return package;
+    }
+    let mut compile = Command::new("tsc");
+    if let Some(modules) = &modules {
+        compile
+            .arg("--typeRoots")
+            .arg(Path::new(modules).join("@types"));
+    }
+    let output = compile
+        .args(["--project", "tsconfig.json", "--noCheck"])
+        .current_dir(&package)
+        .output()
+        .expect("the TypeScript compiler runs");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let staging = cache.with_extension(format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    copy_tree(&package.join("dist"), &staging.join("dist"));
+    // Another process may have renamed its compile into place first; either one is whole.
+    if std::fs::rename(&staging, &cache).is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    package
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
     }
 }
 

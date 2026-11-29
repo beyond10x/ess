@@ -38,10 +38,10 @@ const MARKED: &[(&str, &[&str])] = &[
         &["adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a"],
     ),
     (
-        "crates/verify/ess-conformance/tests/adversary_287_pass1.rs",
+        "crates/verify/ess-conformance/tests/adversary_273_pass1.rs",
         &[
-            "caller_set_wasm_matches_actual_native_outcomes",
-            "caller_upsert_wasm_matches_actual_native_outcomes",
+            "sweep_every_input_identity_an_event_copies_is_compared",
+            "sweep_identity_comparisons_never_fail_the_reference_interpreter",
         ],
     ),
     (
@@ -61,8 +61,40 @@ const MARKED: &[(&str, &[&str])] = &[
         &[
             "a_refusal_the_step_bound_cut_short_names_the_bound",
             "a_seeded_chain_synthesizes_the_same_suite_twice",
-            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario",
-            "every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_1",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_2",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_3",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_4",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_5",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_6",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_7",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_8",
+            "every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_1",
+            "every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_2",
+            "every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_3",
+            "every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_4",
+            "every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_5",
+        ],
+    ),
+    (
+        "crates/verify/ess-conformance/tests/adversary_u22_pass2.rs",
+        &[
+            "every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario_slice_1",
+            "every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario_slice_2",
+            "every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario_slice_3",
+        ],
+    ),
+    (
+        "crates/verify/ess-conformance/tests/adversary_u22_pass3.rs",
+        &[
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_1",
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_2",
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_3",
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_4",
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_5",
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_6",
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_7",
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_8",
         ],
     ),
     (
@@ -76,6 +108,14 @@ const MARKED: &[(&str, &[&str])] = &[
     (
         "crates/verify/ess-conformance/tests/enum_presence_guard.rs",
         &["no_corpus_suite_requires_a_branch_the_precedence_takes_elsewhere"],
+    ),
+    (
+        "crates/verify/ess-conformance/tests/mixed_guard_overlap.rs",
+        &["no_condition_of_a_fixture_contradicts_itself"],
+    ),
+    (
+        "crates/verify/ess-conformance/tests/one_row_instance_bound.rs",
+        &["one_row_no_repository_scenario_reads_an_instance_no_earlier_step_binds"],
     ),
     (
         "crates/verify/ess-conformance/tests/synthesis_suite_bytes_table.rs",

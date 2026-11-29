@@ -8,6 +8,7 @@
 //! must equal the reference run's, scenario by scenario.
 
 mod support_binding_arrangement;
+mod support_ts;
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -33,7 +34,7 @@ fn admitted() -> &'static AdmittedSuite {
     })
 }
 
-/// The emitted package, compiled once.
+/// The emitted package, its `dist/` compiled once per test run (`support_ts::compiled_package`).
 fn package() -> &'static PathBuf {
     static PACKAGE: OnceLock<PathBuf> = OnceLock::new();
     PACKAGE.get_or_init(|| {
@@ -42,29 +43,7 @@ fn package() -> &'static PathBuf {
         let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("binding-arrangement-ts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
-        for artifact in ess_conformance::ts::emit(admitted().suite()).unwrap() {
-            let path = directory.join(artifact.path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, artifact.contents).unwrap();
-        }
-        let package = directory.join("essconform");
-        let mut compile = Command::new("tsc");
-        if let Some(modules) = std::env::var_os("ESS_TYPES_NODE") {
-            compile
-                .arg("--typeRoots")
-                .arg(Path::new(&modules).join("@types"));
-        }
-        let output = compile
-            .args(["--project", "tsconfig.json", "--noCheck"])
-            .current_dir(&package)
-            .output()
-            .expect("the TypeScript compiler is required for this lane");
-        assert!(
-            output.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let package = support_ts::compiled_package(&directory, admitted().suite());
         std::fs::write(package.join("live.mjs"), DRIVER).unwrap();
         package
     })

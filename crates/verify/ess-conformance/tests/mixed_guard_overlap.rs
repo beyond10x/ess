@@ -9,6 +9,8 @@
 //! `held-for-promotion` answers there. Synthesis used to require exactly one selected branch and
 //! refused `held-for-promotion`, its transition and every wrong-state scenario of the command
 //! (ESS-SYNTH-003), whose condition also read `result == Healthy and none of: result == Healthy, …`.
+mod support_corpus;
+
 use std::collections::BTreeSet;
 
 use ess_compiler::{ir::EssIr, resolve::compile, source::SourceMap};
@@ -300,40 +302,21 @@ fn contradictions(message: &str) -> Vec<String> {
     found
 }
 
-/// The specifications [`no_condition_contradicts_itself`] reads: this file's, and every
-/// single-document fixture under `tests/fixtures`.
-fn fixture_set() -> Vec<(String, EssIr)> {
-    let mut set = vec![
-        ("rollout".to_owned(), ir(ROLLOUT)),
-        ("rollout pinned".to_owned(), ir(&pinned(ROLLOUT))),
-    ];
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let mut paths: Vec<_> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|it| it == "yaml"))
-        .collect();
-    paths.sort();
-    for path in paths {
-        let text = std::fs::read_to_string(&path).unwrap();
-        let Ok(raw) = RawSpecFile::parse(&text) else {
-            continue;
-        };
-        let label = path.file_name().unwrap().to_string_lossy().to_string();
-        let Ok(spec) = Specification::assemble([(Source::new(label.clone()), raw)]) else {
-            continue;
-        };
-        let Ok(ir) = compile(&spec, &SourceMap::new()) else {
-            continue;
-        };
-        set.push((label, ir));
-    }
-    set
+/// The contradictions [`contradictions`] finds in the refusal messages of `messages`, each named
+/// with the model's `label`.
+fn contradictions_of(label: &str, messages: &[String]) -> Vec<String> {
+    messages
+        .iter()
+        .flat_map(|message| contradictions(message))
+        .map(|it| format!("{label}: {it}"))
+        .collect()
 }
 
 /// #278's second acceptance: no condition a synthesis states has the form `c and none of: c, …`,
-/// over the fixture set — the refused `pinned` model included, whose wrong-state witness is still
-/// sought for `result == Healthy` beside a sibling guarded by `result == Healthy`.
+/// over this file's models — the refused `pinned` model included, whose wrong-state witness is
+/// still sought for `result == Healthy` beside a sibling guarded by `result == Healthy`. Every
+/// single-document fixture under `tests/fixtures` is held to the same in the slow lane
+/// ([`no_condition_of_a_fixture_contradicts_itself`]).
 #[test]
 fn no_condition_contradicts_itself() {
     assert_eq!(
@@ -341,17 +324,52 @@ fn no_condition_contradicts_itself() {
         vec!["`c == 1 and none of: c == 1, d == 2` repeats `c == 1`".to_owned()],
         "the check recognises the form it rules out"
     );
-    let set = fixture_set();
+    let mut found = Vec::new();
+    for (label, text) in [
+        ("rollout", ROLLOUT.to_owned()),
+        ("rollout pinned", pinned(ROLLOUT)),
+    ] {
+        found.extend(contradictions_of(label, &refusals(&synthesize(&ir(&text)))));
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+/// The same over every single-document fixture under `tests/fixtures` that compiles, read from the
+/// synthesized corpus (`tests/support_corpus`): synthesizing them here took 63.8 s on the build
+/// node and 61.7 s on CI, over the 60 s test budget.
+#[test]
+#[ignore = "slow lane: reads every fixture's refusals from the synthesized corpus"]
+fn no_condition_of_a_fixture_contradicts_itself() {
+    const FIXTURES: &str = "crates/verify/ess-conformance/tests/fixtures/";
+    let set = support_corpus::entries(&|label| {
+        label.strip_prefix(FIXTURES).is_some_and(|name| {
+            !name.contains('/')
+                && std::path::Path::new(name)
+                    .extension()
+                    .is_some_and(|extension| extension == "yaml")
+        })
+    });
+    let set: Vec<&support_corpus::Entry> = set
+        .iter()
+        .filter(|entry| ["SYNTHESIZED", "PANIC"].contains(&entry.stage.as_str()))
+        .collect();
     assert!(set.len() > 3, "the fixtures under tests/fixtures compile");
     let mut found = Vec::new();
-    for (label, ir) in &set {
-        for message in refusals(&synthesize(ir)) {
-            found.extend(
-                contradictions(&message)
-                    .into_iter()
-                    .map(|it| format!("{label}: {it}")),
-            );
-        }
+    for entry in set {
+        assert_eq!(entry.panic, None, "{}: synthesis panicked", entry.label);
+        let messages: Vec<String> = entry
+            .refusals
+            .iter()
+            .map(|refusal| {
+                format!(
+                    "{}: {}: {}",
+                    refusal.scenario.as_deref().unwrap_or_default(),
+                    refusal.cause_code,
+                    refusal.cause
+                )
+            })
+            .collect();
+        found.extend(contradictions_of(&entry.label, &messages));
     }
     assert!(found.is_empty(), "{found:#?}");
 }

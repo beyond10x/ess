@@ -11,6 +11,8 @@
 //! by the model interpreter, the suite is run against a hand-written target that honours the guards,
 //! and a target that ignores the presence half fails a scenario.
 
+mod support_corpus;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -621,94 +623,17 @@ fn the_check_refuses_a_step_its_own_guard_refutes() {
     );
 }
 
-/// Every specification in the repository a synthesis runs over: each `examples/` and `models/`
-/// system, and every single-document `.yaml` fixture under a crate's `tests/fixtures/`, that
-/// assembles and compiles.
-fn corpus() -> Vec<(String, EssIr)> {
-    use std::path::{Path, PathBuf};
-    fn walk(directory: &Path, found: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(directory) else {
-            return;
-        };
-        for entry in entries {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                walk(&path, found);
-            } else if path.extension().is_some_and(|it| it == "yaml") {
-                found.push(path);
-            }
-        }
-    }
-    fn compiled(files: &[PathBuf], base: &Path) -> Option<EssIr> {
-        let mut sources = SourceMap::new();
-        let mut parsed = Vec::new();
-        for path in files {
-            let label = path.strip_prefix(base).unwrap().display().to_string();
-            let text = std::fs::read_to_string(path).unwrap();
-            let Ok(raw) = RawSpecFile::parse(&text) else {
-                continue;
-            };
-            sources.insert(label.clone(), text);
-            parsed.push((Source::new(label), raw));
-        }
-        if parsed.is_empty() {
-            return None;
-        }
-        let specification = Specification::assemble(parsed).ok()?;
-        compile(&specification, &sources).ok()
-    }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .unwrap();
-    let mut out = Vec::new();
-    for family in ["examples", "models"] {
-        let mut systems: Vec<PathBuf> = std::fs::read_dir(root.join(family))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.is_dir())
-            .collect();
-        systems.sort();
-        for system in systems {
-            let mut files = Vec::new();
-            walk(&system, &mut files);
-            files.sort();
-            if let Some(model) = compiled(&files, &system) {
-                out.push((
-                    system.strip_prefix(&root).unwrap().display().to_string(),
-                    model,
-                ));
-            }
-        }
-    }
-    let mut fixtures = Vec::new();
-    for area in std::fs::read_dir(root.join("crates")).unwrap() {
-        for krate in std::fs::read_dir(area.unwrap().path())
-            .into_iter()
-            .flatten()
-        {
-            walk(&krate.unwrap().path().join("tests/fixtures"), &mut fixtures);
-        }
-    }
-    fixtures.sort();
-    for fixture in fixtures {
-        let base = fixture.parent().unwrap().to_path_buf();
-        if let Some(model) = compiled(std::slice::from_ref(&fixture), &base) {
-            out.push((
-                fixture.strip_prefix(&root).unwrap().display().to_string(),
-                model,
-            ));
-        }
-    }
-    out
-}
-
-/// No synthesized suite of any example, model or fixture carries a step the check refuses, and no
-/// synthesis refuses one.
+/// No synthesized suite of any model the repository holds (each ESS source file alone, and each
+/// directory holding a `system.yaml` as one system: the examples, `models/` and every crate's
+/// fixtures) carries a step the check refuses, and no synthesis refuses one. Read from the
+/// synthesized corpus (`tests/support_corpus`): synthesizing them here took 159.5 s on CI.
 #[test]
-#[ignore = "slow lane: synthesizes every corpus suite"]
+#[ignore = "slow lane: reads every repository model's suite from the synthesized corpus"]
 fn no_corpus_suite_requires_a_branch_the_precedence_takes_elsewhere() {
-    let corpus = corpus();
+    let corpus: Vec<(support_corpus::Entry, EssIr)> = support_corpus::compiled_entries(&|_| true)
+        .into_iter()
+        .filter(|(entry, _)| ["SYNTHESIZED", "PANIC"].contains(&entry.stage.as_str()))
+        .collect();
     eprintln!("corpus: {} specifications", corpus.len());
     assert!(
         corpus.len() >= 60,
@@ -716,16 +641,21 @@ fn no_corpus_suite_requires_a_branch_the_precedence_takes_elsewhere() {
         corpus.len()
     );
     let mut found = Vec::new();
-    for (label, model) in &corpus {
-        let synthesis = synthesize(model);
-        for refusal in synthesis
+    for (entry, model) in &corpus {
+        let label = &entry.label;
+        if let Some(message) = &entry.panic {
+            found.push(format!("{label}: synthesis panicked: {message}"));
+            continue;
+        }
+        for refusal in entry
             .refusals
             .iter()
-            .filter(|refusal| refusal.code().to_string() == "ESS-SYNTH-019")
+            .filter(|refusal| refusal.code == "ESS-SYNTH-019")
         {
-            found.push(format!("{label}: {refusal}"));
+            found.push(format!("{label}: {}", refusal.text));
         }
-        for refusal in precedence_contradictions(model, &synthesis.suite) {
+        let suite = entry.suite().expect("a synthesized model has its suite");
+        for refusal in precedence_contradictions(model, &suite) {
             found.push(format!("{label}: {refusal}"));
         }
     }

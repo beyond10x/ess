@@ -112,40 +112,73 @@ fn number(value: i64) -> Node {
     Node::Number(Number::from(value))
 }
 
-/// Every input of the chain's space.
-fn every_input(chain: &Chain) -> Vec<BTreeMap<String, Node>> {
-    let mut all = vec![BTreeMap::new()];
-    for (name, kind) in &chain.inputs {
-        let values: Vec<Node> = match kind {
-            Kind::Boolean => vec![Node::Bool(false), Node::Bool(true)],
-            Kind::Enum(_, variants) => variants
-                .iter()
-                .map(|v| Node::Text((*v).to_owned()))
-                .collect(),
-            Kind::Window(values) => {
-                let mut pairs = Vec::new();
-                for a in *values {
-                    for b in *values {
-                        pairs.push(Node::Map(BTreeMap::from([
-                            ("a".to_owned(), number(*a)),
-                            ("b".to_owned(), number(*b)),
-                        ])));
-                    }
-                }
-                pairs
+/// The constants the chain's literals compare `subject` with, each literal a quoted
+/// `"<subject> <op> <constant>"`. Panics on a literal over `subject` with an operator outside
+/// `ops`, so a literal form the reduction below does not know cannot pass it silently.
+fn constants<'a>(chain: &'a Chain, subject: &str, ops: &[&str]) -> BTreeSet<&'a str> {
+    let mut found = BTreeSet::new();
+    for (_, guard) in &chain.refusals {
+        for literal in guard.split('"').skip(1).step_by(2) {
+            let words: Vec<&str> = literal.split_whitespace().collect();
+            if words.first() != Some(&subject) {
+                continue;
             }
-        };
-        let mut next = Vec::with_capacity(all.len() * values.len());
-        for input in &all {
-            for value in &values {
-                let mut grown: BTreeMap<String, Node> = input.clone();
-                grown.insert(name.clone(), value.clone());
-                next.push(grown);
-            }
+            assert!(
+                words.len() == 3 && ops.contains(&words[1]),
+                "a literal over `{subject}` the reduction does not know: {literal}"
+            );
+            found.insert(words[2]);
         }
-        all = next;
     }
-    all
+    found
+}
+
+/// Of `values`, one per class of values every literal over `subject` decides alike: a literal
+/// compares it with a constant by `>`, `<=` or `!=`, so its truth is a function of the value's
+/// order against each constant.
+fn integer_classes(chain: &Chain, subject: &str, values: &[i64]) -> Vec<i64> {
+    let bounds: Vec<i64> = constants(chain, subject, &[">", "<=", "!="])
+        .into_iter()
+        .map(|it| it.parse().expect("an integer constant"))
+        .collect();
+    let mut seen = BTreeSet::new();
+    values
+        .iter()
+        .copied()
+        .filter(|value| seen.insert(bounds.iter().map(|it| value.cmp(it)).collect::<Vec<_>>()))
+        .collect()
+}
+
+/// The values input `name` of `kind` takes in the chain's space, up to values no literal tells
+/// apart: every variant of an enum a literal names and one it names not (literals over an enum are
+/// `==` and `!=` with a variant), and of each `Integer` member one value of each
+/// [`integer_classes`]. Two inputs that differ only within a class decide every guard alike, so
+/// they select the same branch: the branches reached are those of the whole space.
+fn domain(chain: &Chain, name: &str, kind: &Kind) -> Vec<Node> {
+    match kind {
+        Kind::Boolean => vec![Node::Bool(false), Node::Bool(true)],
+        Kind::Enum(_, variants) => {
+            let named = constants(chain, name, &["==", "!="]);
+            let mut unnamed = false;
+            variants
+                .iter()
+                .filter(|v| named.contains(*v) || !std::mem::replace(&mut unnamed, true))
+                .map(|v| Node::Text((*v).to_owned()))
+                .collect()
+        }
+        Kind::Window(values) => {
+            let mut pairs = Vec::new();
+            for a in &integer_classes(chain, &format!("{name}.a"), values) {
+                for b in &integer_classes(chain, &format!("{name}.b"), values) {
+                    pairs.push(Node::Map(BTreeMap::from([
+                        ("a".to_owned(), number(*a)),
+                        ("b".to_owned(), number(*b)),
+                    ])));
+                }
+            }
+            pairs
+        }
+    }
 }
 
 /// The branch `input` selects where every guard before it is decided, `None` where an earlier
@@ -166,11 +199,115 @@ fn selected(ir: &EssIr, input: &BTreeMap<String, Node>) -> Option<String> {
     Some("created".to_owned())
 }
 
+/// The positions in `chain.inputs` of the inputs `guard` reads: each input whose name is a word of
+/// the guard's text. A guard names every input it reads, so its decision is a function of these.
+fn read_by(chain: &Chain, guard: &str) -> Vec<usize> {
+    let words: BTreeSet<&str> = guard
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .collect();
+    (0..chain.inputs.len())
+        .filter(|at| words.contains(chain.inputs[*at].0.as_str()))
+        .collect()
+}
+
+/// The input that takes, of each input of `chain`, the value at its position in `at`.
+fn input_at(chain: &Chain, domains: &[Vec<Node>], at: &[usize]) -> BTreeMap<String, Node> {
+    chain
+        .inputs
+        .iter()
+        .zip(domains)
+        .zip(at)
+        .map(|(((name, _), values), at)| (name.clone(), values[*at].clone()))
+        .collect()
+}
+
+/// Moves `at` to the next combination of values of the inputs at `positions`, the last fastest;
+/// `false` after the last combination, with those positions back at the first value.
+fn advance(at: &mut [usize], positions: &[usize], domains: &[Vec<Node>]) -> bool {
+    for &position in positions.iter().rev() {
+        at[position] += 1;
+        if at[position] < domains[position].len() {
+            return true;
+        }
+        at[position] = 0;
+    }
+    false
+}
+
+/// Where the combination `at` of the inputs at `positions` stands in the order [`advance`] walks.
+fn index(at: &[usize], positions: &[usize], domains: &[Vec<Node>]) -> usize {
+    positions.iter().fold(0, |index, &position| {
+        index * domains[position].len() + at[position]
+    })
+}
+
+/// Every branch some input of the chain's space ([`domain`]) selects, as [`selected`] decides it,
+/// each with the first input in the space's order that selects it. Each guard is decided once per
+/// combination of the values of the inputs it reads ([`read_by`]), every other input at its first
+/// value, and the space is walked over those decisions rather than flattening and deciding every
+/// input (on 2026-11-29 the same branches as flattening all 32,000 inputs of the whole space,
+/// for each of seeds 0 to 23).
 fn reachable(ir: &EssIr, chain: &Chain) -> BTreeMap<String, BTreeMap<String, Node>> {
+    let command = command(ir);
+    let domains: Vec<Vec<Node>> = chain
+        .inputs
+        .iter()
+        .map(|(name, kind)| domain(chain, name, kind))
+        .collect();
+    let mut at = vec![0; domains.len()];
+    let mut tables = Vec::new();
+    for ((name, text), outcome) in chain.refusals.iter().zip(&command.outcomes) {
+        assert_eq!(
+            outcome.name.to_string(),
+            *name,
+            "outcomes in declaration order"
+        );
+        let guard = when(outcome).expect("a refusal is guarded");
+        let reads = read_by(chain, text);
+        let mut decided = Vec::new();
+        loop {
+            let facts = flatten(ir, command, &input_at(chain, &domains, &at))
+                .expect("an input of the declared types");
+            decided.push(match facts.decide(guard) {
+                Decision::Satisfied => Some(true),
+                Decision::Refuted(_) => Some(false),
+                Decision::Unevaluable(_) => None,
+            });
+            if !advance(&mut at, &reads, &domains) {
+                break;
+            }
+        }
+        tables.push((outcome.name.to_string(), reads, decided));
+    }
+    assert_eq!(
+        command.outcomes.len(),
+        tables.len() + 1,
+        "every outcome but `created` is a refusal of the chain"
+    );
+    let every: Vec<usize> = (0..domains.len()).collect();
     let mut reached = BTreeMap::new();
-    for input in every_input(chain) {
-        if let Some(name) = selected(ir, &input) {
-            reached.entry(name).or_insert(input);
+    loop {
+        let mut chosen = Some("created");
+        for (name, reads, decided) in &tables {
+            match decided[index(&at, reads, &domains)] {
+                Some(true) => {
+                    chosen = Some(name.as_str());
+                    break;
+                }
+                Some(false) => {}
+                None => {
+                    chosen = None;
+                    break;
+                }
+            }
+        }
+        if let Some(name) = chosen {
+            reached
+                .entry(name.to_owned())
+                .or_insert_with(|| input_at(chain, &domains, &at));
+        }
+        if !advance(&mut at, &every, &domains) {
+            break;
         }
     }
     reached
@@ -301,11 +438,10 @@ fn wide_chain(seed: u64, length: usize) -> Chain {
 
 /// Attack on `cases` and `determined` where the shared inputs have more values than a case split
 /// takes: a twenty-variant enum and two `Integer` members, each read with a literal of its own by
-/// most guards. Every branch some input reaches has its scenario.
-#[test]
-fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario() {
+/// most guards. Every branch some input reaches has its scenario, for every chain of `seeds`.
+fn wide_sweep(seeds: std::ops::Range<u64>) {
     let mut failures = Vec::new();
-    for seed in 0..24u64 {
+    for seed in seeds {
         let chain = wide_chain(seed, 16);
         let ir = model(&chain);
         let reached = reachable(&ir, &chain);
@@ -323,6 +459,87 @@ fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scena
         "{} failing seeds; seed, steps, missing, model: {failures:#?}",
         failures.len()
     );
+}
+
+/// The seeds of the wide sweep: the step's twin and the slow lane's slices together.
+const WIDE_SEEDS: std::ops::Range<u64> = 0..24;
+
+/// Seeds swept of the wide chains by the short twin: 6 to 18 s of synthesis per seed on the build
+/// node under load.
+const STEP_SEEDS_WIDE: u64 = 1;
+
+/// The slow lane's slices of the wide sweep after the twin's seeds, one test each, so no test
+/// runs past the 60 s bound. [`the_wide_sweep_covers_every_seed_once`] holds the partition.
+const WIDE_SLICES: [std::ops::Range<u64>; 8] =
+    [1..4, 4..7, 7..10, 10..13, 13..16, 16..19, 19..22, 22..24];
+
+/// The first seeds of the wide sweep, the same assertions as its slices.
+#[test]
+fn the_first_seeds_of_the_wide_chains_have_their_scenario_in_the_step() {
+    let first = WIDE_SEEDS.start;
+    wide_sweep(first..first + STEP_SEEDS_WIDE);
+}
+
+#[test]
+#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_1() {
+    wide_sweep(WIDE_SLICES[0].clone());
+}
+
+#[test]
+#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_2() {
+    wide_sweep(WIDE_SLICES[1].clone());
+}
+
+#[test]
+#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_3() {
+    wide_sweep(WIDE_SLICES[2].clone());
+}
+
+#[test]
+#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_4() {
+    wide_sweep(WIDE_SLICES[3].clone());
+}
+
+#[test]
+#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_5() {
+    wide_sweep(WIDE_SLICES[4].clone());
+}
+
+#[test]
+#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_6() {
+    wide_sweep(WIDE_SLICES[5].clone());
+}
+
+#[test]
+#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_7() {
+    wide_sweep(WIDE_SLICES[6].clone());
+}
+
+#[test]
+#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_8() {
+    wide_sweep(WIDE_SLICES[7].clone());
+}
+
+/// The short twin and the slow lane's slices of the wide sweep cover its seeds in order, each seed
+/// once.
+#[test]
+fn the_wide_sweep_covers_every_seed_once() {
+    let twin = WIDE_SEEDS.start..WIDE_SEEDS.start + STEP_SEEDS_WIDE;
+    let mut next = WIDE_SEEDS.start;
+    for range in std::iter::once(&twin).chain(&WIDE_SLICES) {
+        assert_eq!(range.start, next, "{range:?} starts away from {next}");
+        assert!(range.end > range.start, "{range:?} is empty");
+        next = range.end;
+    }
+    assert_eq!(next, WIDE_SEEDS.end, "the slices end at {next}");
 }
 
 /// Determinism: the same wide chain synthesized twice on one thread and once on another gives the
@@ -409,70 +626,44 @@ fn every_variant_glue_chain(variants: usize) -> Chain {
 }
 
 /// `cases` takes a shared input only when it has between two and sixteen cases. With sixteen
-/// variants the target and `created` both get their scenario; with seventeen the split is refused,
-/// every guard joins one group over `k`, and the search gives both up at its 1024-step bound,
-/// although the witness below reaches the target and all-false-but-`s` reaches `created`.
-/// 0.68.0 refuses the same two branches (not a regression; the unit's mechanism stops at a cliff),
-/// and 0.69.0 keeps that as a known limit: at seventeen both are refused, each refusal there and
-/// naming the bound, so an adopter is not sent to rewrite a guard some input meets.
+/// variants the target and `created` both get their scenario, although every guard but the target
+/// reads `k`: the witness below reaches the target and all-false-but-`s` reaches `created`. With
+/// seventeen the split is refused, every guard joins one group over `k`, and the search gives both
+/// up at its 1024-step bound. 0.68.0 refuses the same two branches there (not a regression; the
+/// unit's mechanism stops at a cliff), and 0.69.0 keeps that as a known limit: at seventeen both
+/// are refused, each refusal naming the bound, so an adopter is not sent to rewrite a guard some
+/// input meets. That half synthesizes the same chain until the bound cuts it short and is held in
+/// the slow lane by `adversary_u22_pass1.rs` (`a_refusal_the_step_bound_cut_short_names_the_bound`).
 #[test]
-fn guards_sharing_an_enum_have_their_scenarios_at_sixteen_variants_and_name_the_bound_at_seventeen()
-{
-    let mut failures = Vec::new();
-    let mut unbounded = Vec::new();
-    for variants in [16, 17] {
-        let chain = every_variant_glue_chain(variants);
-        let ir = model(&chain);
-        let mut target = BTreeMap::new();
-        let mut created = BTreeMap::new();
-        for (name, kind) in &chain.inputs {
-            let value = match kind {
-                Kind::Enum(..) => Node::Text("V0".to_owned()),
-                _ => Node::Bool(name == "t" || name == "s"),
-            };
-            target.insert(name.clone(), value.clone());
-            created.insert(
-                name.clone(),
-                match kind {
-                    Kind::Enum(..) => value,
-                    _ => Node::Bool(name == "s"),
-                },
-            );
-        }
-        assert_eq!(selected(&ir, &target).as_deref(), Some("target"));
-        assert_eq!(selected(&ir, &created).as_deref(), Some("created"));
-        let reached = BTreeMap::from([
-            ("target".to_owned(), target),
-            ("created".to_owned(), created),
-        ]);
-        let (synthesis, steps) = directed_steps(|| synthesize(&ir));
-        let missing = missing_of(&reached, &synthesis);
-        if variants <= 16 {
-            if !missing.is_empty() {
-                failures.push((variants, steps, missing));
-            }
-            continue;
-        }
-        let refused: BTreeSet<&str> = missing.iter().map(|(name, ..)| name.as_str()).collect();
-        if refused != BTreeSet::from(["created", "target"]) {
-            failures.push((variants, steps, missing.clone()));
-        }
-        for (name, _, causes) in &missing {
-            if causes.is_empty()
-                || !causes
-                    .iter()
-                    .all(|cause| cause.contains("at its bound of 1024 steps"))
-            {
-                unbounded.push((variants, name.clone(), causes.clone()));
-            }
-        }
+fn guards_sharing_an_enum_of_sixteen_variants_have_their_scenarios() {
+    let chain = every_variant_glue_chain(16);
+    let ir = model(&chain);
+    let mut target = BTreeMap::new();
+    let mut created = BTreeMap::new();
+    for (name, kind) in &chain.inputs {
+        let value = match kind {
+            Kind::Enum(..) => Node::Text("V0".to_owned()),
+            _ => Node::Bool(name == "t" || name == "s"),
+        };
+        target.insert(name.clone(), value.clone());
+        created.insert(
+            name.clone(),
+            match kind {
+                Kind::Enum(..) => value,
+                _ => Node::Bool(name == "s"),
+            },
+        );
     }
+    assert_eq!(selected(&ir, &target).as_deref(), Some("target"));
+    assert_eq!(selected(&ir, &created).as_deref(), Some("created"));
+    let reached = BTreeMap::from([
+        ("target".to_owned(), target),
+        ("created".to_owned(), created),
+    ]);
+    let (synthesis, steps) = directed_steps(|| synthesize(&ir));
+    let missing = missing_of(&reached, &synthesis);
     assert!(
-        failures.is_empty(),
-        "variants, steps, missing (at seventeen: exactly `created` and `target`): {failures:#?}"
-    );
-    assert!(
-        unbounded.is_empty(),
-        "a branch the step bound refused is not refused naming it: {unbounded:#?}"
+        missing.is_empty(),
+        "at sixteen variants, after {steps} steps: {missing:#?}"
     );
 }

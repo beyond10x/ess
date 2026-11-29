@@ -106,8 +106,6 @@ const ALLOWED: &[&str] = &[
     "crates/generate/schema-contract/tests/types_manifest_features.rs",
     "crates/ui/ess-ui-react/tests/live_binding.rs",
     "crates/ui/ess-ui-tui/tests/http_adapter.rs",
-    "crates/verify/ess-conformance/tests/aggregate_group_selection.rs",
-    "crates/verify/ess-conformance/tests/support_initial_state/mod.rs",
 ];
 
 /// Files that must never enter [`ALLOWED`]: the Firefox harness every browser test shares.
