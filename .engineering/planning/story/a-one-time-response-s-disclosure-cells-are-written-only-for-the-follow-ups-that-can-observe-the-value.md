@@ -15,7 +15,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:disclosure-scenarios-bind-the-caller
 - informed_by: story:synthesis-time-on-large-specifications-after-0-97-3
-revision: 3
+revision: 4
 ---
 ## Need
 
@@ -71,3 +71,5 @@ A fix is being built on the branch `fix/one-time-response-disclosure-fan-out`, h
 0.99.14 is released (2026-11-28 16:59 CET): the release is public at https://github.com/beyond10x/ess/releases/tag/0.99.14 with five assets, authored by the organization bot; its release run was 46150526169.
 
 0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG names a second fix of this story's family: follow-up cells of a one-time response keep the two caller readings they fall back to across cells, where each cell searched and arranged every row again, so a model with one caller-reading command beside a one-time response, past half an hour, now takes minutes; the suite is unchanged.
+
+0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.

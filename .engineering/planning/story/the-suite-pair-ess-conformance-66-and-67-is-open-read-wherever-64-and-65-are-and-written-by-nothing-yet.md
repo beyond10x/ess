@@ -11,7 +11,7 @@ refs:
   reference: beyond10x/ess#816
 relations:
 - serves: vision:O2
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-24T03:24:35Z", actor: "human:timo", revision: 2}
 - {from: "proposed", to: "active", at: "2026-11-24T03:24:37Z", actor: "human:timo", revision: 3}
@@ -157,3 +157,5 @@ Not an external request: an opener with no authored surface, recorded for the pl
 ## Delivery
 
 0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG: the suite pair `ess-conformance/66` (ordinary) and `/67` (coverage) is open with no construct, every reader (Rust, Go, TypeScript) admits it wherever it admits `/64` and `/65`, and nothing writes it yet; `formats.md` says Added in 0.99.18.
+
+0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.

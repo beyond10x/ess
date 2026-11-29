@@ -14,7 +14,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:a-guard-compares-a-link-field-with-an-input
 - informed_by: story:a-setup-runs-refusal-names-the-real-cause-where-its-branch-has-a-scenario-of-its-own
-revision: 15
+revision: 16
 ---
 ## Summary
 
@@ -215,3 +215,14 @@ Each group names a bound of the arrangement search: the candidates tried (1, 3 o
 ## Owed lines
 
 Not sent (2026-11-29 02:22 CET), to a downstream session that was stopped: "0.99.17 released: 7 scenarios of one command, lost since 0.99.4, are synthesized again; a step whose guard compares a minted identity with a literal of the suite is refused as ESS-SYNTH-026; a synthesis speed-up (one measured model from 87-91 s to 61-62 s) follows in 0.99.18". The release lines for 0.99.16 and 0.99.17 were owed to the same session from 2026-11-28 22:21 CET. On 2026-11-29 06:14 CET it was allowed to run again and the 0.99.17 line was delivered.
+
+## Reported again on 0.99.18 and 0.99.19: items 2 and 4 of a downstream's sweep (2026-11-29)
+
+Two further groups of synthesis refusals, reproduced on neutral models on both releases, each refusal named and none dropped silently.
+
+- A guard over a field a creator copies from a related row (`{related: {via, field}}`), where the creator itself sits under a related-row guard: 9 scenarios, 7 refusals (`ESS-SYNTH-003` for the branches that need the copy, `ESS-SYNTH-004` for the transition scenarios of the entity they create). Cause: `make_creations` in `crates/verify/ess-conformance/src/synthesize/subject_fact.rs` called `copied_creations` only for a creator that is not routed through a related-row guard, so the share was never determined. Removing the creator's own related guard from the model gave all 13 scenarios.
+- A related row's field compared with an input (`<row field> != input.<id>`): 6 scenarios, 5 refusals (`ESS-SYNTH-003`, `ESS-SYNTH-004`). Cause: `with_row_where` in `related_guard.rs` compared the row's captured instance with the sent literal, which is undecided, and the arrangement let the row beside replace the input at the send.
+
+Delivered on branch `fix/unmapped-sweep`, commit `36775bfe59`. The first group drives the copying creator through `related_guard::drive` with the copied row held; test `crates/verify/ess-conformance/tests/copied_field_guard_on_a_related_row.rs` (7 refusals before, 14 scenarios after, every one passing the interpreted target). The second reads a row's captured instances as the literal identity they were created under (`literal_instances`), fixes the identity of the row beside as the input (`beside_compared`), and sends the held row an input names (`subject_fact::held_identified`); test `related_field_equals_an_input.rs` (red before, 10 scenarios after, every one passing). Two committed suites moved, both refusal scenarios now arranged on the identity the send carries, and each fixture's own interpreter test passes; the change names them beside their pins.
+
+Release: shipped in 0.99.20 (tagged on `19dc74ffc2`, never published) and carried by 0.99.21, pull request 860, in preparation and not tagged when this was written (2026-11-29 12:48 CET). Not in this change: the nested row test over minted rows, the draft story `a-selector-rows-test-over-a-related-entity-whose-tie-key-is-a-minted-identity-is-arranged-by-the-identity-its-creator-answers`.

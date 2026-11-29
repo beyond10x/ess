@@ -13,7 +13,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:periodic-binding-trigger-contract
 - informed_by: story:system-issued-command-is-awaited-not-driven
-revision: 12
+revision: 13
 ---
 ## Need
 
@@ -92,6 +92,8 @@ A downstream consumer asks (2026-11-28, ess 0.99.14) for authored scenarios that
 ## Delivery
 
 0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Format `ess/38` carries `components[].steps:` (`{form: level, view, command, actor, every}` and `{form: time, command, actor, every}`), the interpreted target runs them after each command (level steps in rounds until no view answers a row, ended at `STEP_ROUNDS` 64 as an unsupported answer naming the bound and the views), `ess verify diff` reports `component/<name>/step-added`, `step-removed` and `step-changed` from `ess-diff/24`, and synthesis and every generator target refuse a step by name (`step_loop_deferred`). Pull request 842 of the Status above was closed, folded into pull request 850.
+
+0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.
 
 ## Reported: a level step whose command refuses its row, 2026-11-29
 

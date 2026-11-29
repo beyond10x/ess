@@ -38,7 +38,7 @@ scope:
   path: website/docs/reference/spec-versions.md
 - confidence: cited
   path: website/docs/start/first-specification.md
-revision: 19
+revision: 20
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-23T21:48:19Z", actor: "human:timo", revision: 16}
 - {from: "proposed", to: "active", at: "2026-11-23T21:48:21Z", actor: "human:timo", revision: 17}
@@ -314,3 +314,5 @@ None (D5).
 ## Delivery
 
 Format `ess/38` is in release 0.99.18 (checked 2026-11-29 06:31 CET): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published. The `FORMAT_HISTORY` row of `ess/38` carries release `0.99.18`, and the two tests this story names changed with it in that commit: `ess_38_is_the_newest_and_released_in_0_99_18_and_ess_37_keeps_its_released_row` (`crates/specify/ess-domain/tests/format_history.rs`, asserts `(major, release) == (38, Some("0.99.18"))`) and `ess_38_is_listed_as_released_in_0_99_18_and_the_newest_and_reads_as_ess_37` (`crates/edge/ess-cli/tests/epic_formats_open.rs`, asserts the `release` of the `ess/38` row is `"0.99.18"`). The names above in this body are the renamed ones; where the story says the row is unreleased with `release == None` or `null`, that is the state of the format when the story was built, before the release preparation.
+
+0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.

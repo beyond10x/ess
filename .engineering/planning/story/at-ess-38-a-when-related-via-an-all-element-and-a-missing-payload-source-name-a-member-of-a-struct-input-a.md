@@ -45,7 +45,7 @@ scope:
   path: website/docs/reference/formats.md
 - confidence: cited
   path: website/docs/reference/spec-versions.md
-revision: 21
+revision: 22
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-23T21:48:22Z", actor: "human:timo", revision: 19}
 - {from: "proposed", to: "active", at: "2026-11-23T21:48:24Z", actor: "human:timo", revision: 20}
@@ -764,3 +764,5 @@ views:
 ## Delivery
 
 0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG: format `ess/38`, a `when_related:` guard may name the row it reads through a member of a struct input (`via: input.settings.primary`, as an `all:` element, and a `List<...>` member with `{missing: input.settings.depots}` in its payload); below `ess/38` each is refused as `unsupported_format_version` naming `ess/38`, and synthesis witnesses it, sending the arranged identity inside the struct (beyond10x/ess#640).
+
+0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.

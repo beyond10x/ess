@@ -36,7 +36,7 @@ scope:
   path: crates/generate/ess-synth/tests/generated_view_queries.rs
 - confidence: cited
   path: crates/verify/ess-conformance/tests
-revision: 31
+revision: 33
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-21T21:10:59Z", actor: "human:timo", revision: 5}
 - {from: "proposed", to: "active", at: "2026-11-21T21:11:00Z", actor: "human:timo", revision: 6}
@@ -514,3 +514,9 @@ Acceptance, added: the four tests run in 60 s or less each, with the override en
 ## Delivery
 
 0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG, Changed: CI and the local gate kill every test-running step at its limit and fail naming the step and its time (120 s, 60 s for the doc-test steps, or a measured ceiling for the three steps known to be over 120 s) and print the ten slowest tests; the nextest profiles `ci` and `slow` kill a test at 60 s and count it failed, except the tests seen over 50 s on CI, which are listed with their measured times and may only be dropped or lowered.
+
+0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.
+
+## The slot build node holds no .git, 2026-11-29
+
+The slot build node holds no `.git` (found 2026-11-29 while gating a release branch on it): its copy of the tree has no repository, so the build script of `ess-xtask` refuses there. The gate's xtask steps ran only with a throwaway repository file made on the node, and 10 to 13 `test-xtask` tests failed in one run under the substituted `GIT_DIR`. The defect is slot's, not this repository's: a gate run on that node is not the local gate this story's budget is measured on until the node carries what the build script reads, and slot's own store is the place for the story that fixes it. Recorded here so that a red `ess-xtask` build or xtask step on that node is not read as a test over its bound.

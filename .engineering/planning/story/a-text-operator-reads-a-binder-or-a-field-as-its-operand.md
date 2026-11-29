@@ -34,7 +34,7 @@ scope:
   path: docs/design/language-grids.md
 - confidence: cited
   path: website/docs/reference/predicates.md
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:42:07Z", actor: "human:timo", revision: 6, decided_on: {"recorded":{"review_outcome":3}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:42:08Z", actor: "human:timo", revision: 7, decided_on: {"recorded":{"review_outcome":3}}}
@@ -144,3 +144,11 @@ does not, and the repair is the existing `{fact: …}` operand.
 ## Source
 
 github:beyond10x/ess#759
+
+## Delivery
+
+Reported again on 0.99.18 and 0.99.19 (a downstream's sweep for constructs that validate and mean something else, 2026-11-29): `starts_with: p`, where `p` is the binder of an enclosing `exists` or `forall`, validates and is read as the one-letter text `p`; `ess specify inspect` shows `"starts_with": "p"`. This is the trap in this story's Need. Cause: `Checker::text_match` and `Checker::fold_match` in `crates/specify/ess-domain/src/expression.rs` took the operand as text without looking at the binders in scope.
+
+Delivered, as the refusal only: a binder in scope as the operand of `starts_with`, `ends_with`, `contains`, `equals_ignore_case` or `in_ignore_case` is refused as `type_mismatch` (`ESS-COMMAND-002`) by `binder_literal`; test `a_binder_as_the_operand_of_a_text_operator_is_refused_not_read_as_its_name` in `crates/specify/ess-domain/tests/text_operand_misreads.rs`, red before. Branch `fix/unmapped-sweep`, commit `36775bfe59`. The commit does not say whether the refusal is held back below `ess/37`; this story's second acceptance bullet keeps the old meaning there with a warning, so the two are to be read against each other before the story is closed. The read itself, `{contains: {fact: t}}` and the other operators, is not built and stays this story's work.
+
+Release: that commit ships as 0.99.20, tagged on `19dc74ffc2` (pull request 859) and never published: the test shards found `expression_distinct` red in a control model of that test, the release run was cancelled, and the tag stays with no release, as 0.99.15 and 0.99.16. The red test was the test's own model: it compared a Timestamp with the bare word `y`, which names no binder (the binder was `stamp`), so the refusal that 0.99.20 added was right and validation is unchanged. Release 0.99.21 carries the fix of this story together with 0.99.20's other fixes: pull request 860, branch `fix/synthesis-blowup` at `b700252505`, in preparation and not tagged when this was written (2026-11-29 12:48 CET); the tag is created only when that pull request's Gate is green.

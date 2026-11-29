@@ -13,7 +13,7 @@ relations:
 - informed_by: story:related-rows-quantifier-in-a-selector
 - informed_by: story:a-row-set-guard-that-selects-its-entity-s-row-by-identity-from-the-input-is-witnessed-on-both-sides-the
 - informed_by: story:an-order-flip-on-a-key-no-tie-reaches-is-unwitnessed
-revision: 1
+revision: 2
 ---
 ## Need
 
@@ -69,3 +69,16 @@ Accept, as a generic limit of synthesis.
 ## Source
 
 A downstream control-plane specification, report of 2026-11-28 on ess 0.99.2 (one command, 26 refusals).
+
+## Reported on 0.99.18 and 0.99.19: a nested row test over minted rows (2026-11-29)
+
+Reproduced on a neutral model on both releases: 8 scenarios, 8 refusals, all `ESS-SYNTH-001` ("no candidate failing the test is arranged"). A command whose selector tests the rows of a related entity with a nested row test, where the related entity's tie key is a minted identity, loses the success branch, the branch that needs a retired row, the unknown-identity branch, and the transition and refuses scenarios of the entity the command ends. Cause as the reporter traced it: `synthesize/row_set/related_rows.rs` `untied`, because `ordered_head::steerable` is false for the minted identity. This is the draft's own shape, so it needs no new story.
+
+Attempt, 2026-11-29, a fix agent on branch `fix/unmapped-sweep`, not committed, left because the work is the feature of this story and no local change reaches it. Four changes were tried together:
+
+1. `untied` also arranges a tie when the related field is the related entity's identity and the selector's entity references it through the candidate field (`Test::names_through`); the untied refusal goes away.
+2. `walked_value` reads a minted identity as the captured instance, so the tie is decided over the walked rows.
+3. `Context::related_row` became `named_row`: use the row the candidate names and move it along its lifecycle to a state that meets the goal.
+4. `for_selected` also takes a candidate where the selector's own test decides true.
+
+What remains: the selector's own identity conjunct (`<key> == input.<key>`) is resolved with the input written in as a literal before the rows are arranged, and `arrange_rows` then arranges no candidate row for a literal of a minted identity (the debug line shows the conjunct against a uuid literal and zero rows). The scenarios that stay refused are the unknown-identity branch ("no candidate failing the test is arranged") and the branch for a retired host ("its own row set is False"). The identity-selection path, which captures the minted row and sends its identity as the input, has to run before the rows tests are arranged: the capture-and-send arrangement this story names. The neutral reproduction (8 scenarios) and its red test were kept outside the tree and are the story's first acceptance case when it is built.

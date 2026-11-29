@@ -6,7 +6,7 @@ status: implemented
 title: A minted value is stored present and read from its own payload
 relations:
 - serves: vision:O2
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-10-19T21:15:04Z", actor: "human:timo", revision: 2}
 - {from: "proposed", to: "active", at: "2026-10-19T21:15:04Z", actor: "human:timo", revision: 3}
@@ -79,3 +79,5 @@ Each line names the failing test written first.
 ## Delivery
 
 A reported defect of this family is fixed in 0.99.19, in preparation (2026-11-29 06:12 CET: branch `hotfix/0.99.19`, head `8ad1576dc1`, no tag yet): a field written `{generated: true, present: true}` is read by a view filter as present, `defined(<field>)` holds of the row and every other reading stays undecided, where it read as absent after the mint and every target that mints the value failed the scenario (test `generated_present_field_in_view_filters`). A view whose filter the mint leaves undecided is named beside the scenario as `ESS-SYNTH-005`.
+
+0.99.19 is released (2026-11-29 10:05 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.19 with four archives and `SHA256SUMS`, authored by the organization bot; tag 0.99.19 on `44c48178a9`, and pull request 858 (hotfix 0.99.19, four synthesis defects) merged as `606d0f6a06`. It carries this story's fix: a field written `{generated: true, present: true}` is read as present in a view filter (test `generated_present_field_in_view_filters`). The line above that says it is in preparation states what was true before this one.

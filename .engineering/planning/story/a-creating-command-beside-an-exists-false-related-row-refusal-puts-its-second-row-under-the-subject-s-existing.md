@@ -11,7 +11,7 @@ refs:
   reference: beyond10x/ess#795
 relations:
 - serves: vision:O2
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-24T02:31:06Z", actor: "human:timo", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-24T02:31:07Z", actor: "human:timo", revision: 4}
@@ -210,3 +210,5 @@ Under `Fixed`:
 ## Delivery
 
 0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG: synthesis checks the order of a view that ranks rows under one parent where the creating command refuses a missing parent, puts the further row under the parent the scenario already holds so the scenario expects `counts` and `ranked`, and where a second row under one parent truly cannot be arranged keeps `ESS-SYNTH-014` and names the branch that refuses the second row (beyond10x/ess#795).
+
+0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.
