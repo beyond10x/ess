@@ -118,7 +118,11 @@ as the run's artifact.
   bytes.
 
 An input whose source changed between the records, or that the old record did not finish, is
-reported and not held to it. The thresholds are in `perf/benchmarks.yaml`; the comparison's unit
+reported and not held to it. An input may name `known_regression: <story id>`, an open story of
+the planning store: its floor is reported and not held, it is still held to the last release, and
+a synthesis that stops where the last release's stopped too is reported as equal, not as a pass;
+`perf` refuses the exception once the story is missing, implemented, archived, rejected or
+superseded, so it goes when the story ships. `orgspec-blocks` carries one. The thresholds are in `perf/benchmarks.yaml`; the comparison's unit
 tests are in `crates/edge/ess-xtask/src/perf.rs`, and `ci_lanes.rs`
 (`the_synthesis_performance_lane_holds_release_candidates_and_nightly_runs_to_the_last_release`)
 holds when the lane runs and what it compares.

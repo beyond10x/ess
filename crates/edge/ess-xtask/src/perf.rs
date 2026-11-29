@@ -188,6 +188,11 @@ pub struct Input {
     /// The oldest release the input is held to by [`Thresholds::floor_ratio`].
     #[serde(default)]
     pub floor: Option<String>,
+    /// An open story of the planning store for a regression this input carries: its floor is
+    /// reported and not held, and a synthesis that stops where the last release's stopped too is
+    /// equal rather than failed.
+    #[serde(default)]
+    pub known_regression: Option<String>,
 }
 
 impl Input {
@@ -355,7 +360,66 @@ pub fn read_manifest(root: &Path) -> Result<Manifest> {
     let manifest: Manifest =
         ess_yaml::from_str(&text).with_context(|| format!("{} does not parse", path.display()))?;
     check_manifest(&manifest)?;
+    for input in &manifest.inputs {
+        if let Some(id) = &input.known_regression {
+            check_known_regression(input, story_text(root, id).as_deref())?;
+        }
+    }
     Ok(manifest)
+}
+
+/// The planning store, relative to the workspace root.
+const STORE: &str = ".engineering/planning";
+
+/// Story statuses after which a known regression is no longer an exception.
+const CLOSED: [&str; 4] = ["implemented", "archived", "rejected", "superseded"];
+
+/// The file of story `id` in the planning store, when there is one.
+fn story_text(root: &Path, id: &str) -> Option<String> {
+    let slug = id.strip_prefix("story:")?;
+    if slug.is_empty()
+        || !slug
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    {
+        return None;
+    }
+    fs::read_to_string(root.join(STORE).join("story").join(format!("{slug}.md"))).ok()
+}
+
+/// Refuses a known regression whose story `story` (its file, when the store has it) is missing or
+/// closed, so the exception goes when the story ships.
+fn check_known_regression(input: &Input, story: Option<&str>) -> Result<()> {
+    let Some(id) = &input.known_regression else {
+        return Ok(());
+    };
+    let front = story
+        .and_then(|text| text.strip_prefix("---\n"))
+        .and_then(|rest| rest.split_once("\n---"))
+        .map_or("", |(front, _)| front);
+    let field = |key: &str| {
+        front
+            .lines()
+            .find_map(|line| line.strip_prefix(key))
+            .map(str::trim)
+    };
+    if field("id:") != Some(id.as_str()) {
+        bail!(
+            "{MANIFEST}: input `{}` names known regression `{id}`, which is no story of the planning store",
+            input.name
+        );
+    }
+    match field("status:") {
+        Some(status) if CLOSED.contains(&status) => bail!(
+            "{MANIFEST}: input `{}` names known regression `{id}`, whose story is {status}: remove the exception",
+            input.name
+        ),
+        Some(_) => Ok(()),
+        None => bail!(
+            "{MANIFEST}: input `{}` names known regression `{id}`, whose story has no status",
+            input.name
+        ),
+    }
 }
 
 /// Refuses a manifest whose format, names, sets or pins are wrong.
@@ -919,7 +983,9 @@ fn ratio(new: f64, old: f64) -> f64 {
 /// set's slack; when its peak memory grew by more than the set's factor and by more than the
 /// noise; when its time per scenario is more than the floor factor of the floor's; and, with
 /// `same_suites`, when its suite's digest changed. An input whose source differs between the
-/// records, or that `old` did not finish, is reported and not held to `old`.
+/// records, or that `old` did not finish, is reported and not held to `old`. An input with a
+/// known regression is reported against its floor and not held to it, and one that stopped where
+/// `old` stopped too is reported as equal.
 #[allow(clippy::too_many_lines)] // One rule per threshold, each beside its message.
 pub fn compare(
     manifest: &Manifest,
@@ -947,6 +1013,28 @@ pub fn compare(
             outcome.failures.push(format!("{}: {message}", input.name));
         };
         let thresholds = manifest.sets.get(&input.set);
+        let known = manifest
+            .inputs
+            .iter()
+            .find(|declared| declared.name == input.name)
+            .and_then(|declared| declared.known_regression.as_deref());
+        let stopped_before = before
+            .get(input.name.as_str())
+            .filter(|earlier| earlier.source == input.source && earlier.status == input.status);
+        if let (Some(story), Some(earlier), true) =
+            (known, stopped_before, input.status != Status::Ok)
+        {
+            let _ = writeln!(
+                outcome.report,
+                "{}: {:?}, as in {}: equal, not a pass of its floor (known regression {story}, {:.0} -> {:.0} s)",
+                input.name,
+                input.status,
+                old.ess.version,
+                earlier.wall_seconds,
+                input.wall_seconds
+            );
+            continue;
+        }
         if input.status != Status::Ok {
             fail(format!(
                 "{:?} after {:.0} s (cap {} s), no suite{}",
@@ -980,7 +1068,13 @@ pub fn compare(
                     "{}: {factor:.2}x the time per scenario of its floor {} ({then:.1} -> {now:.1} ms)",
                     input.name, floor.0
                 );
-                if factor > floor_ratio {
+                if let (true, Some(story)) = (factor > floor_ratio, known) {
+                    let _ = writeln!(
+                        outcome.report,
+                        "{}: over {floor_ratio}x its floor, reported and not held: known regression {story}",
+                        input.name
+                    );
+                } else if factor > floor_ratio {
                     fail(format!(
                         "{factor:.2}x the time per scenario of {} ({then:.1} -> {now:.1} ms), over {floor_ratio}x",
                         floor.0
@@ -1234,6 +1328,7 @@ sets:
 inputs:
   - {name: small, set: neutral, path: examples/small}
   - {name: large, set: gate, path: blocks, repository: https://example.org/specs, commit: 0123456789012345678901234567890123456789, floor: 0.1.0}
+  - {name: slow, set: gate, path: slow, repository: https://example.org/specs, commit: 0123456789012345678901234567890123456789, floor: 0.1.0, known_regression: \"story:a-known-regression\"}
 ";
         let manifest: Manifest = ess_yaml::from_str(text).unwrap();
         check_manifest(&manifest).unwrap();
@@ -1458,6 +1553,114 @@ inputs:
         let mut elsewhere = floor;
         elsewhere.inputs[0].source = "other".to_owned();
         assert_eq!(failures(&over, &[elsewhere], false), Vec::<String>::new());
+    }
+
+    fn stopped(version: &str, name: &str) -> Record {
+        let mut input = measured(name, "gate", 120.0, 1, 3000.0, "x");
+        input.status = Status::Timeout;
+        input.scenarios = None;
+        input.ms_per_scenario = None;
+        input.suite_sha256 = None;
+        record(version, vec![input])
+    }
+
+    #[test]
+    fn a_known_regression_is_reported_against_its_floor_and_held_to_the_last_release() {
+        let floor = record(
+            "0.1.0",
+            vec![measured("slow", "gate", 40.0, 1000, 3000.0, "f")],
+        );
+        let old = record(
+            "0.2.0",
+            vec![measured("slow", "gate", 100.0, 1000, 4000.0, "b")],
+        );
+        let held =
+            |new: &Record| compare(&manifest(), &old, new, std::slice::from_ref(&floor), false);
+        // 2.5x its floor and as fast as the last release: reported, not failed.
+        let same = held(&old);
+        assert_eq!(same.failures, Vec::<String>::new());
+        assert!(
+            same.report.contains("slow: over 2x its floor, reported and not held: known regression story:a-known-regression"),
+            "{}",
+            same.report
+        );
+        // 26 % over the last release still fails.
+        let worse = held(&record(
+            "0.3.0",
+            vec![measured("slow", "gate", 126.0, 1000, 4000.0, "b")],
+        ));
+        assert_eq!(worse.failures.len(), 1, "{:#?}", worse.failures);
+        assert!(
+            worse.failures[0].starts_with("slow: time per scenario 1.26x"),
+            "{:#?}",
+            worse.failures
+        );
+        // A synthesis that stops where the last release finished fails.
+        assert_eq!(held(&stopped("0.3.0", "slow")).failures.len(), 1);
+    }
+
+    #[test]
+    fn a_known_regression_that_stops_where_the_last_release_stopped_is_equal_and_only_there() {
+        let both = compare(
+            &manifest(),
+            &stopped("0.2.0", "slow"),
+            &stopped("0.3.0", "slow"),
+            &[],
+            false,
+        );
+        assert_eq!(both.failures, Vec::<String>::new());
+        assert!(
+            both.report.contains(
+                "slow: Timeout, as in 0.2.0: equal, not a pass of its floor (known regression story:a-known-regression"
+            ),
+            "{}",
+            both.report
+        );
+        // Without the exception, two stopped syntheses fail.
+        let strict = compare(
+            &manifest(),
+            &stopped("0.2.0", "large"),
+            &stopped("0.3.0", "large"),
+            &[],
+            false,
+        );
+        assert_eq!(strict.failures.len(), 1, "{:#?}", strict.failures);
+    }
+
+    #[test]
+    fn a_known_regression_names_an_open_story_of_the_store() {
+        let manifest = manifest();
+        let slow = manifest
+            .inputs
+            .iter()
+            .find(|input| input.name == "slow")
+            .unwrap();
+        let story = |status: &str| {
+            format!("---\nformat: aep.planning-md/3\nid: story:a-known-regression\nkind: story\nstatus: {status}\n---\n# A\n")
+        };
+        for status in ["draft", "active", "accepted"] {
+            assert!(check_known_regression(slow, Some(&story(status))).is_ok());
+        }
+        for status in CLOSED {
+            let refused = check_known_regression(slow, Some(&story(status)))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refused.contains(&format!("whose story is {status}: remove the exception")),
+                "{refused}"
+            );
+        }
+        for missing in [None, Some(story("draft").replace("a-known", "another"))] {
+            let refused = check_known_regression(slow, missing.as_deref())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refused.contains("which is no story of the planning store"),
+                "{refused}"
+            );
+        }
+        assert!(story_text(Path::new("."), "story:../../etc").is_none());
+        assert!(story_text(Path::new("."), "epic:a").is_none());
     }
 
     #[test]

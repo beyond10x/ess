@@ -272,6 +272,8 @@ request labelled `perf` and in `release.yml`, whose preparation waits for it; it
 (`cargo build --release --locked -p ess-cli --bin ess`, then `cargo xtask perf synth --ess
 target/release/ess --record`). Locally, `cargo xtask perf synth --set neutral` is the fast check and
 `--compare <old> <new>` holds two records to each other (`docs/design/performance-tracking.md`).
+An input with `known_regression: <story id>` is not held to its floor while that story is open;
+remove the line when the story ships, which `perf` refuses to let pass.
 
 **A gate of named test targets includes the repository-wide byte pins.** A change to synthesis,
 to a generator or to generated wording moves bytes that only these targets compare, and a gate

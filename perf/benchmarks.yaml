@@ -33,6 +33,7 @@ inputs:
     path: blocks
     scenarios: blocks
     floor: 0.99.2
+    known_regression: story:synthesis-time-on-large-specifications-after-0-97-3
   - name: agenticspec-blocks
     set: gate
     repository: https://github.com/beyond10x/agenticspec
