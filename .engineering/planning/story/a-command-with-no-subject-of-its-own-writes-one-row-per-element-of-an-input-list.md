@@ -13,7 +13,7 @@ relations:
 - informed_by: story:feature-request-459
 - informed_by: story:each-entry-moves-the-rows-its-elements-name
 - informed_by: story:an-each-write-may-take-repeated-identities-in-list-order
-revision: 2
+revision: 4
 ---
 ## Need
 
@@ -37,7 +37,9 @@ Open under BC-D1. An outcome with no subject of its own writes one row per eleme
 
 ## Acceptance
 
-Provisional until BC-D1 and BC-D2; for A (the entry on a subject-less outcome) with BC-D2 A (an element naming a held row updates it, as today):
+Superseded in part by BC-D1 = B (Timo, 2026-11-29): rows 1 to 6 below were written for option A (the `affects:` entry on a subject-less outcome with BC-D2 A, an element naming a held row updates it). They are re-derived for B before implementation: `creates:` with `each:` as the outcome's own subject, create-only, an element naming a held identity refused (BC-D2 B), BC-D3 A, and the check owed under `## Decisions` done first. The rows are provisional until then and are not an acceptance for B.
+
+Provisional until the check owed under `## Decisions`; for A (the entry on a subject-less outcome) with BC-D2 A (an element naming a held row updates it, as today):
 
 1. Red first, `crates/specify/ess-domain/tests/set_effects.rs`: at the format named under BC-D3 the neutral model with an outcome that declares `emits:` and one `affects:` entry with `each:` and no subject validates; the refusal text "an entry writing one row per element of an input list is admitted beside one subject" no longer appears for it.
 2. Below that format the same document is refused `unsupported_format_version` naming it, at the entry, alone, and a document without such an outcome keeps its IR bytes and digest at every format.
@@ -67,11 +69,11 @@ Per `.agents/skills/assessing-external-requests/SKILL.md`.
   - C: change nothing; the parent row stays the answer and the guide names it. Costs a row that exists to be touched where the import is not a domain thing.
 - **BC-D2, an element naming a held row.** A (recommended): the entry's rule, update it (an upsert, as `each:` is documented); an import that must refuse a held identity is B. B: refuse on a held identity (create-only), which adds a mode to the entry. Recommended A: one meaning of `each:` everywhere.
 - **BC-D3, the format.** A (recommended): the newest open format when this lands (`ess/38`), policy 2. B: no format, which leaves a document using it refused below the release that added it with no format to say so.
-- Recommended: A, A, A. Nothing is built before BC-D1 is decided.
-
-- **BC-D2 decided: A, 2026-11-29, taken on the default under host-operator's word of 2026-11-29.** Option text: A (recommended): the entry's rule, update it (an upsert, as `each:` is documented); an import that must refuse a held identity is B. Recommended A: one meaning of `each:` everywhere. Inside the design: it adds no mode to the entry.
-- **BC-D3 decided: A, 2026-11-29, taken on the default under host-operator's word of 2026-11-29.** Option text: A (recommended): the newest open format when this lands (`ess/38`), policy 2. Inside the design: the format policy already says it.
-- **BC-D1 is not taken, 2026-11-29: it goes to Timo.** Admitting an `affects:` entry on an outcome that declares no subject changes the one-thing rule of an outcome (an outcome acts on one subject), which is a change to the language's architecture, so it is not taken on a default under host-operator's word of 2026-11-29. Options A, B and C above stand unchanged; the recommendation stays A. Nothing is built before BC-D1 is decided, and BC-D2 A and BC-D3 A apply only if BC-D1 is A or B.
+- Recommended at drafting: A, A, A. Decided 2026-11-29: B, B, A (below). Nothing is built before the check owed below is done.
+- **BC-D1 decided: B, by Timo, 2026-11-29 about 23:2x CET, relayed by host-operator.** Option text: B: `creates:` with `each:` as the outcome's own subject. Costs a second spelling next to the entry, and a create-only rule that the entry does not have. Timo, typed in the host-operator session: "whats the cleaner change, not the faster one - i need clean stuff, and correct stuff" and "i guess given my last statement you can pick the right one"; host-operator picked B. Consequence: the created rows are the outcome's own subject, so the rule "every outcome has its own subject" stays, with no zero-subject case; the `affects:` entry on a subject-less outcome (option A) is not built.
+- **BC-D2 revised: B, 2026-11-29, on BC-D1 = B.** Option text: B: refuse on a held identity (create-only), which adds a mode to the entry. Reason: B's create-only rule implies it: an outcome that `creates:` its subject refuses an element that names a held identity, so the recommendation of A (update it, an upsert) no longer applies. The earlier entry "BC-D2 decided: A, taken on the default" of the same day is replaced by this one.
+- **BC-D3 decided: A, 2026-11-29, taken on the default under host-operator's word of 2026-11-29.** Option text: A (recommended): the newest open format when this lands (`ess/38`), policy 2. Inside the design: the format policy already says it. Unchanged by BC-D1 = B.
+- **Check owed before building.** Under B the outcome's subject is a list of rows, not one row. Before any implementation, a check that B breaks no other invariant is owed: the single-row subject assumptions in synthesis (one subject row per outcome scenario), in the interpreter (one subject per step) and in events (an event's subject is one row). Implementation does not start until that check is done and recorded here.
 
 ## Owed lines
 
