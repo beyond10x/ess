@@ -51,6 +51,8 @@ vars:
   # ess-conformance that read every model's suite (`tests/support_corpus`).
   SYNTHESIZED_CORPUS: '{{.ROOT_DIR}}/target/synthesized-corpus'
   CONFORMANCE_WASM_HOSTS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/conformance-wasm-hosts'
+  # The packages ess-cli's concurrent-explorer tests run, compiled by `explore-lanes`.
+  EXPLORE_LANES: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/explore-lanes'
   # The feature-off cases a pull request runs, when `FEATURE_OFF=number-semantics`: every package
   # but ess-cli, ess-cli's unit tests, and the ess-cli binaries about number semantics — every one
   # whose source names `arbitrary_precision` among them, which `ci_lanes.rs` checks. The `main`
@@ -127,6 +129,7 @@ tasks:
       ESS_REFUSAL_POLICY_HARNESS: '{{.REFUSAL_POLICY_HARNESS}}'
       ESS_SCHEMA_CONTRACT_NATIVE_CRATES: '{{.SCHEMA_CONTRACT_NATIVE_CRATES}}'
       ESS_CONFORMANCE_WASM_HOSTS: '{{.CONFORMANCE_WASM_HOSTS}}'
+      ESS_EXPLORE_LANES: '{{.EXPLORE_LANES}}'
     cmds:
       - task: integer-spellings-harness
       - task: append-set-harness
@@ -143,10 +146,13 @@ tasks:
       - task: schema-contract-native-crates
       - task: go-build-cache
       - task: conformance-wasm-hosts
+      - task: explore-lanes
       - cargo test --workspace --exclude ess-xtask --locked
       # The workspace run has serde_json's `arbitrary_precision` on: entity-core enables it, and
       # ess-entity-runtime unifies it in. This run selects packages that do not depend on
       # entity-core, so it has the feature off; ESS number semantics must hold in both.
+      - task: explore-lanes
+        vars: { BUILD: feature-off }
       - cargo test --locked {{.FEATURE_OFF_PACKAGES}}
       - task: test-xtask
 
@@ -174,6 +180,7 @@ tasks:
       ESS_REFUSAL_POLICY_HARNESS: '{{.REFUSAL_POLICY_HARNESS}}'
       ESS_SCHEMA_CONTRACT_NATIVE_CRATES: '{{.SCHEMA_CONTRACT_NATIVE_CRATES}}'
       ESS_CONFORMANCE_WASM_HOSTS: '{{.CONFORMANCE_WASM_HOSTS}}'
+      ESS_EXPLORE_LANES: '{{.EXPLORE_LANES}}'
     cmds:
       - task: integer-spellings-harness
       - task: append-set-harness
@@ -190,6 +197,7 @@ tasks:
       - task: schema-contract-native-crates
       - task: go-build-cache
       - task: conformance-wasm-hosts
+      - task: explore-lanes
       # The ten slowest are printed here, before `test-xtask` below writes its own report.
       - |
         set -eu
@@ -227,6 +235,7 @@ tasks:
       - mkdir -p {{.NEXTEST_ARCHIVES}}
       - cargo nextest archive --workspace --exclude ess-xtask --locked -E '{{.WORKSPACE_GROUP_A}}' --archive-file {{.NEXTEST_ARCHIVES}}/workspace-a.tar.zst
       - cargo nextest archive --workspace --exclude ess-xtask --locked -E 'not ({{.WORKSPACE_GROUP_A}})' --archive-file {{.NEXTEST_ARCHIVES}}/workspace-b.tar.zst
+      - task: explore-lanes
       - task: integer-spellings-harness
       - task: append-set-harness
       - task: json-body-harnesses
@@ -659,6 +668,76 @@ tasks:
         wait "$arbitrary"
       - rm -rf {{.WORK}}
 
+  # The Go and TypeScript packages ess-cli's concurrent-explorer tests run
+  # (`tests/support/explore_lanes.rs`), compiled once here rather than by the first test that
+  # needs one (the organization rule `Tests stay fast`): on a cold CI shard that test paid up to
+  # eight package builds inside its 60 s, and one was killed beside two others doing the same
+  # (2026-11-29). Each test binary's ignored `write_the_explore_lanes` emits its packages, each
+  # named by the digest of its files; a package already under EXPLORE_LANES is kept, and one that
+  # does not compile leaves <name>.failed with the compiler's output, which its tests print.
+  # BUILD=feature-off emits with the feature-off build's `ess`.
+  explore-lanes:
+    desc: >-
+      Compile the Go and TypeScript packages ess-cli's concurrent-explorer tests run, under
+      EXPLORE_LANES (BUILD=feature-off: as the feature-off build's `ess` emits them).
+    vars:
+      WORK: target/explore-lanes
+      TESTS: >-
+        --test explore_concurrent --test explore_concurrent_adversary
+        --test explore_concurrent_adversary_pass2 --test explore_concurrent_reads_adversary
+        --test explore_concurrent_reads_adversary_2
+      SELECT: '{{if eq .BUILD "feature-off"}}{{.FEATURE_OFF_PACKAGES}}{{else}}--workspace --exclude ess-xtask{{end}}'
+    env:
+      ESS_EXPLORE_LANES_SOURCES: '{{.ROOT_DIR}}/{{.WORK}}/sources'
+    cmds:
+      - rm -rf {{.WORK}}
+      - mkdir -p {{.WORK}}/sources {{.EXPLORE_LANES}}
+      # The writers are the test binaries' ignored tests, built first and run as a test step.
+      - cargo nextest run {{.SELECT}} --locked {{.TESTS}} --profile ci --no-run
+      - rm -f target/nextest/ci/junit.xml
+      - defer: { task: test-slowest }
+      - >-
+        {{.TEST_STEP}} explore-lanes 60 cargo nextest run {{.SELECT}} --locked {{.TESTS}}
+        --profile ci --run-ignored only -E 'test(=write_the_explore_lanes)'
+      - |
+        set -eu
+        out={{.EXPLORE_LANES}}
+        build() {
+          source=$1
+          name=$(basename "$source")
+          if [ -f "$out/$name/built" ]; then
+            echo "explore-lanes: $name is built"
+            return 0
+          fi
+          started=$(date +%s)
+          rm -rf "$out/$name" "$out/$name.failed"
+          if (
+            cd "$source/module/essconform"
+            case "$(cat "$source/language")" in
+              go) GOWORK=off go test -c -o essconform.test . ;;
+              typescript) tsc --project runtime-test.tsconfig.json ;;
+            esac
+          ) > "$source/log" 2>&1; then
+            mv "$source/module" "$out/$name"
+            : > "$out/$name/built"
+            echo "explore-lanes: $name built in $(( $(date +%s) - started )) s"
+          else
+            cp "$source/log" "$out/$name.failed"
+            echo "explore-lanes: $name does not compile, see $out/$name.failed"
+          fi
+        }
+        width=$(nproc)
+        n=0
+        for source in {{.ROOT_DIR}}/{{.WORK}}/sources/*; do
+          build "$source" &
+          n=$((n + 1))
+          if [ $((n % width)) -eq 0 ]; then
+            wait
+          fi
+        done
+        wait
+      - rm -rf {{.WORK}}
+
   # The WebAssembly hosts ess-conformance's wasm tests drive, built once here rather than in each
   # test (the organization rule `Tests stay fast`; no_test_builds.rs). Each test binary's ignored
   # `write_the_wasm_host_source` writes its host crate under its digest; every host builds against
@@ -714,6 +793,8 @@ tasks:
       # A second archive, not a second selection of the first: without entity-core in the build,
       # serde_json's `arbitrary_precision` is off, so these are different binaries.
       - cargo nextest archive --locked {{.FEATURE_OFF_PACKAGES}} {{if eq .FEATURE_OFF "number-semantics"}}-E '{{.FEATURE_OFF_NUMBER_SEMANTICS}}'{{end}} --archive-file {{.NEXTEST_ARCHIVES}}/feature-off.tar.zst
+      # The explorer packages as the feature-off `ess` emits them, when the archive holds their tests.
+      - '[ "{{.FEATURE_OFF}}" = number-semantics ] || task explore-lanes BUILD=feature-off'
 
   test-browser-product:
     desc: Run the browser-product Firefox tests a CI test shard cannot hold; run before tagging a release. About 19 min with the first wasm host build (1120 s at debuginfo 0, 2026-10-22, 0.69.0).
@@ -804,6 +885,7 @@ tasks:
       ESS_REFUSAL_POLICY_HARNESS: '{{.REFUSAL_POLICY_HARNESS}}'
       ESS_SCHEMA_CONTRACT_NATIVE_CRATES: '{{.SCHEMA_CONTRACT_NATIVE_CRATES}}'
       ESS_CONFORMANCE_WASM_HOSTS: '{{.CONFORMANCE_WASM_HOSTS}}'
+      ESS_EXPLORE_LANES: '{{.EXPLORE_LANES}}'
     cmds:
       - rm -f {{.NEXTEST_ARCHIVES}}/workspace-{{.OTHER_GROUP}}.tar.zst
       - cargo nextest list --archive-file {{.NEXTEST_ARCHIVES}}/workspace-{{.GROUP}}.tar.zst --workspace-remap . --extract-to . --extract-overwrite > /dev/null
@@ -846,6 +928,7 @@ tasks:
       ESS_UI_TUI_DESK: '{{.UI_TUI_DESK}}'
       ESS_SCHEMA_CONTRACT_NATIVE_CRATES: '{{.SCHEMA_CONTRACT_NATIVE_CRATES}}'
       ESS_CONFORMANCE_WASM_HOSTS: '{{.CONFORMANCE_WASM_HOSTS}}'
+      ESS_EXPLORE_LANES: '{{.EXPLORE_LANES}}'
     cmds:
       - rm -f target/nextest/ci/junit.xml
       - task: test-feature-off-extract

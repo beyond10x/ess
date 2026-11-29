@@ -325,7 +325,11 @@ file per digest of a host crate's sources, `Cargo.lock` and the sources of the w
 builds against, which the test binaries write. A change to any of them needs the task run again,
 and a test names the task when its module is missing.
 `ess-cli`'s `generate_ui_tui` reads the desk crate `task ui-tui-desk` builds once, through
-`ESS_UI_TUI_DESK`. The slow-lane walks of `ess-conformance` that read every repository model's
+`ESS_UI_TUI_DESK`. `ess-cli`'s concurrent-explorer tests (`explore_concurrent*`) run the Go and
+TypeScript packages `task explore-lanes` compiles once, through `ESS_EXPLORE_LANES`, one directory
+per digest of the files `ess` emits for a package plus the files the test places beside them; each
+test emits its packages again (about 0.1 s each) and fails naming the task when that digest's
+package is missing, so a change to the emitter, a fixture or a driver needs the task run again. The slow-lane walks of `ess-conformance` that read every repository model's
 synthesis read the corpus `task synthesized-corpus` writes once into `target/synthesized-corpus`
 (`test-slow` runs it before the package); a change to the sources of synthesis needs it run again.
 Go tests share Go's own build cache, warmed by `task go-build-cache` before each test step.

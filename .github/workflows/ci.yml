@@ -413,6 +413,16 @@ jobs:
           go-version: "1.25.10"
           cache: false
 
+      # `task explore-lanes` compiles the concurrent-explorer packages ess-cli's tests run, with the
+      # Go above and the TypeScript compiler the test shards install, and archives them beside
+      # the test archives.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+
+      - name: Install the TypeScript compiler the explorer packages build with
+        run: npm install --global typescript@6.0.3
+
       - name: Fetch locked dependencies
         run: cargo fetch --locked
 
@@ -505,6 +515,21 @@ jobs:
             /usr/local/.ghcup /usr/lib/jvm /usr/share/swift /usr/local/share/powershell \
             /usr/local/share/chromium /usr/local/julia* /opt/microsoft /opt/google /opt/az
           df -h /
+
+      # The Go and the TypeScript compiler `task explore-lanes` compiles the concurrent-explorer
+      # packages with, as the feature-off `ess` emits them, when this archive holds their tests.
+      # Installed after the disk is freed, which deletes /opt/hostedtoolcache.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: "1.25.10"
+          cache: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+
+      - name: Install the TypeScript compiler the explorer packages build with
+        run: npm install --global typescript@6.0.3
 
       - name: Fetch locked dependencies
         run: cargo fetch --locked

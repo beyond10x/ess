@@ -7837,3 +7837,179 @@ fn adversary_budget_the_feature_off_ceiling_is_one_point_two_times_its_longest_s
         );
     }
 }
+
+/// The concurrent-explorer packages ess-cli's tests run are compiled by `task explore-lanes` before
+/// the tests, never by the first test that needs one: on a cold CI shard that test paid up to eight
+/// Go and TypeScript package builds inside its 60 s, and one was killed beside two others doing
+/// the same (run 46309980721, 2026-11-29). Both archive jobs build them beside the archives they
+/// upload, with the compilers the shards use; every task that runs the tests builds them first and
+/// names their directory; and every test file that reads one has the generator the task runs.
+#[test]
+fn the_explorer_packages_are_compiled_before_the_tests_and_reach_every_shard() {
+    let ci = yaml(".github/workflows/ci.yml");
+    let taskfile = yaml("Taskfile.yml");
+
+    let lanes = text(&taskfile["vars"]["EXPLORE_LANES"]);
+    assert!(
+        lanes.starts_with("{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/"),
+        "EXPLORE_LANES is `{lanes}`, outside the directory the archive jobs upload"
+    );
+    for task in ["test", "test-packages", "test-shard", "test-feature-off"] {
+        assert_eq!(
+            text(&taskfile["tasks"][task]["env"]["ESS_EXPLORE_LANES"]),
+            "{{.EXPLORE_LANES}}",
+            "`{task}` runs the explorer tests without naming the packages' directory"
+        );
+    }
+
+    // The workspace archive job builds them right after its archives; the feature-off one does
+    // whenever its archive holds the explorer tests.
+    assert!(
+        direct_subtasks(&taskfile, "test-archive-workspace").contains(&"explore-lanes".to_owned()),
+        "`test-archive-workspace` does not run `explore-lanes`"
+    );
+    let feature_off = shell_commands(&taskfile, "test-archive-feature-off");
+    assert!(
+        feature_off.iter().any(|command| command
+            == r#"[ "{{.FEATURE_OFF}}" = number-semantics ] || task explore-lanes BUILD=feature-off"#),
+        "`test-archive-feature-off` does not run `explore-lanes BUILD=feature-off` when its \
+         archive holds the explorer tests: {feature_off:?}"
+    );
+    let mut reach = BTreeSet::new();
+    reached(&taskfile, "test-packages", &mut reach);
+    assert!(
+        reach.contains("explore-lanes"),
+        "`test-packages` does not run `explore-lanes`"
+    );
+
+    // `task test` builds them for each build before the `cargo test` that runs it.
+    let commands: Vec<&Value> = taskfile["tasks"]["test"]["cmds"]
+        .as_sequence()
+        .into_iter()
+        .flatten()
+        .collect();
+    let position = |found: &dyn Fn(&Value) -> bool, what: &str| {
+        commands
+            .iter()
+            .position(|command| found(command))
+            .unwrap_or_else(|| panic!("`test` has no {what}"))
+    };
+    let workspace_lanes = position(
+        &|command| text(&command["task"]) == "explore-lanes" && command["vars"].is_null(),
+        "`explore-lanes`",
+    );
+    let feature_off_lanes = position(
+        &|command| {
+            text(&command["task"]) == "explore-lanes"
+                && text(&command["vars"]["BUILD"]) == "feature-off"
+        },
+        "`explore-lanes` with BUILD=feature-off",
+    );
+    let workspace_tests = position(
+        &|command| text(command).starts_with("cargo test --workspace"),
+        "workspace `cargo test`",
+    );
+    let feature_off_tests = position(
+        &|command| text(command).starts_with("cargo test --locked {{.FEATURE_OFF_PACKAGES}}"),
+        "feature-off `cargo test`",
+    );
+    assert!(
+        workspace_lanes < workspace_tests && workspace_tests < feature_off_lanes,
+        "`test` does not build the workspace build's explorer packages before its tests"
+    );
+    assert!(
+        feature_off_lanes < feature_off_tests,
+        "`test` does not build the feature-off build's explorer packages before its tests"
+    );
+
+    // Every test file that reads a package has the generator, and the task runs it.
+    let task_tests = text(&taskfile["tasks"]["explore-lanes"]["vars"]["TESTS"]);
+    let named: BTreeSet<&str> = task_tests
+        .split_whitespace()
+        .filter(|word| *word != "--test")
+        .collect();
+    let tests = workspace_root().join("crates/edge/ess-cli/tests");
+    let mut readers = BTreeSet::new();
+    for entry in fs::read_dir(&tests).expect("ess-cli's tests directory") {
+        let path = entry.expect("an entry").path();
+        if path.extension().is_none_or(|extension| extension != "rs") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("a test file reads");
+        if !source.contains("explore_lanes::") {
+            continue;
+        }
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        assert!(
+            source.contains("fn write_the_explore_lanes()"),
+            "{stem}.rs reads explorer packages and has no `write_the_explore_lanes`"
+        );
+        readers.insert(stem);
+    }
+    assert!(
+        !readers.is_empty(),
+        "no ess-cli test reads an explorer package"
+    );
+    assert_eq!(
+        readers.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+        named,
+        "`explore-lanes` runs the generators of other test files than those reading its packages"
+    );
+    assert!(
+        shell_commands(&taskfile, "explore-lanes")
+            .iter()
+            .any(|command| command
+                .contains("--run-ignored only -E 'test(=write_the_explore_lanes)'")),
+        "`explore-lanes` does not run the generators"
+    );
+
+    // Both archive jobs have the Go and the TypeScript compiler the shards use before the step
+    // that builds the packages.
+    let typescript_of = |job: &Value| -> Option<String> {
+        job["steps"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .filter_map(|step| step["run"].as_str())
+            .flat_map(str::split_whitespace)
+            .find(|word| word.starts_with("typescript@"))
+            .map(str::to_owned)
+    };
+    let shards = &ci["jobs"]["test"];
+    let shard_typescript = typescript_of(shards).expect("the test shards install TypeScript");
+    let shard_go = text(
+        &step_using(shards, "actions/setup-go")
+            .expect("the shards install Go")
+            .1["with"]["go-version"],
+    )
+    .to_owned();
+    for (job, task) in [
+        ("build-tests", "test-archive-workspace"),
+        ("build-feature-off", "test-archive-feature-off"),
+    ] {
+        let job = &ci["jobs"][job];
+        let builds = job["steps"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .position(|step| text(&step["run"]) == format!("task {task}"))
+            .unwrap_or_else(|| panic!("no step of the job runs `task {task}`"));
+        let (go, setup) = step_using(job, "actions/setup-go")
+            .unwrap_or_else(|| panic!("the job of `{task}` installs no Go"));
+        assert!(go < builds, "the job of `{task}` installs Go after it");
+        assert_eq!(
+            text(&setup["with"]["go-version"]),
+            shard_go,
+            "the job of `{task}` compiles the Go packages with another Go than the shards"
+        );
+        let (node, _) = step_using(job, "actions/setup-node")
+            .unwrap_or_else(|| panic!("the job of `{task}` installs no Node"));
+        assert!(node < builds, "the job of `{task}` installs Node after it");
+        assert_eq!(
+            typescript_of(job).as_deref(),
+            Some(shard_typescript.as_str()),
+            "the job of `{task}` compiles the TypeScript packages with another compiler than the \
+             shards install"
+        );
+    }
+}
