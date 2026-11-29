@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.99.19] — 2026-11-29
+
+### Fixed
+
+- `ess verify conform synthesize` reads a field a branch writes as `{generated: true, present: true}` as present in a view filter: `defined(<field>)` holds of the row, and every other reading of the field stays undecided. It read the field as absent after the mint, so the branch's scenario required the row in a view filtered on `not defined(<field>)` and out of one filtered on `defined(<field>)`, and a refusal's scenario arranged through that branch snapshotted the row in the first view; every target that mints the value failed them. A view whose filter the mint leaves undecided is not asserted for that row and is named beside the scenario as `ESS-SYNTH-005`.
+- `ess verify conform synthesize` checks a step requiring an `exists: false` or `existing_instance:` branch of a command guarded by a related row against the input refusals, in a document from `ess/27`: under the one rule both answer after them. A step sending an identity the target mints where an input refusal compares it with a caller attribute (`scope_id != caller.scope_id`) is refused as `ESS-SYNTH-026`, as its sibling branches are, where it was written and every target answered the caller's refusal. Before `ess/27` those branches answer first and are not checked, as before.
+- `ess verify conform synthesize` sends a forced external branch of a command with a `when_subject:` branch for a row no `when_subject_state:` or `when_state_changes:` branch selects first. Such a branch answers before every external one on a row in a state it admits, and the witness search passed it by, so the forced refusal was sent for a row in its creation's state and every target answered the held-state branch. Where no such row can be arranged, the scenario is refused as `ESS-SYNTH-003`.
+
+A pinned suite of a model with such a branch loses or gains those scenarios when it is synthesized anew; every other suite keeps its bytes.
+
+Language: 0 general, 0 one-to-one, 0 part (general share 0%; cumulative 17%).
+
 ## [0.99.18] — 2026-11-29
 
 ### Added
