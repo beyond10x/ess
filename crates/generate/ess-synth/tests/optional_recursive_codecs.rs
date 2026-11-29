@@ -427,9 +427,6 @@ fn go(directory: &Path, arguments: &[&str]) -> Output {
         .env("GOFLAGS", "-mod=mod")
         .env("GOPROXY", "off")
         .env("GOTOOLCHAIN", "local");
-    if std::env::var_os("GOCACHE").is_none() {
-        command.env("GOCACHE", scratch("gocache"));
-    }
     run(command, "go")
 }
 
