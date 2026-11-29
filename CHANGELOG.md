@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.99.19] — 2026-11-29
+
+### Fixed
+
+- `ess verify conform synthesize` reads a field a branch writes as `{generated: true, present: true}` as present in a view filter: `defined(<field>)` holds of the row, and every other reading of the field stays undecided. It read the field as absent after the mint, so the branch's scenario required the row in a view filtered on `not defined(<field>)` and out of one filtered on `defined(<field>)`, and a refusal's scenario arranged through that branch snapshotted the row in the first view; every target that mints the value failed them. A view whose filter the mint leaves undecided is not asserted for that row and is named beside the scenario as `ESS-SYNTH-005`.
+- `ess verify conform synthesize` checks a step requiring an `exists: false` or `existing_instance:` branch of a command guarded by a related row against the input refusals, in a document from `ess/27`: under the one rule both answer after them. A step sending an identity the target mints where an input refusal compares it with a caller attribute (`scope_id != caller.scope_id`) is refused as `ESS-SYNTH-026`, as its sibling branches are, where it was written and every target answered the caller's refusal. Before `ess/27` those branches answer first and are not checked, as before.
+- `ess verify conform synthesize` sends a forced external branch of a command with a `when_subject:` branch for a row no `when_subject_state:` or `when_state_changes:` branch selects first. Such a branch answers before every external one on a row in a state it admits, and the witness search passed it by, so the forced refusal was sent for a row in its creation's state and every target answered the held-state branch. Where no such row can be arranged, the scenario is refused as `ESS-SYNTH-003`.
+- `ess verify conform synthesize` decides a guard over one related row that reads the input naming a second related row (`when_related: {via: input.rev_id, predicate: {forall: {in: tools, as: t, that: t != input.tool_id}}}` beside `when_related: {via: input.tool_id, exists: false}`) on the identity that second row is sent under. The first row was arranged for an identity chosen before the second row, and the send then named the second row's own identity, so the default's scenario arranged a list that missed it and every target answered the list refusal.
+
+A pinned suite of a model with such a branch loses or gains those scenarios when it is synthesized anew; every other suite keeps its bytes.
+
+Language: 0 general, 0 one-to-one, 0 part (general share 0%; cumulative 17%).
+
+## [0.99.18] — 2026-11-29
+
 ### Added
 
 - `ess generate synthesize --target rust --layout crate` reads and writes the crate's own types as JSON without a server: the crate root carries `wire` and `json`, with `decode_<type>` and `encode_<type>` for every declared struct, enum and newtype, the event payload and error codecs, and `decode_entity_<entity>` and `encode_entity_<entity>` for every entity snapshot, whose decoder refuses a value that breaks one of the entity's invariants. A decoder refuses at the key path of the first refusal, in the words the served decoders use. Command and view codecs stay with a server.
@@ -35,6 +50,10 @@
 - The hint of `ESS-COMMAND-005` for a related row with no `exists: false` branch names the command's declared inputs where its `via:` names no input of the command (a member of a struct input, `via: input.<a>.<b>`), where it named `when_related: {via: input.<a>.<b>, exists: false}`, a branch `ESS-COMMAND-001` refuses. Where the `via:` is an input, the hint is unchanged.
 - `ess generate synthesize --target rust` and `--target web` emit a binding whose mapping copies a required event member into a command input of type `Optional` of the same type (a `String`, a scalar, a newtype identifier or a struct) and passes it as `Some(event.<member>.clone())`, as the Go target wraps it; both refused the whole workspace with "emits a plain clone of `<T>` for `<input>` of type `Optional<T>`". A newtype copied into an `Optional` of another newtype is still refused by validation as `type_mismatch`, and a copy that adds more than one `Optional` level by both targets.
 - `ess generate synthesize --target rust` and `--target go` select by an enum member the way the predicate compares it, by the variant's name: Rust printed the variant's internal record and the generated crate failed to build while the plan said generated, and Go compared the variant's wire spelling, so a variant declaring a wire spelling was never selected.
+
+A pinned consumer opts into format `ess/38` and `ess-diff/24` by naming them; a model that uses none of what they add keeps its IR bytes, and the synthesis speed-ups of this release keep every suite byte for byte.
+
+Language: 0 general, 3 one-to-one, 0 part (general share 0%; cumulative 17%).
 
 ## [0.99.17] — 2026-11-28
 

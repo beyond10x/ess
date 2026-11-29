@@ -7166,10 +7166,12 @@ fn with_row_where(
         return Err(refusal);
     }
     // The input field this row is sent through, where an input guard reads it: the send names the
-    // row, so the guard reads the identity the row was created under (beyond10x/ess#693).
+    // row, so the guard reads the identity the row was created under (beyond10x/ess#693). So does a
+    // guard over a row beside reading that field: `tools` of a second row must name the identity
+    // this row is sent under, not one chosen before it.
     let own_via = read(command)
         .map(|(via, _)| via)
-        .filter(|via| guards_read(&guards, via));
+        .filter(|via| guards_read(&guards, via) || beside_reads(around, via));
     let first = block_start(base, distinction);
     // The rows beside this one (beyond10x/ess#283): their comparisons with the input are tried
     // too, and an input is taken only where each leaves the branch to answer.
@@ -7492,6 +7494,35 @@ fn guards_read(guards: &[&Predicate], via: &ResolvedRelatedVia) -> bool {
             let segments: Vec<&str> = path.segments().iter().map(String::as_str).collect();
             ess_domain::command::input_path::reads_member(&segments, field)
         })
+    })
+}
+
+/// Whether a predicate over a row arranged beside reads the input field `via` names a row through,
+/// as `input.<field>`.
+fn beside_reads(around: Option<Around<'_>>, via: &ResolvedRelatedVia) -> bool {
+    let (Some(around), ResolvedRelatedVia::Input { field, .. }) = (around, via) else {
+        return false;
+    };
+    around.rows.iter().any(|row| {
+        predicates_over(around.command, row.via.field())
+            .iter()
+            .any(|predicate| {
+                predicate.fact_paths().iter().any(|path| {
+                    let segments: Vec<&str> = path.segments().iter().map(String::as_str).collect();
+                    match segments.split_first() {
+                        Some((root, rest))
+                            if *root == ess_domain::command::subject_fact::INPUT_NAMESPACE =>
+                        {
+                            if ess_domain::command::input_path::is_path(field) {
+                                ess_domain::command::input_path::reads_member(rest, field)
+                            } else {
+                                rest.first() == Some(&field.as_str())
+                            }
+                        }
+                        _ => false,
+                    }
+                })
+            })
     })
 }
 

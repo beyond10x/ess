@@ -15373,10 +15373,23 @@ fn settled(
                     None => continue,
                 }
             }
+            // ess/27 (#545): a present mint holds a value no scenario knows, so the field is not
+            // determined; that it is present is, and a filter's `defined()` reads it
+            // ([`present_unknown`]).
+            ResolvedPayloadValue::Generated { present: true } => {
+                out.insert(
+                    present_unknown(&field.target),
+                    Determined {
+                        value: ScenarioValue::List { items: Vec::new() },
+                        type_ref: field.target_type.clone(),
+                    },
+                );
+                continue;
+            }
             // ess/27 (#545): the published value is a reference to an observation, which
             // `subject_row` claims for the branch under test alone; carried forward as a settled
             // value it would name another act's occurrence of the event.
-            ResolvedPayloadValue::Generated { .. }
+            ResolvedPayloadValue::Generated { present: false }
             | ResolvedPayloadValue::PayloadRead { .. }
             | ResolvedPayloadValue::ResponseField { .. }
             // ess/25 (#531): an event payload source only, never a row's.
@@ -15491,8 +15504,39 @@ fn absorb(
 ) {
     for field in &outcome.sets {
         settled.remove(&field.target);
+        settled.remove(&present_unknown(&field.target));
     }
     settled.extend(determined);
+}
+
+/// The key under which [`settled`] records that a `{generated: true, present: true}` entry left
+/// `field` holding a value no scenario knows (ess/27, beyond10x/ess#545).
+///
+/// Not a field name, so every reading of a row by its fields' names passes it by and no claim is
+/// written from it; [`row_truth_with`] alone reads it, binding `field` as present without a value.
+/// Without it a view filter read the field as absent after the mint, and a scenario required the
+/// row in `not defined(field)` views and out of `defined(field)` ones, against every target.
+fn present_unknown(field: &str) -> String {
+    format!("{PRESENT_UNKNOWN}{field}")
+}
+
+/// The prefix of a [`present_unknown`] key: no field name or fact path holds `?`, so a reading
+/// that binds the row's entries as fact paths passes such a key by.
+const PRESENT_UNKNOWN: &str = "?present:";
+
+/// Every field `settled` records as a present mint ([`present_unknown`]), marked present with no
+/// value: `defined()` holds of it, and every other reading of the field stays unknown.
+fn present_unknown_facts(settled: &BTreeMap<String, Determined>) -> FactStore {
+    let mut present = FactStore::new();
+    for name in settled.keys() {
+        if let Some(path) = name
+            .strip_prefix(PRESENT_UNKNOWN)
+            .and_then(|field| FactPath::new(field).ok())
+        {
+            present.mark_present(path);
+        }
+    }
+    present
 }
 
 /// How many further witnesses an update's `sets:` input is tried at before the plain one is kept.
@@ -17518,6 +17562,7 @@ fn row_truth_with(
         .map(|(path, _)| path.namespace())
         .collect();
     let declared = &ir.entity(&view.source).observable_fields();
+    facts.extend(present_unknown_facts(settled));
     for (name, determined) in settled {
         let value = match &determined.value {
             ScenarioValue::NowOffset { seconds } if !clock_read.is_empty() => {
@@ -21595,8 +21640,9 @@ pub enum OverlapGap {
 /// Only what the step sends literally is read. A guard reading a field sent as a reference to an
 /// arranged row is not decided — the identity is opaque, and its absence from the literal facts
 /// says nothing about its presence — and a guard the literals leave undecided claims nothing. On a
-/// command guarded by a related row, `existing_instance:` and the `exists: false` branch answer
-/// before any input refusal, so a step requiring either is not checked.
+/// command guarded by a related row in a document before the one rule (ess/27),
+/// `existing_instance:` and the `exists: false` branch answer before any input refusal, so a step
+/// requiring either is not checked; from the one rule both answer after them and are checked.
 pub fn precedence_contradictions(ir: &EssIr, suite: &ConformanceSuite) -> Vec<Refusal> {
     suite
         .scenarios
@@ -21689,7 +21735,11 @@ fn contradicted(ir: &EssIr, steps: &[ScenarioStep]) -> Option<RefusalCause> {
             continue;
         };
         taken = Some((outcome, input));
-        if (related_guard::uses(command) || row_set::uses(command))
+        // Under the one rule (ess/27) neither answers before the input refusals: `existing_instance:`
+        // is read at existence and every `exists: false` around the addressed record, so a step
+        // requiring one is checked like any other.
+        if !ess_domain::command::precedence::reads_one_rule(ir.format())
+            && (related_guard::uses(command) || row_set::uses(command))
             && matches!(
                 outcome.condition,
                 ResolvedCondition::ExistingInstance

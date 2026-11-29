@@ -63,10 +63,10 @@ fn only_a_suffix_of_the_history_is_unreleased() {
 }
 
 #[test]
-fn ess_38_is_the_newest_and_unreleased_and_ess_37_keeps_its_released_row() {
+fn ess_38_is_the_newest_and_released_in_0_99_18_and_ess_37_keeps_its_released_row() {
     assert_eq!(SUPPORTED_FORMATS.last(), Some(&38));
     let last = FORMAT_HISTORY.last().unwrap();
-    assert_eq!((last.major, last.release), (38, None));
+    assert_eq!((last.major, last.release), (38, Some("0.99.18")));
     let released = FORMAT_HISTORY
         .iter()
         .find(|entry| entry.major == 37)
