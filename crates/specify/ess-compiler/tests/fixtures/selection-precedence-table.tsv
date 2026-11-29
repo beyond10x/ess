@@ -1,4 +1,4 @@
-#	models=425	commands=915
+#	models=427	commands=924
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	ir=c87449d062a2da60a227a5a4fe21bf6e78c1108f81fca3463834272ed4c44788:14663
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker.ops.Record	default: recorded
 crates/edge/ess-cli/tests/fixtures/bounded-accessor.yaml	ir=d47970055f083eda582673dfe528f0af87f902defa07339aa014f6c8d50be57f:5099
@@ -549,6 +549,12 @@ crates/verify/ess-conformance/tests/fixtures/component-unrealised/system.yaml	AS
 crates/verify/ess-conformance/tests/fixtures/conditional-aggregate-measures.yaml	ir=8dd5d71711712bd413e241f86738084c0536bdf60722e70c37d703543faf7a65:19229
 crates/verify/ess-conformance/tests/fixtures/conditional-aggregate-measures.yaml	demo.cases.Complete	held_state: unavailable | default: completed
 crates/verify/ess-conformance/tests/fixtures/conditional-aggregate-measures.yaml	demo.cases.Open	default: opened
+crates/verify/ess-conformance/tests/fixtures/copied-field-guard-on-related-row.yaml	ir=fa9d1a558f5880a5d1dc33f44c44edf224e31bf26f76c94e96ff9f0fbb2e2bf2:22834
+crates/verify/ess-conformance/tests/fixtures/copied-field-guard-on-related-row.yaml	demo.grants.ActivateGrant	existence: unknown | default: activated
+crates/verify/ess-conformance/tests/fixtures/copied-field-guard-on-related-row.yaml	demo.grants.Approve	existence: unknown | held_state: wrong-state | default: approved
+crates/verify/ess-conformance/tests/fixtures/copied-field-guard-on-related-row.yaml	demo.grants.OpenSpace	default: opened
+crates/verify/ess-conformance/tests/fixtures/copied-field-guard-on-related-row.yaml	demo.grants.RequestGrant	present_related: unknown-space | default: requested
+crates/verify/ess-conformance/tests/fixtures/copied-field-guard-on-related-row.yaml	demo.grants.Submit	present_related: no-grant, not-active, read-only | default: submitted
 crates/verify/ess-conformance/tests/fixtures/create-if-absent.yaml	ir=71273caa0f2f3743448b0ac2bc4cb6b2f2ed26c143536f21474f26d188376b0b:10408
 crates/verify/ess-conformance/tests/fixtures/create-if-absent.yaml	demo.depot.CloseShelf	existence: no-shelf | held_state: wrong-state | default: closed
 crates/verify/ess-conformance/tests/fixtures/create-if-absent.yaml	demo.depot.OpenShelf	present_related: opened | default: shelf-exists
@@ -975,6 +981,11 @@ crates/verify/ess-conformance/tests/fixtures/related-copied-view-parameter.yaml	
 crates/verify/ess-conformance/tests/fixtures/related-copied-view-parameter.yaml	shipping.m.Deliver	held_state: conflict | default: delivered
 crates/verify/ess-conformance/tests/fixtures/related-copied-view-parameter.yaml	shipping.m.OpenOrder	default: opened
 crates/verify/ess-conformance/tests/fixtures/related-copied-view-parameter.yaml	shipping.m.Pack	default: packed
+crates/verify/ess-conformance/tests/fixtures/related-field-equals-input.yaml	ir=744466a0868a8f5f36d0dce9cdc121dbba9be5b5a776bbad5e16aa210db5ead5:20279
+crates/verify/ess-conformance/tests/fixtures/related-field-equals-input.yaml	demo.links.DeclareRegion	default: declared
+crates/verify/ess-conformance/tests/fixtures/related-field-equals-input.yaml	demo.links.DefineLink	present_related: unknown-gateway, unknown-region, region-not-served | default: defined
+crates/verify/ess-conformance/tests/fixtures/related-field-equals-input.yaml	demo.links.OpenGateway	present_related: unknown-region | default: opened
+crates/verify/ess-conformance/tests/fixtures/related-field-equals-input.yaml	demo.links.RetireLink	held_state: wrong-state | default: retired
 crates/verify/ess-conformance/tests/fixtures/related-guard-absent-input.yaml	ir=7b3df44a7fee285e2e0f9a8caf8bbbacf722b81109cee68b32b8cbce239c15cb:16823
 crates/verify/ess-conformance/tests/fixtures/related-guard-absent-input.yaml	tenrel.t.DropChild	existence: no-parent | default: dropped
 crates/verify/ess-conformance/tests/fixtures/related-guard-absent-input.yaml	tenrel.t.MakeChild	present_related: unknown-parent, other-tenant | default: made

@@ -1,0 +1,148 @@
+format: ess/37
+system: demo
+version: v1
+domain: demo.grants
+types:
+  - {name: demo.grants.SpaceId, kind: newtype, of: Uuid}
+  - {name: demo.grants.GrantId, kind: newtype, of: Uuid}
+  - {name: demo.grants.DraftId, kind: newtype, of: Uuid}
+  - {name: demo.grants.Mode, kind: enum, variants: [Private, ReadOnly, Writable]}
+entities:
+  - name: demo.grants.Space
+    identity: {name: space_id, type: demo.grants.SpaceId}
+    fields:
+      - {name: mode, type: demo.grants.Mode}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open]}
+  - name: demo.grants.Grant
+    identity: {name: grant_id, type: demo.grants.GrantId}
+    fields:
+      - {name: space_id, type: demo.grants.SpaceId}
+      - {name: mode, type: demo.grants.Mode}
+    relations:
+      - {name: space, kind: references, target: demo.grants.Space, cardinality: one, via: space_id}
+    lifecycle:
+      initial: Pending
+      states: [Pending, Active]
+      terminal: [Active]
+      transitions:
+        - {name: activate, from: [Pending], to: Active}
+  - name: demo.grants.Draft
+    identity: {name: draft_id, type: demo.grants.DraftId}
+    fields:
+      - {name: grant_id, type: demo.grants.GrantId}
+    relations:
+      - {name: grant, kind: references, target: demo.grants.Grant, cardinality: one, via: grant_id}
+    lifecycle:
+      initial: Submitted
+      states: [Submitted, Approved]
+      terminal: [Approved]
+      transitions:
+        - {name: approve, from: [Submitted], to: Approved}
+actors:
+  - name: demo.grants.Member
+    may:
+      - demo.grants.OpenSpace
+      - demo.grants.RequestGrant
+      - demo.grants.ActivateGrant
+      - demo.grants.Submit
+      - demo.grants.Approve
+events:
+  - name: demo.grants.SpaceOpened
+    fields:
+      - {name: space_id, type: demo.grants.SpaceId}
+  - name: demo.grants.GrantRequested
+    fields:
+      - {name: grant_id, type: demo.grants.GrantId}
+  - name: demo.grants.GrantActivated
+    fields:
+      - {name: grant_id, type: demo.grants.GrantId}
+  - name: demo.grants.DraftSubmitted
+    fields:
+      - {name: draft_id, type: demo.grants.DraftId}
+  - name: demo.grants.DraftApproved
+    fields:
+      - {name: draft_id, type: demo.grants.DraftId}
+errors:
+  - name: demo.grants.UnknownSpace
+  - name: demo.grants.UnknownGrant
+  - name: demo.grants.UnknownDraft
+  - name: demo.grants.GrantNotActive
+  - name: demo.grants.SpaceReadOnly
+  - name: demo.grants.StateConflict
+commands:
+  - name: demo.grants.OpenSpace
+    input:
+      - {name: mode, type: demo.grants.Mode}
+    outcomes:
+      - name: opened
+        creates: demo.grants.Space
+        instance: space_id
+        sets: {mode: input.mode}
+        emits: [demo.grants.SpaceOpened]
+        payload:
+          demo.grants.SpaceOpened: {space_id: {generated: true}}
+  - name: demo.grants.RequestGrant
+    input:
+      - {name: space_id, type: demo.grants.SpaceId}
+    outcomes:
+      - name: unknown-space
+        when_related: {via: input.space_id, exists: false}
+        error: demo.grants.UnknownSpace
+      - name: requested
+        creates: demo.grants.Grant
+        instance: grant_id
+        sets:
+          space_id: input.space_id
+          mode: {related: {via: input.space_id, field: mode}}
+        emits: [demo.grants.GrantRequested]
+        payload:
+          demo.grants.GrantRequested: {grant_id: {generated: true}}
+  - name: demo.grants.ActivateGrant
+    input:
+      - {name: grant_id, type: demo.grants.GrantId}
+    outcomes:
+      - name: unknown
+        unknown_instance: true
+        error: demo.grants.UnknownGrant
+      - name: activated
+        moves: demo.grants.Grant.activate
+        instance: grant_id
+        emits: [demo.grants.GrantActivated]
+        payload:
+          demo.grants.GrantActivated: {grant_id: input.grant_id}
+  - name: demo.grants.Submit
+    input:
+      - {name: grant_id, type: demo.grants.GrantId}
+    outcomes:
+      - name: no-grant
+        when_related: {via: input.grant_id, exists: false}
+        error: demo.grants.UnknownGrant
+      - name: not-active
+        when_related: {via: input.grant_id, predicate: state != Active}
+        error: demo.grants.GrantNotActive
+      - name: read-only
+        when_related: {via: input.grant_id, predicate: mode == ReadOnly}
+        error: demo.grants.SpaceReadOnly
+      - name: submitted
+        creates: demo.grants.Draft
+        instance: draft_id
+        sets: {grant_id: input.grant_id}
+        emits: [demo.grants.DraftSubmitted]
+        payload:
+          demo.grants.DraftSubmitted: {draft_id: {generated: true}}
+  - name: demo.grants.Approve
+    input:
+      - {name: draft_id, type: demo.grants.DraftId}
+    outcomes:
+      - name: unknown
+        unknown_instance: true
+        error: demo.grants.UnknownDraft
+      - name: approved
+        moves: demo.grants.Draft.approve
+        instance: draft_id
+        emits: [demo.grants.DraftApproved]
+        payload:
+          demo.grants.DraftApproved: {draft_id: input.draft_id}
+      - name: wrong-state
+        wrong_state: true
+        error: demo.grants.StateConflict
