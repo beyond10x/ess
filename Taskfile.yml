@@ -38,6 +38,7 @@ vars:
   JSON_BODY_SECURITY_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/json-body-security-harness'
   UI_HTTP_SHELF_SERVER: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/ui-http-shelf-server'
   UI_HTTP_ITEMS_SERVER: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/ui-http-items-server'
+  UI_TUI_DESK: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/ui-tui-desk'
   BODY_CAP_RUST_SERVER: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/body-cap-rust-server'
   BODY_CAP_GO_SERVER: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/body-cap-go-server'
   HTTP_BINDING_SERVERS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/http-binding-servers'
@@ -112,6 +113,7 @@ tasks:
       ESS_JSON_BODY_SECURITY_HARNESS: '{{.JSON_BODY_SECURITY_HARNESS}}'
       ESS_UI_HTTP_SHELF_SERVER: '{{.UI_HTTP_SHELF_SERVER}}'
       ESS_UI_HTTP_ITEMS_SERVER: '{{.UI_HTTP_ITEMS_SERVER}}'
+      ESS_UI_TUI_DESK: '{{.UI_TUI_DESK}}'
       ESS_BODY_CAP_RUST_SERVER: '{{.BODY_CAP_RUST_SERVER}}'
       ESS_BODY_CAP_GO_SERVER: '{{.BODY_CAP_GO_SERVER}}'
       ESS_HTTP_BINDING_SERVERS: '{{.HTTP_BINDING_SERVERS}}'
@@ -125,6 +127,7 @@ tasks:
       - task: append-set-harness
       - task: json-body-harnesses
       - task: ui-http-servers
+      - task: ui-tui-desk
       - task: body-cap-rust-server
       - task: body-cap-go-server
       - task: http-binding-servers
@@ -154,6 +157,7 @@ tasks:
       ESS_JSON_BODY_SECURITY_HARNESS: '{{.JSON_BODY_SECURITY_HARNESS}}'
       ESS_UI_HTTP_SHELF_SERVER: '{{.UI_HTTP_SHELF_SERVER}}'
       ESS_UI_HTTP_ITEMS_SERVER: '{{.UI_HTTP_ITEMS_SERVER}}'
+      ESS_UI_TUI_DESK: '{{.UI_TUI_DESK}}'
       ESS_BODY_CAP_RUST_SERVER: '{{.BODY_CAP_RUST_SERVER}}'
       ESS_BODY_CAP_GO_SERVER: '{{.BODY_CAP_GO_SERVER}}'
       ESS_HTTP_BINDING_SERVERS: '{{.HTTP_BINDING_SERVERS}}'
@@ -167,6 +171,7 @@ tasks:
       - task: append-set-harness
       - task: json-body-harnesses
       - task: ui-http-servers
+      - task: ui-tui-desk
       - task: body-cap-rust-server
       - task: body-cap-go-server
       - task: http-binding-servers
@@ -216,6 +221,7 @@ tasks:
       - task: append-set-harness
       - task: json-body-harnesses
       - task: ui-http-servers
+      - task: ui-tui-desk
       - task: body-cap-rust-server
       - task: body-cap-go-server
       - task: http-binding-servers
@@ -396,6 +402,36 @@ tasks:
         cargo build --offline --quiet --features server --bin items-server --manifest-path {{.WORK}}/items/Cargo.toml --target-dir {{.WORK}}/target
       - cp {{.WORK}}/target/debug/shelf-service-server {{.UI_HTTP_SHELF_SERVER}}
       - cp {{.WORK}}/target/debug/items-server {{.UI_HTTP_ITEMS_SERVER}}
+      - rm -rf {{.WORK}}
+
+  # The terminal app ess-cli's generate_ui_tui runs, generated from its committed desk with
+  # `ess-ui-tui` patched to this workspace and built offline, and the gatepass server it reads
+  # from. UI_TUI_DESK holds `desk`, `gatepass-server` and the generated sources under `app/`,
+  # which the test compares with what it generates (the organization rule `Tests stay fast`).
+  ui-tui-desk:
+    desc: >-
+      Build the generated terminal app and the gatepass server ess-cli's generate_ui_tui runs, at
+      UI_TUI_DESK (no test builds with cargo, no_test_builds.rs).
+    vars:
+      WORK: target/ui-tui-desk
+    cmds:
+      - cargo build --workspace --exclude ess-xtask --locked --bin ess --bin gatepass-server
+      - rm -rf {{.WORK}} {{.UI_TUI_DESK}}
+      - mkdir -p {{.WORK}} {{.UI_TUI_DESK}}
+      - cp crates/edge/ess-cli/tests/fixtures/ui-tui/desk.yaml {{.WORK}}/desk.yaml
+      - "${CARGO_TARGET_DIR:-target}/debug/ess generate ui --target tui --path {{.WORK}}/desk.yaml --model examples/gatepass --out {{.WORK}}/app"
+      - cp -R {{.WORK}}/app {{.UI_TUI_DESK}}/app
+      # The lock an online resolve with the patch below would write: the workspace's own, and the
+      # generated package locked to the patched `ess-ui-tui`, so the offline build needs no fetch.
+      - cp Cargo.lock {{.WORK}}/app/Cargo.lock
+      - printf '\n[[package]]\nname = "desk"\nversion = "0.1.0"\ndependencies = [\n "clap",\n "ess-ui-tui",\n]\n' >> {{.WORK}}/app/Cargo.lock
+      - >-
+        env -u CARGO_TARGET_DIR -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WRAPPER CARGO_INCREMENTAL=0
+        cargo build --offline --quiet
+        --config 'patch."https://github.com/beyond10x/ess".ess-ui-tui.path = "{{.ROOT_DIR}}/crates/ui/ess-ui-tui"'
+        --manifest-path {{.WORK}}/app/Cargo.toml --target-dir {{.WORK}}/target
+      - cp {{.WORK}}/target/debug/desk {{.UI_TUI_DESK}}/desk
+      - cp "${CARGO_TARGET_DIR:-target}/debug/gatepass-server" {{.UI_TUI_DESK}}/gatepass-server
       - rm -rf {{.WORK}}
 
   body-cap-rust-server:
@@ -655,6 +691,7 @@ tasks:
       ESS_JSON_BODY_SECURITY_HARNESS: '{{.JSON_BODY_SECURITY_HARNESS}}'
       ESS_UI_HTTP_SHELF_SERVER: '{{.UI_HTTP_SHELF_SERVER}}'
       ESS_UI_HTTP_ITEMS_SERVER: '{{.UI_HTTP_ITEMS_SERVER}}'
+      ESS_UI_TUI_DESK: '{{.UI_TUI_DESK}}'
       ESS_BODY_CAP_RUST_SERVER: '{{.BODY_CAP_RUST_SERVER}}'
       ESS_BODY_CAP_GO_SERVER: '{{.BODY_CAP_GO_SERVER}}'
       ESS_HTTP_BINDING_SERVERS: '{{.HTTP_BINDING_SERVERS}}'
@@ -701,6 +738,7 @@ tasks:
     env:
       ESS_UI_HTTP_SHELF_SERVER: '{{.UI_HTTP_SHELF_SERVER}}'
       ESS_UI_HTTP_ITEMS_SERVER: '{{.UI_HTTP_ITEMS_SERVER}}'
+      ESS_UI_TUI_DESK: '{{.UI_TUI_DESK}}'
       ESS_SCHEMA_CONTRACT_NATIVE_CRATES: '{{.SCHEMA_CONTRACT_NATIVE_CRATES}}'
     cmds:
       - rm -f target/nextest/ci/junit.xml

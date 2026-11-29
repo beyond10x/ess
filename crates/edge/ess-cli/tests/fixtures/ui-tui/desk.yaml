@@ -1,0 +1,7 @@
+format: ess-ui/1
+app: desk
+model: gatepass
+placement_profile: fat
+shells: {app: {regions: {main: {kind: page_outlet}}}}
+navigation: {home: desk, sections: [{name: all, pages: [desk]}]}
+pages: {desk: {kind: detail_page, title: Desk, sections: [{name: expected, component: collection, reads: visit.ExpectedVisits, columns: [visitor, building], actions: [{name: register, does: visit.RegisterVisit}], row_actions: [{name: depart, label: Depart, does: visit.SignOutVisitor, bind: {visit_id: row.visit_id}}]}]}}
