@@ -53,13 +53,6 @@ const MARKED: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "crates/verify/ess-conformance/tests/adversary_287_pass1.rs",
-        &[
-            "caller_set_wasm_matches_actual_native_outcomes",
-            "caller_upsert_wasm_matches_actual_native_outcomes",
-        ],
-    ),
-    (
         "crates/verify/ess-conformance/tests/adversary_ess0700a_identity_beside_row_set_2.rs",
         &[
             "adversary_a2_count_row_set_orders_are_told_apart",

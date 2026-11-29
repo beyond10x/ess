@@ -230,16 +230,6 @@ slow-timeout = { period = "94s", terminate-after = 1 }
 filter = "binary_id(ess-cli::known_failures_cli) & test(=mutation_audit_of_a_generated_go_runner_under_a_bound_declaration)"
 slow-timeout = { period = "72s", terminate-after = 1 }
 
-# 84.143 s on CI, run 45955734414 (over 60 s in 9 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_287_pass1) & test(=caller_upsert_go_and_typescript_match_actual_native_outcomes)"
-slow-timeout = { period = "101s", terminate-after = 1 }
-
-# 249.752 s on CI, run 45800459549 (over 60 s in 14 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_287_pass1) & test(=wasm_executes_the_same_shared_row_and_isolation_fixtures)"
-slow-timeout = { period = "300s", terminate-after = 1 }
-
 # 52.199 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
 [[profile.ci.overrides]]
 filter = "binary_id(ess-conformance::adversary_ess_issues_2_u9) & test(=accepting_pairs_over_the_enum_stand_in_decide_soundly)"
@@ -274,21 +264,6 @@ slow-timeout = { period = "176s", terminate-after = 1 }
 [[profile.ci.overrides]]
 filter = "binary_id(ess-conformance::adversary_w3_389_s2_pass1) & test(=adversary_player_and_rust_agree_a_1025_source_manifest_is_a_resource_limit)"
 slow-timeout = { period = "90s", terminate-after = 1 }
-
-# 96.038 s on CI, run 45898236720 (over 60 s in 14 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::aggregate_group_selection) & test(=the_generated_go_runtime_agrees_with_the_native_runner)"
-slow-timeout = { period = "116s", terminate-after = 1 }
-
-# 80.573 s on CI, run 45970627096 (over 60 s in 9 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::aggregate_group_selection) & test(=the_generated_typescript_runtime_agrees_with_the_native_runner)"
-slow-timeout = { period = "97s", terminate-after = 1 }
-
-# 223.315 s on CI, run 45970627096 (over 60 s in 14 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::aggregate_group_selection) & test(=the_wasm_runner_agrees_with_the_native_runner)"
-slow-timeout = { period = "268s", terminate-after = 1 }
 
 # 51.322 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
 [[profile.ci.overrides]]
@@ -457,16 +432,6 @@ path = "junit.xml"
 [[profile.slow.overrides]]
 filter = "binary_id(ess-conformance::adversary_244b_window_free_bytes) & test(=adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a)"
 slow-timeout = { period = "216s", terminate-after = 1 }
-
-# 84.556 s on CI, run 45970627096 (over 60 s in 8 of 12 runs)
-[[profile.slow.overrides]]
-filter = "binary_id(ess-conformance::adversary_287_pass1) & test(=caller_set_wasm_matches_actual_native_outcomes)"
-slow-timeout = { period = "102s", terminate-after = 1 }
-
-# 88.874 s on CI, run 45970627096 (over 60 s in 9 of 12 runs)
-[[profile.slow.overrides]]
-filter = "binary_id(ess-conformance::adversary_287_pass1) & test(=caller_upsert_wasm_matches_actual_native_outcomes)"
-slow-timeout = { period = "107s", terminate-after = 1 }
 
 # 82.384 s on CI, run 45970627096 (over 60 s in 5 of 12 runs)
 [[profile.slow.overrides]]
