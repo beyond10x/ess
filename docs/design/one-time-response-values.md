@@ -111,6 +111,31 @@ Generate a deterministic inventory for every marked command/outcome/field:
    and retry. Observe at least two successful origin invocations; freshness is
    checked against every value captured so far in that trace.
 
+### Which follow-ups can observe a value
+
+Added 2026-11-28, from a downstream report of synthesis that did not finish: steps 3 to 5 wrote
+one cell per marked field, actor and declared command outcome or view, and most of those cells
+sent a command or read a view that never touches what the origin wrote. "Each declared command" and
+"each declared view" above mean each one that can observe the value:
+
+- A target that keeps the plaintext keeps it in what the origin writes: the rows of its subject,
+  of its `instances:` selection and of its `affects:` entries. It hands it on only in the events
+  the origin emits.
+- A command can observe the value when it is the origin's own command, when a binding reacting to
+  an event the origin emits invokes it, or when its declaration names one of the written entities
+  anywhere: as its subject, as the related row a guard or a source reads, in a selection or in an
+  `affects:` entry.
+- A view can observe the value when it projects one of the written entities or reads a row of one
+  through a reference.
+- An origin that writes no row narrows nothing: every command and view can observe it.
+
+A command or view that cannot observe the value gets no follow-up, denied or read cell and no
+refusal. It is outside the finite inventory, like an undeclared endpoint: a target that copies the
+plaintext into state the model does not connect to the origin breaks the contract, and no finite
+cell of this page claims to find it. Every cell of a command or view that can observe the value is
+still written, or refused with its reason. The independent event log is still scanned in every
+cell.
+
 At origin and after each subsequent operation, also query the independent
 `observe_events` publication log for every declared event in the scenario's
 correlation context. A response's direct-event list is not that log. Scan every

@@ -34,6 +34,50 @@
 - `ess generate synthesize --target rust` and `--target web` emit a binding whose mapping copies a required event member into a command input of type `Optional` of the same type (a `String`, a scalar, a newtype identifier or a struct) and passes it as `Some(event.<member>.clone())`, as the Go target wraps it; both refused the whole workspace with "emits a plain clone of `<T>` for `<input>` of type `Optional<T>`". A newtype copied into an `Optional` of another newtype is still refused by validation as `type_mismatch`, and a copy that adds more than one `Optional` level by both targets.
 - `ess generate synthesize --target rust` and `--target go` select by an enum member the way the predicate compares it, by the variant's name: Rust printed the variant's internal record and the generated crate failed to build while the plan said generated, and Go compared the variant's wire spelling, so a variant declaring a wire spelling was never selected.
 
+## [0.99.17] — 2026-11-28
+
+0.99.16 was tagged and not published: its release gate failed on two tests that pin the synthesis refusal catalogue, not on a change of behaviour. 0.99.17 carries every change of the 0.99.16 and 0.99.15 sections below: a step whose guard compares a minted identity with a literal of the suite is refused as `ESS-SYNTH-026`, not `ESS-SYNTH-019`, and a coverage suite holding that code is written at `ess-conformance/65`.
+
+### Fixed
+
+- The test that holds the `ESS-SYNTH` catalogue to its last code counts to `ESS-SYNTH-026`, and the pinned digest of the browser coverage reader `admission.js` is the one `ESS-SYNTH-026` gives it. Neither changes what `ess` does; 0.99.16's release gate stopped on both.
+
+## [0.99.16] — 2026-11-28
+
+0.99.15 was tagged and not published: its release gate failed. 0.99.16 carries every change of the 0.99.15 section below, with the refusal code changed as follows.
+
+### Fixed
+
+- `ess verify conform synthesize` refuses a step whose guard compares an identity the target mints while the scenario runs with a literal of the suite as `ESS-SYNTH-026`, a code of its own. 0.99.15 refused such a step as `ESS-SYNTH-019`, whose help says there is nothing to change in the specification and that the refusal is a defect in ess to report; it is neither. The refusal names the branch that answers first, its guard, and the inputs sent as a minted identity (`tenant_id: <minted identity>`). Its help names what the author can do: cover the branch with an authored scenario (`ess-scenario/5`) that arranges the row with `setup:` under an identity the file states, or let the creating command take the identity as an input rather than minting it. `ESS-SYNTH-019` stays the alarm for a step the precedence order contradicts over the literals alone.
+
+A coverage suite whose inventory holds `ESS-SYNTH-026` is written at `ess-conformance/65`, as one holding `ESS-SYNTH-025` is, and the Rust, Go, TypeScript and browser readers refuse the code under a lower major. A suite without it keeps its format and bytes.
+
+## [0.99.15] — 2026-11-28
+
+### Fixed
+
+- `ess verify conform synthesize` no longer writes a scenario that compares an identity the target mints while the scenario runs with a literal of the suite. A step's caller values are literals (`docs/design/caller-values.md`), so a guard such as `tenant_id != caller.tenant_id` refuses every input sent as a created row's minted identity, and a scenario expecting the command to accept that input failed against the model itself (`ESS-CF-OUTCOME`, observed the caller's refusal). The same holds for a related-row guard comparing a stored field the row's creation wrote from a literal with such an input (`area_id != input.area_id`), and for a stored list of literals that does not hold an identity a creation was sent (`not: {exists: {in: sites, …}}`). Each such scenario, and every scenario arranging through such a step, is withdrawn and refused as `ESS-SYNTH-019` (precedence contradicted), naming the branch that answers first; the input reads `<minted identity>`.
+- `ess verify conform synthesize` writes the scenarios of a command that reads a row through a stored reference where the act that stored the reference relates that row to its other inputs, when the row arranged for it holds what they name. Since 0.99.4 synthesis refused every such rewrite (`ESS-SYNTH-003`, "relates the row `input.<x>` names to another of its inputs before storing it"), also where a party guard such as `all: [party_a != input.from, party_b != input.from]` was decided not to hold over a row the caller created with `party_a: {caller: party}` and a send from that party. The rewrite is still refused wherever such a guard holds or is undecided over the row, such as a slot the arranged row does not list or a state the creating act refuses.
+
+A pinned suite of a model with a minted-identity guard loses those scenarios when it is synthesized again, and one with a decided relating guard gains its scenarios. The fix changes no format key.
+
+## [0.99.14] — 2026-11-28
+
+### Fixed
+
+- `ess verify conform synthesize` writes a one-time disclosure cell only for a command or view that can observe the value: the origin's own command, a command a binding runs on an event the origin emits, a command naming an entity the origin writes (its subject, a related row it reads, a selection or an `affects:` entry), and a view projecting such an entity or reading one through a reference. Every other command and view got one cell per marked field and caller, written or refused, and on a model with many unrelated commands the synthesis did not finish; such a suite now holds fewer disclosure scenarios and refusals. The rule is in `docs/design/one-time-response-values.md`, "Which follow-ups can observe a value".
+
+A pinned suite of a model with `one_time_response` moves when it is synthesized again. The fix changes no format key.
+
+## [0.99.13] — 2026-11-28
+
+### Fixed
+
+- `ess verify conform synthesize` arranges a creation that reads two related rows, such as a grant and the action class it names, once for the inputs a search tries that differ only in fields the creating command copies into the row and reads nowhere. Each such input was arranged afresh as the creator's own scenario, and a reduced model where other commands decide on fields of the created row took 585 s to synthesize (beyond 600 s on 0.99.11); it takes 378 s, and writes the same suite. Those fields are left out of what the arrangement is remembered by and sent as chosen.
+- `ess verify conform synthesize` decides once per synthesis whether a row arranged beside a creating command leaves the branch under test to answer an input, and arranges such a creator once for choices differing only in the identities of the rows it reads, which it names itself. Since 0.99.8 a creator reading four rows beside a row-set refusal was arranged again for every run needing one of its rows, and every row beside it was checked again for every input tried: a model set of 1,074 scenarios took 263 s to synthesize (47 s on 0.99.7); it takes 93 s, and writes the same suite.
+
+The fix changes no format key.
+
 ## [0.99.12] — 2026-11-28
 
 ### Fixed

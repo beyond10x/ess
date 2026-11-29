@@ -70,6 +70,18 @@ these cells:
     holding such a cell is written at `ess-conformance/56` (`/57` with coverage). With no declared
     actor the view is read as no actor and the suite keeps its earlier format.
 
+`command/`, `denied/` and `read/` cells are written only for a command or view that can observe
+the value:
+
+- the originating command itself;
+- a command a binding runs on an event the origin emits;
+- a command that names an entity the origin writes: its subject, a related row it reads, a
+  selection or an `affects:` entry;
+- a view that projects such an entity or reads one through a reference.
+
+A command or view that touches none of these gets no cell and no refusal. An origin that writes no
+record narrows nothing: every command and view gets its cells.
+
 Each cell has its own scenario id:
 `<command>/disclosure/<outcome>/<field>/<aspect>/as/<actor>`, where `<aspect>` is one of the names
 above and `<actor>` is `actor/<actor name>`, or the caller is written `as/anonymous`.
@@ -100,21 +112,25 @@ A cell refused for its own reason is
 linked to the first cell of the same field and aspect refused for that reason. Each `read/<view>`
 cell of an actor the view's grant does not name is linked that way.
 
-In this model `vault.keys.EditNote`
-updates a `vault.keys.Note` that no command creates, the view `vault.keys.Notes` is read-granted to
+In this model `vault.keys.EditNote` refuses a token that does not exist and updates a
+`vault.keys.Note` that no command creates, the view `vault.keys.Tokens` is read-granted to
 `vault.keys.Owner` alone, and two of three actors are granted nothing:
 
 ```shell-session
 $ ess verify conform synthesize --path system.yaml
-refused: refusal[ESS-SYNTH-004]: outcome vault.keys.EditNote/edited has no scenario `vault.keys.EditNote/outcome/edited`
+refused: refusal[ESS-SYNTH-004]: outcome vault.keys.EditNote/no-token has no scenario `vault.keys.EditNote/outcome/no-token`
   it needs an instance of `vault.keys.Note` to change without moving, and no outcome creates one
   help: give some command outcome `creates:` for this entity; nothing can act on an instance nothing brings into existence
   and 3 disclosure scenario(s) that send `vault.keys.EditNote`, refused for the same cause
-refused: refusal[ESS-SYNTH-001]: outcome vault.keys.IssueToken/issued has no scenario `vault.keys.IssueToken/disclosure/issued/secret/read/vault.keys.Notes/as/actor/vault.keys.Auditor`
+refused: refusal[ESS-SYNTH-004]: outcome vault.keys.EditNote/edited has no scenario `vault.keys.EditNote/outcome/edited`
+  it needs an instance of `vault.keys.Note` to change without moving, and no outcome creates one
+  help: give some command outcome `creates:` for this entity; nothing can act on an instance nothing brings into existence
+  and 1 disclosure scenario(s) that send `vault.keys.EditNote`, refused for the same cause
+refused: refusal[ESS-SYNTH-001]: outcome vault.keys.IssueToken/issued has no scenario `vault.keys.IssueToken/disclosure/issued/secret/read/vault.keys.Tokens/as/actor/vault.keys.Auditor`
   the disclosure cell cannot be arranged or observed: the view's read grant does not name the reader, so the read is refused before anything is read
   help: the line above names what the cell lacks; a `read/<view>` cell whose view's read grant does not name the cell's actor has nothing to read and needs no change
   and 1 more disclosure scenario(s) refused for the same cause
-8 scenario(s) (0 authored), 6 refusal(s), 2 distinct cause(s), nothing written
+8 scenario(s) (0 authored), 8 refusal(s), 3 distinct cause(s), nothing written
 ```
 
 The refusal count still counts every refused cell. `ess specify validate --format json` lists
@@ -123,7 +139,8 @@ refusal it repeats.
 
 The number of cells per marked field grows as
 actors × (outcomes + commands + views), where outcomes counts the outcomes of the commands each
-actor is granted and commands counts the commands it is not granted, plus up to three cells for
+actor is granted and commands counts the commands it is not granted, both among the commands that
+can observe the value, and views counts the views that can observe it, plus up to three cells for
 each actor granted the originating command.
 
 ### A worked count

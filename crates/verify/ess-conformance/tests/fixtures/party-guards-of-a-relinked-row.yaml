@@ -1,0 +1,263 @@
+format: ess/37
+system: demo
+version: v1
+domain: demo.lines
+summary: Lines a caller opens to a peer; a note is posted on a line by one of its parties and dropped where the line allows it.
+types:
+  - {name: demo.lines.LineId, kind: newtype, of: Uuid}
+  - {name: demo.lines.NoteId, kind: newtype, of: Uuid}
+  - {name: demo.lines.PartyId, kind: newtype, of: Uuid}
+  - {name: demo.lines.ShelfId, kind: newtype, of: Uuid}
+  - {name: demo.lines.TagId, kind: newtype, of: Uuid}
+  - {name: demo.lines.SlotName, kind: newtype, of: String}
+entities:
+  - name: demo.lines.Line
+    identity: {name: line_id, type: demo.lines.LineId}
+    fields:
+      - {name: party_a, type: demo.lines.PartyId}
+      - {name: party_b, type: demo.lines.PartyId}
+      - {name: lossy, type: Boolean}
+    lifecycle:
+      initial: Open
+      states: [Open]
+      terminal: [Open]
+  - name: demo.lines.Note
+    identity: {name: note_id, type: demo.lines.NoteId}
+    fields:
+      - {name: line_id, type: demo.lines.LineId}
+      - {name: from, type: demo.lines.PartyId}
+      - {name: to, type: demo.lines.PartyId}
+      - {name: body, type: String}
+    relations:
+      - {name: line, kind: references, target: demo.lines.Line, cardinality: one, via: line_id}
+    lifecycle:
+      initial: Sent
+      states: [Sent, Dropped]
+      terminal: [Dropped]
+      transitions:
+        - {name: drop, from: [Sent], to: Dropped}
+  - name: demo.lines.Shelf
+    identity: {name: shelf_id, type: demo.lines.ShelfId}
+    fields:
+      - {name: slots, type: List<demo.lines.SlotName>}
+    lifecycle:
+      initial: Open
+      states: [Open, Closed]
+      terminal: [Closed]
+      transitions:
+        - {name: close, from: [Open], to: Closed}
+  - name: demo.lines.Tag
+    identity: {name: tag_id, type: demo.lines.TagId}
+    fields:
+      - {name: shelf_id, type: demo.lines.ShelfId}
+      - {name: slot, type: demo.lines.SlotName}
+    relations:
+      - {name: shelf, kind: references, target: demo.lines.Shelf, cardinality: one, via: shelf_id}
+    lifecycle:
+      initial: Placed
+      states: [Placed]
+      terminal: [Placed]
+actors:
+  - name: demo.lines.Party
+    attributes:
+      - {name: party, type: demo.lines.PartyId}
+    may:
+      - demo.lines.OpenLine
+      - demo.lines.Post
+      - demo.lines.Drop
+      - demo.lines.CreateShelf
+      - demo.lines.CloseShelf
+      - demo.lines.PlaceTag
+      - demo.lines.MoveTag
+errors:
+  - name: demo.lines.UnknownShelf
+  - name: demo.lines.ShelfClosed
+  - name: demo.lines.UnknownSlot
+  - name: demo.lines.UnknownTag
+  - name: demo.lines.ShelfConflict
+  - name: demo.lines.SameParty
+  - name: demo.lines.NotTheSender
+  - name: demo.lines.UnknownLine
+  - name: demo.lines.NotAParty
+  - name: demo.lines.UnknownNote
+  - name: demo.lines.KeptLine
+  - name: demo.lines.NoteConflict
+commands:
+  - name: demo.lines.OpenLine
+    input:
+      - {name: peer, type: demo.lines.PartyId}
+      - {name: lossy, type: Boolean}
+    outcomes:
+      - name: same-party
+        when: peer == caller.party
+        error: demo.lines.SameParty
+      - name: opened
+        creates: demo.lines.Line
+        instance: line_id
+        sets:
+          party_a: {caller: party}
+          party_b: input.peer
+          lossy: input.lossy
+        emits: [demo.lines.LineOpened]
+        payload:
+          demo.lines.LineOpened:
+            line_id: {generated: true}
+  - name: demo.lines.Post
+    input:
+      - {name: line_id, type: demo.lines.LineId}
+      - {name: from, type: demo.lines.PartyId}
+      - {name: to, type: demo.lines.PartyId}
+      - {name: body, type: String}
+    outcomes:
+      - name: not-the-sender
+        when: from != caller.party
+        error: demo.lines.NotTheSender
+      - name: unknown-line
+        when_related: {via: input.line_id, exists: false}
+        error: demo.lines.UnknownLine
+      - name: sender-not-a-party
+        when_related:
+          via: input.line_id
+          predicate:
+            all: [party_a != input.from, party_b != input.from]
+        error: demo.lines.NotAParty
+      - name: recipient-not-a-party
+        when_related:
+          via: input.line_id
+          predicate:
+            all: [party_a != input.to, party_b != input.to]
+        error: demo.lines.NotAParty
+      - name: posted
+        creates: demo.lines.Note
+        instance: note_id
+        sets:
+          line_id: input.line_id
+          from: input.from
+          to: input.to
+          body: input.body
+        emits: [demo.lines.NotePosted]
+        payload:
+          demo.lines.NotePosted:
+            note_id: {generated: true}
+  - name: demo.lines.Drop
+    input:
+      - {name: note_id, type: demo.lines.NoteId}
+    outcomes:
+      - name: unknown
+        unknown_instance: true
+        error: demo.lines.UnknownNote
+      - name: kept-line
+        when_related:
+          via: line_id
+          predicate: lossy == false
+        error: demo.lines.KeptLine
+      - name: dropped
+        moves: demo.lines.Note.drop
+        instance: note_id
+        emits: [demo.lines.NoteDropped]
+        payload:
+          demo.lines.NoteDropped:
+            note_id: input.note_id
+      - name: wrong-state
+        wrong_state: true
+        error: demo.lines.NoteConflict
+  - name: demo.lines.CreateShelf
+    input:
+      - {name: slots, type: List<demo.lines.SlotName>}
+    outcomes:
+      - name: created
+        creates: demo.lines.Shelf
+        instance: shelf_id
+        sets:
+          slots: input.slots
+        emits: [demo.lines.ShelfCreated]
+        payload:
+          demo.lines.ShelfCreated:
+            shelf_id: {generated: true}
+  - name: demo.lines.CloseShelf
+    input:
+      - {name: shelf_id, type: demo.lines.ShelfId}
+    outcomes:
+      - name: unknown
+        unknown_instance: true
+        error: demo.lines.UnknownShelf
+      - name: closed
+        moves: demo.lines.Shelf.close
+        instance: shelf_id
+        emits: [demo.lines.ShelfClosedEvent]
+        payload:
+          demo.lines.ShelfClosedEvent:
+            shelf_id: input.shelf_id
+      - name: wrong-state
+        wrong_state: true
+        error: demo.lines.ShelfConflict
+  - name: demo.lines.PlaceTag
+    input:
+      - {name: shelf_id, type: demo.lines.ShelfId}
+      - {name: slot, type: demo.lines.SlotName}
+    outcomes:
+      - name: unknown-shelf
+        when_related: {via: input.shelf_id, exists: false}
+        error: demo.lines.UnknownShelf
+      - name: shelf-closed
+        when_related: {via: input.shelf_id, predicate: state == Closed}
+        error: demo.lines.ShelfClosed
+      - name: unknown-slot
+        when_related:
+          via: input.shelf_id
+          predicate:
+            not:
+              exists: {in: slots, as: s, that: s == input.slot}
+        error: demo.lines.UnknownSlot
+      - name: placed
+        creates: demo.lines.Tag
+        instance: tag_id
+        sets:
+          shelf_id: input.shelf_id
+          slot: input.slot
+        emits: [demo.lines.TagPlaced]
+        payload:
+          demo.lines.TagPlaced:
+            tag_id: {generated: true}
+  - name: demo.lines.MoveTag
+    input:
+      - {name: tag_id, type: demo.lines.TagId}
+      - {name: slot, type: demo.lines.SlotName}
+    outcomes:
+      - name: unknown
+        unknown_instance: true
+        error: demo.lines.UnknownTag
+      - name: shelf-closed
+        when_related: {via: shelf_id, predicate: state == Closed}
+        error: demo.lines.ShelfClosed
+      - name: moved
+        updates: demo.lines.Tag
+        instance: tag_id
+        sets:
+          slot: input.slot
+        emits: [demo.lines.TagMoved]
+        payload:
+          demo.lines.TagMoved:
+            tag_id: input.tag_id
+events:
+  - name: demo.lines.ShelfCreated
+    fields:
+      - {name: shelf_id, type: demo.lines.ShelfId}
+  - name: demo.lines.ShelfClosedEvent
+    fields:
+      - {name: shelf_id, type: demo.lines.ShelfId}
+  - name: demo.lines.TagMoved
+    fields:
+      - {name: tag_id, type: demo.lines.TagId}
+  - name: demo.lines.TagPlaced
+    fields:
+      - {name: tag_id, type: demo.lines.TagId}
+  - name: demo.lines.LineOpened
+    fields:
+      - {name: line_id, type: demo.lines.LineId}
+  - name: demo.lines.NotePosted
+    fields:
+      - {name: note_id, type: demo.lines.NoteId}
+  - name: demo.lines.NoteDropped
+    fields:
+      - {name: note_id, type: demo.lines.NoteId}

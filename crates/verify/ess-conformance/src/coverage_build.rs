@@ -587,7 +587,8 @@ fn decided_effect(cause: &crate::RefusalCause) -> Effect {
         | RefusalCause::ValueInvariantUnwitnessed { .. }
         | RefusalCause::SystemIssuedUnaddressed { .. }
         | RefusalCause::SystemDecidedRefusal { .. }
-        | RefusalCause::InvariantInputUnanswered { .. } => Effect::CandidateNotEmitted,
+        | RefusalCause::InvariantInputUnanswered { .. }
+        | RefusalCause::MintedIdentityCompared { .. } => Effect::CandidateNotEmitted,
     }
 }
 fn authored_refusal(
@@ -715,11 +716,9 @@ fn coverage_version(
     crate::scenario::SuiteFormat::parse(
         if inventory.refused.iter().any(|r| {
             r.covered_by.is_some()
-                || r.code
-                    == format!(
-                        "ESS-SYNTH-{:03}",
-                        crate::synthesize::INVARIANT_INPUT_UNANSWERED
-                    )
+                || crate::coverage::OPENED_AT_COVERED_BY
+                    .iter()
+                    .any(|code| r.code == format!("ESS-SYNTH-{code:03}"))
         }) {
             crate::coverage::COVERED_BY_FORMAT
         } else if crate::member_paths::coverage_floor(suite).is_some()

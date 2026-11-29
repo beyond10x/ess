@@ -188,8 +188,10 @@ fn conform_diff_groups_changes_by_construct() {
     let plain = ess(&["verify", "conform", "diff", "--from", from, "--to", to]);
     assert!(plain.status.success(), "{}", text(&plain));
     let plain = String::from_utf8(plain.stdout).unwrap();
+    // `Touch` reads no key, so it cannot observe the value and gets no `denied` cell
+    // (`docs/design/one-time-response-values.md`, "Which follow-ups can observe a value").
     assert!(
-        plain.contains(&format!("{denied}: 1 added, 1 removed, 0 changed")),
+        plain.contains(&format!("{denied}: 0 added, 1 removed, 0 changed")),
         "{plain}"
     );
     assert!(

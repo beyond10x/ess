@@ -1299,6 +1299,28 @@ pub enum RefusalCause {
         /// The input the step sends, by field, as it reads.
         input: String,
     },
+    /// A synthesized step requires a branch that a guard comparing an input sent as an identity the
+    /// target mints while the scenario runs with a literal of the suite — a caller attribute, or a
+    /// field a row's creation stored from a literal — answers otherwise (0.99.15, 0.99.16).
+    ///
+    /// No literal the suite writes equals a minted identity, so `==` is false and `!=` true, and
+    /// the step fails every target that honours the specification. The scenario is withdrawn
+    /// rather than emitted. Not a defect in ess: [`RefusalCause::PrecedenceContradicted`] stays
+    /// the alarm for a step the precedence order contradicts over the literals alone.
+    MintedIdentityCompared {
+        /// The branch the step requires.
+        required: OutcomeName,
+        /// The branch that answers the input first, or `None` where the required branch's own
+        /// guard refutes it.
+        first: Option<OutcomeName>,
+        /// The guard that decides it, as it reads.
+        guard: String,
+        /// The input the step sends, by field, as it reads; a minted identity reads
+        /// `<minted identity>`.
+        input: String,
+        /// The input fields the step sends as a minted identity, in order.
+        minted: Vec<String>,
+    },
     /// A scenario needs a step of a command the system issues itself whose outcome addresses no
     /// existing record — it creates one, or it names no `instance:` — so there is no instance to
     /// await its outcome on, and the command is never driven in its place (beyond10x/ess#542,
@@ -1340,6 +1362,17 @@ pub enum RefusalCause {
 /// `RefusalCause::InvariantInputUnanswered`'s number in the `SYNTH` family, the next after
 /// [`SYSTEM_DECIDED_REFUSAL`] (beyond10x/ess#738).
 pub const INVARIANT_INPUT_UNANSWERED: u16 = 25;
+
+/// `RefusalCause::MintedIdentityCompared`'s number in the `SYNTH` family, the next after
+/// [`INVARIANT_INPUT_UNANSWERED`] (0.99.16).
+pub const MINTED_IDENTITY_COMPARED: u16 = 26;
+
+/// The repair for a guard comparing a minted identity with a literal of the suite (0.99.16).
+const MINTED_IDENTITY_REPAIR: &str = "no literal of the suite equals an identity the target mints \
+     while the scenario runs; cover the branch with an authored scenario (ess-scenario/5) that \
+     arranges the row with `setup:` under an identity the file states and sends that instance \
+     where the guard compares it, or let the creating command take the identity as an input \
+     rather than minting it";
 
 /// The repair for an input that breaks an entity invariant with no outcome declared for it
 /// (beyond10x/ess#738).
@@ -1791,6 +1824,7 @@ impl RefusalCause {
                 "nothing to change in the specification; this is a defect in ess to report, with \
                  the specification that produced it"
             }
+            Self::MintedIdentityCompared { .. } => MINTED_IDENTITY_REPAIR,
             Self::AbsenceUnwitnessed { .. } => ABSENCE_REPAIR,
             Self::ChildUnwitnessed { .. } => CHILD_REPAIR,
             Self::SystemIssuedUnaddressed { .. } => UNADDRESSED_REPAIR,
@@ -1991,6 +2025,11 @@ crate::authored::diagnostic_catalogue! {
              its invariants, so the model declares no outcome for an input outside it; the \
              invariant scenario stands without that input.",
             INVARIANT_INPUT_REPAIR;
+        Self::MintedIdentityCompared { .. } => MINTED_IDENTITY_COMPARED,
+            "A synthesized step requires a branch that a guard comparing an identity the target \
+             mints with a literal of the suite, a caller attribute or a stored field, answers \
+             otherwise; no literal equals a minted identity, so the step is withdrawn.",
+            MINTED_IDENTITY_REPAIR;
     }
 }
 
@@ -2178,6 +2217,38 @@ impl fmt::Display for RefusalCause {
                 f,
                 "a step requires `{required}` for {input}, which its own guard ({guard}) refutes"
             ),
+            Self::MintedIdentityCompared {
+                required,
+                first,
+                guard,
+                input,
+                minted,
+            } => {
+                match first {
+                    Some(first) => write!(
+                        f,
+                        "a step requires `{required}` for {input}, which `{first}` ({guard}) \
+                         answers first"
+                    )?,
+                    None => write!(
+                        f,
+                        "a step requires `{required}` for {input}, which its own guard ({guard}) \
+                         refutes"
+                    )?,
+                }
+                let fields: Vec<String> = minted.iter().map(|field| format!("`{field}`")).collect();
+                let (named, verb) = match fields.as_slice() {
+                    [one] => (one.clone(), "is"),
+                    [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "are"),
+                    [] => ("an input".to_owned(), "is"),
+                };
+                write!(
+                    f,
+                    "; {named} {verb} sent as an identity the target mints while the scenario \
+                     runs, which equals no literal of the suite, and the guard is decided over \
+                     the literals beside it, a caller attribute or a field a row stored from one"
+                )
+            }
             Self::AbsenceUnwitnessed { reference, reason } => {
                 write!(f, "no arrangement leaves `{reference}` absent: {reason}")
             }
@@ -3665,6 +3736,15 @@ pub fn own_overlay_work<R>(run: impl FnOnce() -> R) -> (R, (u64, u64, u64)) {
 #[doc(hidden)]
 pub fn fixed_input_work<R>(run: impl FnOnce() -> R) -> (R, (u64, u64)) {
     related_guard::fixed_input_work(run)
+}
+
+/// What `run` returns, and how many times a row arranged beside the one a branch is arranged
+/// around was checked on this thread for whether it leaves that branch to answer an input,
+/// rather than answered from what the synthesis checked before: the work a test bounds where a
+/// wall-clock bound would depend on the machine. Not part of the suite.
+#[doc(hidden)]
+pub fn beside_rows_checked<R>(run: impl FnOnce() -> R) -> (R, u64) {
+    related_guard::beside_checks(run)
 }
 
 /// What `run` returns, how many rows of creating branches it asked for on this thread, and how
@@ -21534,17 +21614,57 @@ pub fn precedence_replays<R>(run: impl FnOnce() -> R) -> (R, u64) {
 }
 
 /// The first step of `steps` [`precedence_contradictions`] refuses, where one is.
+#[allow(clippy::too_many_lines)] // One walk over the steps keeps every kind of bookkeeping in step order.
 fn contradicted(ir: &EssIr, steps: &[ScenarioStep]) -> Option<RefusalCause> {
+    // The instances whose identity the target mints, by name, and the branch the step before a
+    // capture was required to take, which publishes the identity it captures.
+    let mut minted: BTreeSet<&InstanceName> = BTreeSet::new();
+    let mut taken: Option<(&ResolvedOutcome, &BTreeMap<String, ScenarioValue>)> = None;
+    // The rows created under a minted identity, by instance: the literal each stored field took
+    // from the input of its creation, while no later step may have changed it.
+    let mut rows: BTreeMap<&InstanceName, BTreeMap<String, Node>> = BTreeMap::new();
+    // The instances whose identity is a literal the step that created them was sent.
+    let mut literal: BTreeMap<&InstanceName, Node> = BTreeMap::new();
     let mut steps = steps.iter().peekable();
     while let Some(step) = steps.next() {
+        if let ScenarioStep::CaptureInstance {
+            instance,
+            event,
+            field,
+            ..
+        } = step
+        {
+            if let Some((outcome, sent)) = taken {
+                if publishes_minted(outcome, event, field) {
+                    minted.insert(instance);
+                    rows.insert(instance, stored_literals(outcome, sent));
+                } else if let Some(value) = published_literal(outcome, event, field, sent) {
+                    literal.insert(instance, value);
+                }
+            }
+            continue;
+        }
         let ScenarioStep::ExecuteCommand {
             command: invoked,
             input,
+            caller,
             ..
         } = step
         else {
             continue;
         };
+        taken = None;
+        // The rows this step names, as their creations left them; any of them it may write is no
+        // longer known by those literals after it.
+        let named: BTreeMap<&str, BTreeMap<String, Node>> = input
+            .iter()
+            .filter_map(|(field, value)| match value {
+                ScenarioValue::Instance { instance } => {
+                    rows.remove(instance).map(|stored| (field.as_str(), stored))
+                }
+                _ => None,
+            })
+            .collect();
         let Some(ScenarioStep::ExpectOutcome { outcome: required }) = steps.peek() else {
             continue;
         };
@@ -21559,6 +21679,7 @@ fn contradicted(ir: &EssIr, steps: &[ScenarioStep]) -> Option<RefusalCause> {
         else {
             continue;
         };
+        taken = Some((outcome, input));
         if (related_guard::uses(command) || row_set::uses(command))
             && matches!(
                 outcome.condition,
@@ -21582,6 +21703,42 @@ fn contradicted(ir: &EssIr, steps: &[ScenarioStep]) -> Option<RefusalCause> {
             ResolvedCondition::When { predicate } => Some(predicate),
             _ => None,
         };
+        // The inputs sent as an identity the target mints: no literal the suite writes equals one,
+        // a caller attribute's or a stored field's (0.99.15).
+        let minting: BTreeSet<&str> = input
+            .iter()
+            .filter(|(_, value)| {
+                matches!(value, ScenarioValue::Instance { instance } if minted.contains(instance))
+            })
+            .map(|(field, _)| field.as_str())
+            .collect();
+        // The input as literals: each literal field, and each instance whose identity is one.
+        let literals: BTreeMap<String, Node> = input
+            .iter()
+            .filter_map(|(field, value)| match value {
+                ScenarioValue::Literal { value } => Some((field.clone(), value.clone())),
+                ScenarioValue::Instance { instance } => literal
+                    .get(instance)
+                    .map(|value| (field.clone(), value.clone())),
+                _ => None,
+            })
+            .collect();
+        // A guard that compares a minted identity with a literal of the suite has its own code,
+        // `ESS-SYNTH-026`: the specification is sound, and the repair is the author's (0.99.16).
+        let minted_compared = |first: Option<&ResolvedOutcome>, guard: &Predicate| {
+            RefusalCause::MintedIdentityCompared {
+                required: outcome.name.clone(),
+                first: first.map(|first| first.name.clone()),
+                guard: guard.to_string(),
+                input: sent_as_text(input, &minting),
+                minted: minting.iter().map(|field| (*field).to_owned()).collect(),
+            }
+        };
+        if let Some((first, guard)) =
+            minted_row_answers_first(ir, command, outcome, &named, (&minting, &literals))
+        {
+            return Some(minted_compared(Some(first), guard));
+        }
         // No guard to decide, so nothing the literals could contradict: the input is not replayed.
         if before.is_empty() && own.is_none() {
             continue;
@@ -21597,46 +21754,243 @@ fn contradicted(ir: &EssIr, steps: &[ScenarioStep]) -> Option<RefusalCause> {
         };
         // What the literals decide of `guard`; nothing where it reads an opaque field or anything
         // but the command's input — a caller attribute, a binder — which `defined()` would read
-        // as absent.
+        // as absent. A comparison of a minted input with a caller attribute is decided first, and
+        // a guard only that comparison let the literals decide is reported as such: without it
+        // the guard reads a caller attribute and is left undecided.
         let decided = |guard: &Predicate| {
+            let rewritten = caller::minted_against_caller(guard, &minting, caller);
+            let minted = rewritten.is_some();
+            let guard = rewritten.as_ref().unwrap_or(guard);
             let input_only = guard.fact_paths().iter().all(|path| {
                 path.segments().first().is_some_and(|root| {
                     !opaque.contains(root.as_str())
                         && command.input.iter().any(|field| field.name == *root)
                 })
             });
-            input_only.then(|| facts.decide(guard))
+            input_only.then(|| (facts.decide(guard), minted))
         };
-        let contradiction = |first: Option<&ResolvedOutcome>, guard: &Predicate| {
+        let contradiction = |first: Option<&ResolvedOutcome>, guard: &Predicate, minted: bool| {
+            if minted {
+                return minted_compared(first, guard);
+            }
             RefusalCause::PrecedenceContradicted {
                 required: outcome.name.clone(),
                 first: first.map(|first| first.name.clone()),
                 guard: guard.to_string(),
-                input: sent_as_text(input),
+                input: sent_as_text(input, &minting),
             }
         };
         for (first, guard) in before {
-            if matches!(decided(guard), Some(Decision::Satisfied)) {
-                return Some(contradiction(Some(first), guard));
+            if let Some((Decision::Satisfied, minted)) = decided(guard) {
+                return Some(contradiction(Some(first), guard, minted));
             }
         }
         // The branch's own `when:` over the input, where that alone selects it.
         if let Some(predicate) = own {
-            if matches!(decided(predicate), Some(Decision::Refuted(_))) {
-                return Some(contradiction(None, predicate));
+            if let Some((Decision::Refuted(_), minted)) = decided(predicate) {
+                return Some(contradiction(None, predicate, minted));
             }
         }
     }
     None
 }
 
-/// `input` as it reads in a refusal: each field and its literal, or `<reference>` for a value
-/// that names an arranged row.
-fn sent_as_text(input: &BTreeMap<String, ScenarioValue>) -> String {
+/// The literal each stored field of the row `outcome` creates takes from `sent`, its creation's
+/// input: a `sets:` entry copying an input field the step sends as a literal.
+fn stored_literals(
+    outcome: &ResolvedOutcome,
+    sent: &BTreeMap<String, ScenarioValue>,
+) -> BTreeMap<String, Node> {
+    let creates = outcome
+        .subject
+        .as_ref()
+        .is_some_and(|subject| matches!(subject.effect, ResolvedEffect::Creates));
+    if !creates {
+        return BTreeMap::new();
+    }
+    outcome
+        .sets
+        .iter()
+        .filter_map(|set| match &set.value {
+            ResolvedPayloadValue::InputField { field, .. } => sent
+                .get(field)
+                .and_then(ScenarioValue::as_literal)
+                .map(|literal| (set.target.clone(), literal.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The first branch the precedence order answers before `outcome` that is decided to hold of a row
+/// the step names, and its predicate, over the literals the row's creation stored and the step's
+/// `literals` (an instance whose identity is a literal counts as that literal). A comparison of a
+/// stored literal with an input of `minting`, sent as a minted identity, is decided first: no literal
+/// equals one (`==` false, `!=` true). `named` holds the rows the step names by the input field
+/// naming each.
+fn minted_row_answers_first<'c>(
+    ir: &EssIr,
+    command: &'c ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    named: &BTreeMap<&str, BTreeMap<String, Node>>,
+    (minting, literals): (&BTreeSet<&str>, &BTreeMap<String, Node>),
+) -> Option<(&'c ResolvedOutcome, &'c Predicate)> {
+    if named.is_empty() {
+        return None;
+    }
+    let plan = PrecedencePlan::new(command, ir.format());
+    for (_, branch) in plan.iter() {
+        if branch.name == outcome.name {
+            return None;
+        }
+        let ResolvedCondition::Related {
+            via: ess_compiler::ir::ResolvedRelatedVia::Input { field, .. },
+            entity,
+            test: ess_compiler::ir::ResolvedRelatedTest::Holds { predicate },
+            input: None,
+            also,
+        } = &branch.condition
+        else {
+            continue;
+        };
+        let Some(stored) = named.get(field.as_str()) else {
+            continue;
+        };
+        if !also.is_empty() {
+            continue;
+        }
+        let decided = minted_against_stored(predicate, stored, minting);
+        let settled: BTreeMap<String, Determined> = ir
+            .entity(entity)
+            .fields
+            .iter()
+            .filter_map(|declared| {
+                stored.get(&declared.name).map(|value| {
+                    (
+                        declared.name.clone(),
+                        Determined {
+                            value: ScenarioValue::Literal {
+                                value: value.clone(),
+                            },
+                            type_ref: declared.type_ref.clone(),
+                        },
+                    )
+                })
+            })
+            .collect();
+        let truth = subject_fact::row_truth_with(
+            ir,
+            entity,
+            &settled,
+            &BTreeSet::new(),
+            None,
+            &decided,
+            Some((command, literals)),
+        );
+        if truth == Truth::True {
+            return Some((branch, predicate));
+        }
+    }
+    None
+}
+
+/// `predicate` over a row holding `stored` with each comparison of a stored field with an input of
+/// `minting` decided: a minted identity equals no literal, so `==` is `never` and `!=` `always`.
+fn minted_against_stored(
+    predicate: &Predicate,
+    stored: &BTreeMap<String, Node>,
+    minting: &BTreeSet<&str>,
+) -> Predicate {
+    let is_minted = |operand: &Operand| match operand {
+        Operand::Fact(path) => {
+            path.segments().len() == 2
+                && path.namespace() == ess_domain::command::subject_fact::INPUT_NAMESPACE
+                && minting.contains(path.segments()[1].as_str())
+        }
+        _ => false,
+    };
+    let is_stored = |operand: &Operand| match operand {
+        Operand::Fact(path) => {
+            path.segments().len() == 1 && stored.contains_key(&path.segments()[0])
+        }
+        _ => false,
+    };
+    match predicate {
+        Predicate::Not(child) => {
+            Predicate::Not(Box::new(minted_against_stored(child, stored, minting)))
+        }
+        Predicate::All(children) => Predicate::All(
+            children
+                .iter()
+                .map(|child| minted_against_stored(child, stored, minting))
+                .collect(),
+        ),
+        Predicate::Any(children) => Predicate::Any(
+            children
+                .iter()
+                .map(|child| minted_against_stored(child, stored, minting))
+                .collect(),
+        ),
+        Predicate::Compare {
+            left, op, right, ..
+        } if (is_minted(left) && is_stored(right)) || (is_stored(left) && is_minted(right)) => {
+            match op {
+                ess_primitives::predicate::CompareOp::Eq => Predicate::Never,
+                ess_primitives::predicate::CompareOp::Ne => Predicate::Always,
+                _ => predicate.clone(),
+            }
+        }
+        other => other.clone(),
+    }
+}
+
+/// The literal `outcome` publishes in `field` of `event` where it copies an input field `sent`
+/// carries as a literal.
+fn published_literal(
+    outcome: &ResolvedOutcome,
+    event: &EventRef,
+    field: &str,
+    sent: &BTreeMap<String, ScenarioValue>,
+) -> Option<Node> {
+    outcome
+        .payload
+        .iter()
+        .filter(|payload| EventRef::from(&payload.event) == *event)
+        .flat_map(|payload| payload.fields.iter())
+        .find(|published| published.target == field)
+        .and_then(|published| match &published.value {
+            ResolvedPayloadValue::InputField { field, .. } => {
+                sent.get(field).and_then(ScenarioValue::as_literal).cloned()
+            }
+            _ => None,
+        })
+}
+
+/// Whether `outcome` publishes in `field` of `event` an identity the target mints while the scenario
+/// runs, `{generated: true}` or a field of its response, rather than one its input names.
+fn publishes_minted(outcome: &ResolvedOutcome, event: &EventRef, field: &str) -> bool {
+    outcome
+        .payload
+        .iter()
+        .filter(|payload| EventRef::from(&payload.event) == *event)
+        .flat_map(|payload| payload.fields.iter())
+        .any(|published| {
+            published.target == field
+                && matches!(
+                    published.value,
+                    ResolvedPayloadValue::Generated { .. }
+                        | ResolvedPayloadValue::ResponseField { .. }
+                )
+        })
+}
+
+/// `input` as it reads in a refusal: each field and its literal, `<minted identity>` for a field of
+/// `minted`, or `<reference>` for any other value that names an arranged row.
+fn sent_as_text(input: &BTreeMap<String, ScenarioValue>, minted: &BTreeSet<&str>) -> String {
     let fields: Vec<String> = input
         .iter()
         .map(|(field, value)| match value.as_literal() {
             Some(literal) => format!("{field}: {literal}"),
+            None if minted.contains(field.as_str()) => format!("{field}: <minted identity>"),
             None => format!("{field}: <reference>"),
         })
         .collect();

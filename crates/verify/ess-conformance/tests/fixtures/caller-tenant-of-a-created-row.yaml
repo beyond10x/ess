@@ -1,0 +1,83 @@
+format: ess/37
+system: demo
+version: v1
+domain: demo.tenancy
+summary: Tenants an operator creates under a minted identity; a member is added only by a caller of its tenant.
+types:
+  - {name: demo.tenancy.TenantId, kind: newtype, of: Uuid}
+  - {name: demo.tenancy.MemberId, kind: newtype, of: Uuid}
+entities:
+  - name: demo.tenancy.Tenant
+    identity: {name: tenant_id, type: demo.tenancy.TenantId}
+    fields:
+      - {name: name, type: String}
+    relations:
+      - {name: members, kind: owns, target: demo.tenancy.Member, cardinality: many, via: tenant_id}
+    lifecycle:
+      initial: Active
+      states: [Active]
+      terminal: [Active]
+  - name: demo.tenancy.Member
+    identity: {name: member_id, type: demo.tenancy.MemberId}
+    fields:
+      - {name: tenant_id, type: demo.tenancy.TenantId}
+      - {name: name, type: String}
+    lifecycle:
+      initial: Active
+      states: [Active]
+      terminal: [Active]
+actors:
+  - name: demo.tenancy.Operator
+    may: [demo.tenancy.CreateTenant]
+  - name: demo.tenancy.Owner
+    attributes:
+      - {name: tenant_id, type: demo.tenancy.TenantId}
+    may: [demo.tenancy.AddMember]
+errors:
+  - name: demo.tenancy.TenantNotFound
+commands:
+  - name: demo.tenancy.CreateTenant
+    input:
+      - {name: name, type: String}
+    outcomes:
+      - name: created
+        creates: demo.tenancy.Tenant
+        instance: tenant_id
+        sets:
+          name: input.name
+        emits: [demo.tenancy.TenantCreated]
+        payload:
+          demo.tenancy.TenantCreated:
+            tenant_id: {generated: true}
+            name: input.name
+  - name: demo.tenancy.AddMember
+    input:
+      - {name: tenant_id, type: demo.tenancy.TenantId}
+      - {name: name, type: String}
+    outcomes:
+      - name: not-callers-tenant
+        when: tenant_id != caller.tenant_id
+        error: demo.tenancy.TenantNotFound
+      - name: no-such-tenant
+        when_related: {via: input.tenant_id, exists: false}
+        error: demo.tenancy.TenantNotFound
+      - name: added
+        creates: demo.tenancy.Member
+        instance: member_id
+        sets:
+          tenant_id: input.tenant_id
+          name: input.name
+        emits: [demo.tenancy.MemberAdded]
+        payload:
+          demo.tenancy.MemberAdded:
+            member_id: {generated: true}
+            tenant_id: input.tenant_id
+events:
+  - name: demo.tenancy.TenantCreated
+    fields:
+      - {name: tenant_id, type: demo.tenancy.TenantId}
+      - {name: name, type: String}
+  - name: demo.tenancy.MemberAdded
+    fields:
+      - {name: member_id, type: demo.tenancy.MemberId}
+      - {name: tenant_id, type: demo.tenancy.TenantId}

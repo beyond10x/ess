@@ -428,13 +428,15 @@ fn a_synthesized_suite_never_fails_its_own_admission() {
 /// beside a refusal over a list of references: every crate is stored `Loose`, so `sealed` is
 /// reached by no command sequence. Its own scenario is refused naming the stored field, and so is
 /// its disclosure cell; no scenario expects it, and the model's own interpreted target passes every
-/// scenario the suite holds.
+/// scenario the suite holds. The value is issued with the crate, so `RelabelCrate`, which updates
+/// crates, can observe it and has a disclosure cell at all (`docs/design/one-time-response-values.md`,
+/// "Which follow-ups can observe a value").
 #[test]
 fn a_followup_no_command_sequence_reaches_is_refused_in_its_disclosure_cell() {
     let ir = model(UNREACHABLE_SUBJECT_GUARD);
     let synthesis = ess_conformance::synthesize(&ir);
     let ordinary: ScenarioId = "depot.yard.RelabelCrate/outcome/sealed".parse().unwrap();
-    let disclosed: ScenarioId = "depot.yard.IssuePass/disclosure/issued/code/command/\
+    let disclosed: ScenarioId = "depot.yard.StoreCrate/disclosure/stored/code/command/\
                                  depot.yard.RelabelCrate/sealed/as/actor/depot.yard.Clerk"
         .parse()
         .unwrap();

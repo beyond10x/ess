@@ -1,0 +1,140 @@
+format: ess/22
+system: vault
+version: v1
+domain: vault.api
+types:
+  - {name: vault.api.KeyId, kind: newtype, of: String}
+  - {name: vault.api.NoteId, kind: newtype, of: String}
+  - {name: vault.api.ShelfId, kind: newtype, of: String}
+entities:
+  - name: vault.api.Key
+    identity: {name: key_id, type: vault.api.KeyId}
+    fields:
+      - {name: label, type: Optional<String>}
+    lifecycle: {initial: Active, states: [Active], terminal: [Active]}
+  - name: vault.api.Note
+    identity: {name: note_id, type: vault.api.NoteId}
+    fields:
+      - {name: key_id, type: vault.api.KeyId}
+      - {name: text, type: String}
+    relations:
+      - {name: key, kind: references, target: vault.api.Key, cardinality: one, via: key_id}
+    lifecycle: {initial: Active, states: [Active], terminal: [Active]}
+  - name: vault.api.Shelf
+    identity: {name: shelf_id, type: vault.api.ShelfId}
+    fields:
+      - {name: name, type: String}
+    lifecycle: {initial: Active, states: [Active], terminal: [Active]}
+errors:
+  - {name: vault.api.UnknownKey, summary: No key has this id.}
+  - {name: vault.api.UnknownShelf, summary: No shelf has this id.}
+commands:
+  - name: vault.api.IssueKey
+    input:
+      - {name: key_id, type: vault.api.KeyId}
+    response:
+      - {name: secret, type: String}
+    outcomes:
+      - name: issued
+        creates: vault.api.Key
+        instance: key_id
+        returns: true
+        one_time_response: [secret]
+        emits: [vault.api.KeyIssued]
+        payload:
+          vault.api.KeyIssued: {key_id: input.key_id}
+  - name: vault.api.LabelKey
+    input:
+      - {name: key_id, type: vault.api.KeyId}
+      - {name: label, type: String}
+    outcomes:
+      - name: unknown
+        unknown_instance: true
+        error: vault.api.UnknownKey
+      - name: labelled
+        updates: vault.api.Key
+        instance: key_id
+        sets: {label: input.label}
+        emits: [vault.api.KeyLabelled]
+        payload:
+          vault.api.KeyLabelled: {key_id: input.key_id}
+  - name: vault.api.WriteNote
+    input:
+      - {name: note_id, type: vault.api.NoteId}
+      - {name: key_id, type: vault.api.KeyId}
+      - {name: text, type: String}
+    outcomes:
+      - name: unknown-key
+        when_related: {via: input.key_id, exists: false}
+        error: vault.api.UnknownKey
+      - name: written
+        creates: vault.api.Note
+        instance: note_id
+        sets: {key_id: input.key_id, text: input.text}
+        emits: [vault.api.NoteWritten]
+        payload:
+          vault.api.NoteWritten: {note_id: input.note_id}
+  - name: vault.api.AddShelf
+    input:
+      - {name: shelf_id, type: vault.api.ShelfId}
+      - {name: name, type: String}
+    outcomes:
+      - name: added
+        creates: vault.api.Shelf
+        instance: shelf_id
+        sets: {name: input.name}
+        emits: [vault.api.ShelfAdded]
+        payload:
+          vault.api.ShelfAdded: {shelf_id: input.shelf_id}
+  - name: vault.api.RenameShelf
+    input:
+      - {name: shelf_id, type: vault.api.ShelfId}
+      - {name: name, type: String}
+    outcomes:
+      - name: unknown
+        unknown_instance: true
+        error: vault.api.UnknownShelf
+      - name: renamed
+        updates: vault.api.Shelf
+        instance: shelf_id
+        sets: {name: input.name}
+        emits: [vault.api.ShelfRenamed]
+        payload:
+          vault.api.ShelfRenamed: {shelf_id: input.shelf_id}
+  - name: vault.api.RemoveShelf
+    input:
+      - {name: shelf_id, type: vault.api.ShelfId}
+    outcomes:
+      - name: unknown
+        unknown_instance: true
+        error: vault.api.UnknownShelf
+      - name: removed
+        deletes: vault.api.Shelf
+        instance: shelf_id
+        emits: [vault.api.ShelfRemoved]
+        payload:
+          vault.api.ShelfRemoved: {shelf_id: input.shelf_id}
+events:
+  - name: vault.api.KeyIssued
+    fields: [{name: key_id, type: vault.api.KeyId}]
+  - name: vault.api.KeyLabelled
+    fields: [{name: key_id, type: vault.api.KeyId}]
+  - name: vault.api.NoteWritten
+    fields: [{name: note_id, type: vault.api.NoteId}]
+  - name: vault.api.ShelfAdded
+    fields: [{name: shelf_id, type: vault.api.ShelfId}]
+  - name: vault.api.ShelfRenamed
+    fields: [{name: shelf_id, type: vault.api.ShelfId}]
+  - name: vault.api.ShelfRemoved
+    fields: [{name: shelf_id, type: vault.api.ShelfId}]
+views:
+  - name: vault.api.Keys
+    source: vault.api.Key
+    fields:
+      - {name: key_id, type: vault.api.KeyId}
+      - {name: label, type: Optional<String>}
+  - name: vault.api.Shelves
+    source: vault.api.Shelf
+    fields:
+      - {name: shelf_id, type: vault.api.ShelfId}
+      - {name: name, type: String}

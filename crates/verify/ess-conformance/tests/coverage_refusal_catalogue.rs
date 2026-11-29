@@ -137,7 +137,7 @@ fn the_rust_reader_admits_every_catalogued_refusal_code_and_nothing_past_it() {
             .count()
     };
     let gated = |number: u16| ess_conformance::system_issued::REFUSALS.contains(&number);
-    let newest = ess_conformance::synthesize::INVARIANT_INPUT_UNANSWERED;
+    let newest = |number: u16| ess_conformance::coverage::OPENED_AT_COVERED_BY.contains(&number);
     for entry in RefusalCause::CATALOGUE {
         assert_eq!(
             effects(65, entry.key),
@@ -147,11 +147,11 @@ fn the_rust_reader_admits_every_catalogued_refusal_code_and_nothing_past_it() {
         );
         assert_eq!(
             effects(53, entry.key),
-            usize::from(entry.key != newest),
+            usize::from(!newest(entry.key)),
             "ESS-SYNTH-{:03} at /53",
             entry.key
         );
-        let at_35 = usize::from(!gated(entry.key) && entry.key != newest);
+        let at_35 = usize::from(!gated(entry.key) && !newest(entry.key));
         assert_eq!(
             effects(35, entry.key),
             at_35,
