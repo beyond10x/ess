@@ -57,14 +57,17 @@ fn files(root: &Path) -> Vec<PathBuf> {
     result
 }
 fn hash(path: &Path) -> String {
-    let output = Command::new("sha256sum").arg(path).output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .split_whitespace()
-        .next()
-        .unwrap()
-        .into()
+    // In process: the source receipt digests every file under `crates/` twice, and a `sha256sum`
+    // process per file cost the three tests of this binary most of their time.
+    use sha2::{Digest, Sha256};
+    let bytes = fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut out, byte| {
+            use std::fmt::Write as _;
+            write!(out, "{byte:02x}").unwrap();
+            out
+        })
 }
 fn command(directory: &Path, label: &str, command: &mut Command) -> Output {
     fs::create_dir_all(directory).unwrap();
@@ -463,12 +466,31 @@ pub fn export_go() {
 
 pub fn export_controls() {
     let (_scratch, directory, plan, structures) = setup("controls");
+    let go_controls: Vec<&Value> = list(&plan["requested_refusal_controls"])
+        .iter()
+        .filter(|control| control["profile"] == "go")
+        .collect();
+    let built = go::binaries(
+        &go_controls
+            .iter()
+            .map(|control| {
+                let out = directory.join(text(&control["id"]));
+                fs::create_dir_all(&out).unwrap();
+                (out, &structures[text(&control["structure"])])
+            })
+            .collect::<Vec<_>>(),
+    );
+    let go_binaries: BTreeMap<&str, PathBuf> = go_controls
+        .iter()
+        .map(|control| text(&control["id"]))
+        .zip(built)
+        .collect();
     for control in list(&plan["requested_refusal_controls"]) {
         let input = &structures[text(&control["structure"])];
         let out = directory.join(text(&control["id"]));
         fs::create_dir_all(&out).unwrap();
         if control["profile"] == "go" {
-            go::refuse(&out, input, control);
+            go::refuse(&out, &go_binaries[text(&control["id"])], control);
         } else {
             transport(&out, input);
             let output = command(
