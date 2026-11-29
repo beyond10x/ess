@@ -230,16 +230,6 @@ slow-timeout = { period = "94s", terminate-after = 1 }
 filter = "binary_id(ess-cli::known_failures_cli) & test(=mutation_audit_of_a_generated_go_runner_under_a_bound_declaration)"
 slow-timeout = { period = "72s", terminate-after = 1 }
 
-# 58.167 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_273_pass1) & test(=sweep_every_input_identity_an_event_copies_is_compared)"
-slow-timeout = { period = "70s", terminate-after = 1 }
-
-# 92.487 s on CI, run 45800459549 (over 60 s in 11 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_273_pass1) & test(=sweep_identity_comparisons_never_fail_the_reference_interpreter)"
-slow-timeout = { period = "111s", terminate-after = 1 }
-
 # 84.143 s on CI, run 45955734414 (over 60 s in 9 of 14 runs)
 [[profile.ci.overrides]]
 filter = "binary_id(ess-conformance::adversary_287_pass1) & test(=caller_upsert_go_and_typescript_match_actual_native_outcomes)"

@@ -46,6 +46,13 @@ const MARKED: &[(&str, &[&str])] = &[
         &["adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a"],
     ),
     (
+        "crates/verify/ess-conformance/tests/adversary_273_pass1.rs",
+        &[
+            "sweep_every_input_identity_an_event_copies_is_compared",
+            "sweep_identity_comparisons_never_fail_the_reference_interpreter",
+        ],
+    ),
+    (
         "crates/verify/ess-conformance/tests/adversary_287_pass1.rs",
         &[
             "caller_set_wasm_matches_actual_native_outcomes",

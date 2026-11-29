@@ -15,6 +15,7 @@
 //!   the same check code;
 //! * admission of the literal half of an identity-comparing expectation against its own shape.
 
+mod support_corpus;
 mod support_versions;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -86,79 +87,6 @@ fn directory(base: &Path) -> Option<EssIr> {
     )
 }
 
-/// Every directory under `base` holding a `system.yaml`, in path order.
-fn system_directories(base: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    let mut pending = vec![base.to_path_buf()];
-    while let Some(directory) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&directory) else {
-            continue;
-        };
-        for entry in entries {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                pending.push(path);
-            } else if path.file_name().is_some_and(|name| name == "system.yaml") {
-                found.push(directory.clone());
-            }
-        }
-    }
-    found.sort();
-    found
-}
-
-/// Every model this repository carries as a file: the example systems, every single-file
-/// specification fixture of this crate, and every system directory among its fixtures and under
-/// `models/` (story:binding-site-identity-comparisons: most binding fixtures are directories).
-fn every_model() -> Vec<(String, EssIr)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut models = Vec::new();
-    for example in [
-        "billing",
-        "gatepass",
-        "oracle-fixture",
-        "revision-pair/before",
-        "revision-pair/after",
-    ] {
-        let base = root.join("../../../examples").join(example);
-        if let Some(ir) = directory(&base) {
-            models.push((format!("examples/{example}"), ir));
-        }
-    }
-    let fixtures = root.join("tests/fixtures");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&fixtures)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|it| it == "yaml"))
-        .collect();
-    files.sort();
-    for path in files {
-        let text = std::fs::read_to_string(&path).unwrap();
-        if !text.lines().any(|line| line.starts_with("format: ess/")) {
-            continue;
-        }
-        if let Some(ir) = assemble(vec![("model.yaml".into(), text)]) {
-            models.push((
-                format!("fixtures/{}", path.file_name().unwrap().to_string_lossy()),
-                ir,
-            ));
-        }
-    }
-    let repository = root.join("../../..");
-    for base in [fixtures, repository.join("models")] {
-        for system in system_directories(&base) {
-            if let Some(ir) = directory(&system) {
-                let label = system
-                    .strip_prefix(root)
-                    .or_else(|_| system.strip_prefix(&repository))
-                    .unwrap_or(&system);
-                models.push((format!("system-dir:{}", label.display()), ir));
-            }
-        }
-    }
-    models
-}
-
 fn synthesized(ir: &EssIr) -> Option<ConformanceSuite> {
     catch_unwind(AssertUnwindSafe(|| {
         ess_conformance::synthesize::synthesize(ir).suite
@@ -220,18 +148,16 @@ fn identity_comparisons(suite: &ConformanceSuite) -> usize {
 
 // ---- sweep: the reference interpreter ------------------------------------------------------------
 
-/// A comparison #273 added must never fail the reference implementation: every scenario the
-/// interpreter fails with the comparisons in, it also fails with them taken out.
-#[test]
-fn sweep_identity_comparisons_never_fail_the_reference_interpreter() {
+/// The identity comparisons of the suites of `models` and the scenarios they fail on the reference
+/// interpreter where the suite without them passes, each named with its model.
+fn identity_comparisons_against_the_interpreter(
+    models: &[(String, EssIr, ConformanceSuite)],
+) -> (usize, Vec<String>) {
     let mut compared = 0;
     let mut swept = Vec::new();
     let mut offenders = Vec::new();
-    for (name, ir) in every_model() {
-        let Some(suite) = synthesized(&ir) else {
-            continue;
-        };
-        let identities = identity_comparisons(&suite);
+    for (name, ir, suite) in models {
+        let identities = identity_comparisons(suite);
         if identities == 0 {
             continue;
         }
@@ -244,7 +170,7 @@ fn sweep_identity_comparisons_never_fail_the_reference_interpreter() {
             }))
             .ok()
         };
-        let (Some(with), Some(before)) = (run(&suite), run(&without)) else {
+        let (Some(with), Some(before)) = (run(suite), run(&without)) else {
             continue;
         };
         compared += identities;
@@ -260,6 +186,20 @@ fn sweep_identity_comparisons_never_fail_the_reference_interpreter() {
         "swept {} models, {compared} identity comparisons: {swept:#?}",
         swept.len()
     );
+    (compared, offenders)
+}
+
+/// A comparison #273 added must never fail the reference implementation: every scenario the
+/// interpreter fails with the comparisons in, it also fails with them taken out. Over every model
+/// of [`every_synthesized_model`], read from the synthesized corpus (`tests/support_corpus`): synthesizing
+/// them here took 81 s on the build node and 92.5 s on CI, over the 60 s test budget. The example
+/// and fixture of [`the_sweeps_hold_over_the_billing_example_and_the_ticket_tree`] stay in the
+/// default lane.
+#[test]
+#[ignore = "slow lane: reads every model's suite from the synthesized corpus"]
+fn sweep_identity_comparisons_never_fail_the_reference_interpreter() {
+    let (compared, offenders) =
+        identity_comparisons_against_the_interpreter(&every_synthesized_model());
     assert!(compared > 0, "the sweep compared nothing");
     assert_eq!(
         offenders.len(),
@@ -358,13 +298,122 @@ fn expected_payload(step: &ScenarioStep) -> BTreeMap<String, ScenarioValue> {
 /// entity's identity type, is compared with that value ("synthesis asserts the identity fields it
 /// can determine").
 #[test]
+#[ignore = "slow lane: reads every model's suite from the synthesized corpus"]
 fn sweep_every_input_identity_an_event_copies_is_compared() {
+    let (checked, missed) = input_identities_an_event_copies(&every_synthesized_model());
+    assert!(checked > 0, "the sweep found no input identity");
+    // Binding scenarios (flow, delivery, mapping, on-failure, bounded retry, condition witnesses)
+    // compare the identities of their trigger's event as command scenarios do
+    // (story:binding-site-identity-comparisons), and so do the refusal witnesses
+    // `<binding>/binding/refusal/<outcome>`, whichever publisher or trigger they send
+    // (story:a-refusal-witness-compares-its-trigger-identities), the captured instances and the
+    // literal ids they were sent alike. The one residue is outside that story: the trigger event of
+    // the other binding scenarios compares a captured instance but not a literal id it was sent
+    // (`expect_trigger_event`), pinned exactly so a new miss of any kind fails.
+    assert_eq!(
+        missed,
+        literal_trigger_id_residue(),
+        "identities an event copies from an input or its row and no step compares, beyond the \
+         pinned literal-id residue of non-refusal binding scenarios; binding refusal witnesses \
+         keep none (story:a-refusal-witness-compares-its-trigger-identities)"
+    );
+}
+
+/// The two sweeps over the billing example and this file's ticket tree, synthesized here: the
+/// default lane's share of what the slow lane reads over every model. Billing carries one model of
+/// the pinned residue, so its misses are exactly that model's share of it.
+#[test]
+fn the_sweeps_hold_over_the_billing_example_and_the_ticket_tree() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let billing = directory(&root.join("../../../examples/billing")).expect("billing compiles");
+    let tree = assemble(vec![(
+        "model.yaml".into(),
+        std::fs::read_to_string(root.join("tests/fixtures/adversary-273-tree.yaml")).unwrap(),
+    )])
+    .expect("the ticket tree compiles");
+    let models: Vec<(String, EssIr, ConformanceSuite)> = [
+        ("examples/billing", billing),
+        ("fixtures/adversary-273-tree.yaml", tree),
+    ]
+    .into_iter()
+    .map(|(name, ir)| {
+        let suite = synthesized(&ir).expect("synthesizes");
+        (name.to_owned(), ir, suite)
+    })
+    .collect();
+    let (compared, offenders) = identity_comparisons_against_the_interpreter(&models);
+    assert!(compared > 0, "the sweep compared nothing");
+    assert_eq!(offenders, Vec::<String>::new());
+    let (checked, missed) = input_identities_an_event_copies(&models);
+    assert!(checked > 0, "the sweep found no input identity");
+    let residue: BTreeSet<String> = literal_trigger_id_residue()
+        .into_iter()
+        .filter(|miss| miss.starts_with("examples/billing "))
+        .collect();
+    assert!(!residue.is_empty(), "billing carries a pinned miss");
+    assert_eq!(missed, residue);
+}
+
+/// Every model this file sweeps that synthesizes, with its suite, read from the synthesized
+/// corpus (`tests/support_corpus`) and named by [`named`].
+fn every_synthesized_model() -> Vec<(String, EssIr, ConformanceSuite)> {
+    let models: Vec<(String, EssIr, ConformanceSuite)> =
+        support_corpus::compiled_entries(&|label| named(label).is_some())
+            .into_iter()
+            .filter(|(entry, _)| entry.stage == "SYNTHESIZED")
+            .map(|(entry, ir)| {
+                let suite = entry.suite().expect("a synthesized model has its suite");
+                (named(&entry.label).expect("kept"), ir, suite)
+            })
+            .collect();
+    let names: BTreeSet<&str> = models.iter().map(|(name, ..)| name.as_str()).collect();
+    for name in ["examples/billing", "fixtures/adversary-273-tree.yaml"] {
+        assert!(names.contains(name), "the corpus holds {name}: {names:?}");
+    }
+    models
+}
+
+/// The name of the model of the corpus label `label`, where the sweeps read that model:
+/// the example systems, every single-file specification fixture of this crate, and every system
+/// directory among its fixtures and under `models/`.
+fn named(label: &str) -> Option<String> {
+    const EXAMPLES: [&str; 5] = [
+        "billing",
+        "gatepass",
+        "oracle-fixture",
+        "revision-pair/before",
+        "revision-pair/after",
+    ];
+    if let Some(example) = label.strip_prefix("system-dir:examples/") {
+        return EXAMPLES
+            .contains(&example)
+            .then(|| format!("examples/{example}"));
+    }
+    if let Some(file) = label.strip_prefix("crates/verify/ess-conformance/tests/fixtures/") {
+        return (!file.contains('/')
+            && std::path::Path::new(file)
+                .extension()
+                .is_some_and(|extension| extension == "yaml"))
+        .then(|| format!("fixtures/{file}"));
+    }
+    if let Some(system) = label.strip_prefix("system-dir:crates/verify/ess-conformance/") {
+        return system
+            .starts_with("tests/fixtures/")
+            .then(|| format!("system-dir:{system}"));
+    }
+    label
+        .strip_prefix("system-dir:models/")
+        .map(|system| format!("system-dir:../../../models/{system}"))
+}
+
+/// Every input identity an event of a suite of `models` copies, counted, and those no step
+/// compares, each named with its model and scenario.
+fn input_identities_an_event_copies(
+    models: &[(String, EssIr, ConformanceSuite)],
+) -> (usize, BTreeSet<String>) {
     let mut checked = 0;
     let mut missed = BTreeSet::new();
-    for (name, ir) in every_model() {
-        let Some(suite) = synthesized(&ir) else {
-            continue;
-        };
+    for (name, ir, suite) in models {
         for (id, scenario) in &suite.scenarios {
             let mut input: Option<BTreeMap<String, ScenarioValue>> = None;
             let mut outcome = None;
@@ -404,7 +453,7 @@ fn sweep_every_input_identity_an_event_copies_is_compared() {
                             continue;
                         };
                         let compared = expected_payload(step);
-                        let identity_typed = identity_typed_fields(&ir, &event.to_string());
+                        let identity_typed = identity_typed_fields(ir, &event.to_string());
                         for field in payload.fields.iter().filter(|it| it.conversion.is_none()) {
                             // An input sent as a captured instance, the row the branch acts on, or
                             // an identity that row was created holding (story:binding-site-identity-comparisons).
@@ -415,7 +464,7 @@ fn sweep_every_input_identity_an_event_copies_is_compared() {
                                 ResolvedPayloadValue::SubjectField { field: read, .. } => (
                                     format!("subject `{read}`"),
                                     held_by_subject(
-                                        &ir,
+                                        ir,
                                         declared,
                                         sent,
                                         &scenario.steps[..at],
@@ -451,22 +500,7 @@ fn sweep_every_input_identity_an_event_copies_is_compared() {
         }
     }
     eprintln!("captured identities checked: {checked}");
-    assert!(checked > 0, "the sweep found no input identity");
-    // Binding scenarios (flow, delivery, mapping, on-failure, bounded retry, condition witnesses)
-    // compare the identities of their trigger's event as command scenarios do
-    // (story:binding-site-identity-comparisons), and so do the refusal witnesses
-    // `<binding>/binding/refusal/<outcome>`, whichever publisher or trigger they send
-    // (story:a-refusal-witness-compares-its-trigger-identities), the captured instances and the
-    // literal ids they were sent alike. The one residue is outside that story: the trigger event of
-    // the other binding scenarios compares a captured instance but not a literal id it was sent
-    // (`expect_trigger_event`), pinned exactly so a new miss of any kind fails.
-    assert_eq!(
-        missed,
-        literal_trigger_id_residue(),
-        "identities an event copies from an input or its row and no step compares, beyond the \
-         pinned literal-id residue of non-refusal binding scenarios; binding refusal witnesses \
-         keep none (story:a-refusal-witness-compares-its-trigger-identities)"
-    );
+    (checked, missed)
 }
 
 /// The misses the sweep keeps, outside story:a-refusal-witness-compares-its-trigger-identities:
