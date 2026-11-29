@@ -285,11 +285,6 @@ slow-timeout = { period = "151s", terminate-after = 1 }
 filter = "binary_id(ess-conformance::adversary_mutate_pass2) & test(=a_mutant_whose_only_excluded_scenario_is_unchanged_from_the_baseline_survives)"
 slow-timeout = { period = "79s", terminate-after = 1 }
 
-# 78.567 s on CI, run 45970627096 (over 60 s in 7 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_one_row_pass2) & test(=adv2_one_row_no_repository_model_loses_a_one_row_snapshot)"
-slow-timeout = { period = "95s", terminate-after = 1 }
-
 # 223.028 s on CI, run 45967957305 (over 60 s in 14 of 14 runs)
 [[profile.ci.overrides]]
 filter = "binary_id(ess-conformance::adversary_u22_pass2) & test(=every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario)"
