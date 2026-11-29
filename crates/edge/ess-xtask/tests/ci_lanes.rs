@@ -6716,6 +6716,36 @@ fn run_test_step(limit: &str, command: &[&str]) -> (Option<i32>, String, String,
     )
 }
 
+/// A release preparation sets a `FORMAT_HISTORY` release in `ess-domain`'s `src/`, a source the
+/// synthesis sources stamp digests, and nothing else in the release path says the stamp moved: pull
+/// request 857 passed `release verify` and went red on the test shards. `task release-check` runs
+/// the stamp test, as a test step, so a release commit with a stale stamp fails on the local gate.
+#[test]
+fn the_release_check_runs_the_synthesis_sources_stamp_test() {
+    let taskfile = yaml("Taskfile.yml");
+    let lines = shell_commands(&taskfile, "release-check");
+    let build = "cargo test --package ess-conformance --locked --test synthesis_suite_bytes_table";
+    let run = "cargo nextest run --package ess-conformance --locked --profile ci --no-fail-fast --test synthesis_suite_bytes_table";
+    assert!(
+        lines.iter().any(|line| line.contains("release-check")
+            && within_test_step(line, "release-check")
+                == format!("{run} the_synthesis_sources_digest_matches_the_committed_stamp")),
+        "`release-check` does not run the stamp test as its test step: {lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line == &format!("{build} --no-run")),
+        "`release-check` compiles the stamp test outside its test step: {lines:?}"
+    );
+    assert!(
+        direct_subtasks(&taskfile, "ci-lint")
+            .iter()
+            .any(|step| step == "release-check"),
+        "`ci-lint` does not run `release-check`"
+    );
+}
+
 #[test]
 fn every_test_running_step_of_the_gate_runs_under_its_step_limit() {
     let taskfile = yaml("Taskfile.yml");

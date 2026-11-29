@@ -466,6 +466,17 @@ cargo update --manifest-path fuzz/Cargo.toml --offline --workspace
 Same shape as the schema projection above: a bump leaves a derived artifact behind, nothing
 downstream complains, and one task in the gate is the only thing that knows.
 
+A release preparation also moves the synthesis sources stamp when it edits a source file of a
+synthesis crate. The stamp (`crates/verify/ess-conformance/tests/fixtures/synthesis-sources.digest`)
+digests every file under `src/` of those crates and every model; manifests and lock files are not
+in it, so the version bump alone leaves it. Setting a `FORMAT_HISTORY` row's `release` in
+`crates/specify/ess-domain/src/system.rs` does move it: pull request 857 (0.99.18) passed
+`cargo xtask release verify` and went red on two test shards at
+`the_synthesis_sources_digest_matches_the_committed_stamp`. `task release-check` now runs that test
+as the test step `release-check`, so a release commit with a stale stamp fails on the local gate.
+Rewrite the stamp only through the test's write mode (`SYNTHESIS_SOURCES_STAMP_WRITE`, see its doc
+comment), never by hand.
+
 **A new `ValidationCode` or diagnostic moves pins outside the crate that declares it.** Run
 `task test-xtask` and `cargo test -p ess-compiler --test typed_diagnostics` before pushing such a
 change, even when no file under `ess-xtask` or `ess-compiler` changed.
