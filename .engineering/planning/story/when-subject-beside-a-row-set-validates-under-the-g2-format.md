@@ -33,7 +33,7 @@ scope:
   path: docs/design/language-grids.md
 - confidence: inferred
   path: website/docs/reference/predicates.md
-revision: 16
+revision: 18
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:49:15Z", actor: "human:timo", revision: 12, decided_on: {"recorded":{"review_outcome":2}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:49:19Z", actor: "human:timo", revision: 13, decided_on: {"recorded":{"review_outcome":2}}}
@@ -224,3 +224,19 @@ github:beyond10x/ess#642, github:beyond10x/ess#564
 ## A second consumer, 2026-11-28
 
 A second consumer reported this on 2026-11-28, on 0.99.2, and 0.99.9 refuses it the same way: a command that guards its subject with `when_subject:` and selects a row set with `when_related: {entity, where, …}` is refused `ESS-COMMAND-009` ("selects on a row set … and on a `when_subject` guard; one command reads one kind of related row in this cut"). A specification of reusable building blocks hit it on one command of its file tools. Nothing in the story changes; the second consumer is a reason to keep its order.
+
+## A third consumer, 2026-11-29: the pair on one command, still refused on 0.99.19
+
+A further downstream, public (a library of reusable specification blocks; probes on 0.99.14, confirmed again on the released 0.99.19 on 2026-11-29): the pair on one command is still refused at `ess/37` and at `ess/38`, the newest format of 0.99.19. A command that guards its subject with `when_subject: {predicate: organization_id != caller.organization_id}` and selects a grant row set with `when_related: {entity, where, exists: false}`:
+
+```text
+. was refused:
+  - [unsupported_construct] command.probe.acl.Relabel.outcomes: `probe.acl.Relabel` selects on a row set (`when_related: {entity, where, …}`) and on a `when_subject` guard; one command reads one kind of related row in this cut (hint: guard the command on the row set alone, or move the other guard to a command of its own)
+  - error[ESS-COMMAND-009]: `probe.acl.Relabel` selects on a row set (`when_related: {entity, where, …}`) and on a `when_subject` guard; one command reads one kind of related row in this cut
+```
+
+The subject guard alone validates, and the row set that reads the caller is refused for its own reason, in `story:caller-attributes-are-readable-in-a-when-related-predicate`. The reporter's full rule ("own organization, and a grant of this caller") needs both stories. This is the third consumer of the pair; the story is active and not built, and 0.99.19 refuses it. Nothing in the story changes; the order the subject guard is declared in is the requester's (subject first), the order the story's precedence rule accepts.
+
+## Owed lines
+
+Owed to the requesting downstream (report of 2026-11-29): the id of this story is owed to the requester; not sent (session not messaged). The release line follows when the story ships; no release carries it.
