@@ -47,7 +47,7 @@ scope:
   path: docs/design/omitted-or-null-presence.md
 - confidence: inferred
   path: website/docs/reference/entity-runtime-lowering.md
-revision: 16
+revision: 19
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:39:53Z", actor: "human:timo", revision: 14, decided_on: {"recorded":{"review_outcome":2,"verification":1}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:39:54Z", actor: "human:timo", revision: 15, decided_on: {"recorded":{"review_outcome":2,"verification":1}}}
@@ -193,6 +193,32 @@ every `sets:` writing an existing row. The work is split by target.
   already spells a not-required nullable member apart from a missing one, so it reads neither
   construct and has no interim refusal.
 
+**PK-D1: how a keep-on-missing copy is held and taught, from the second request (2026-11-29).**
+
+- A (recommended): this story's acceptance gains two rows. Synthesis sends, for each keep-on-missing copy (`missing: unchanged` once built, and today's `{expr: "coalesce(input.<f>, subject.<f>)"}` over an input read nowhere else), one run with the input left out against a stored row holding a value, and requires the stored value unchanged afterwards, so a target that clears on missing fails. The guide `website/docs/guides/specify/values-and-views.md` gains a short section "Keep a stored value when an input is left out" with the `coalesce` form, what it does with `null`, and the pointer to `missing: unchanged` once it ships. Costs one more synthesized scenario per such copy, written with the interpreter's and the runners' existing steps (no suite format moves), and a page section.
+- B: the guide section only; the suite keeps not holding the keep until `missing: unchanged` ships. Costs nothing now and leaves a target that clears on missing green.
+- C: change nothing; the requester keeps an authored scenario. Costs every adopter the same discovery.
+
+Recommended A. The idiom is the answer for keep-on-missing today (item 2 above), and an answer the suite cannot hold is the figure moving out of the specification that question 3 of the skill warns about.
+
 ## Source
 
 github:beyond10x/ess#678
+
+## Second request, 2026-11-29
+
+A second requester (a component written against 0.99.9, 2026-11-29) asks that an update command can "keep the stored value for an omitted input field", because its existing API keeps omitted fields and an update command here must replace every field. Assessed with `.agents/skills/assessing-external-requests/SKILL.md`. Every output below is ess 0.99.22 and 0.99.9 on a neutral model: an entity `Note` with three fields (`title`, `summary`, `color`), an `OpenNote` creator and an `EditNote` command with `updates:`, one input per field.
+
+1. **Did the ADR ship?** No. `architecture-decision-record:a-missing-input-keeps-and-null-clears` (accepted 2026-10-23, target 0.70.0) did not land in 0.70.0; only its wire half did (`presence: omitted_or_null`, `ess/31`, 0.69.0). On 0.99.22 `sets: {summary: {input: summary, missing: unchanged}}` is refused `ESS-COMMAND-002` (`type_mismatch`): "`summary` is `Optional<String>`, and a nested mapping fills a struct's fields". `when: "sent(summary)"` is refused `ESS-SPEC-012`: "cannot parse predicate "sent(summary)": ... contains disallowed character '('". Both are the same on 0.99.9 (at `ess/37`). Neither word appears in `website/docs/` or `docs/design/` except as the future construct of this story (`docs/design/omitted-or-null-presence.md`). `ess specify formats` on 0.99.22 lists no format that adds either; `ess/38` (0.99.18) is the newest.
+2. **Keep on missing is expressible today, and the suite runs it.** Form: `sets: {summary: {expr: "coalesce(input.summary, subject.summary)"}}` on an `updates:` outcome, the input `Optional<String>`, the stored field `String` or `Optional<String>`. First format `ess/27` (0.63.0: below it, refused `unsupported_format_version` naming `ess/27`, checked on 0.99.22 with `format: ess/26`; at `ess/27` valid). Checked on a model with required stored fields and optional inputs:
+   - `ess specify validate`: valid, on 0.99.22 and on 0.99.9 (`ess/37`).
+   - `ess verify conform synthesize`: 3 scenarios, 0 refusals, on both.
+   - `ess verify conform run --target interpreted --report-format 2` with one authored scenario (open a note with all three fields, edit sending only `title`, edit sending only `color`, then the view row holds the new `title`, the old `summary` and the new `color`): 4 of 4 passed on both. The same authored scenario on the plain copy `summary: input.summary` fails: the view row carries `summary = null`, `color = null`.
+3. **What the idiom does not do.** `null` and a missing member are one absent value for `coalesce`, so `{"summary": null}` keeps the stored value too; no spelling clears a field on `null` and keeps it on missing (the ADR's three-valued input, this story). An authored scenario sending `summary: null` expects the clear and fails on the idiom, and on the plain copy it fails on the other field (the plain copy clears the field it leaves out). Generated code keeps the command an obligation named by the expression, written by hand: measured for Rust (`ess generate synthesize --target rust` on the model: 11 generated, 1 obligation), stated for Go and Entity Runtime lowering by the guide (`website/docs/guides/specify/values-and-views.md`, "From ess/27: a computed value").
+4. **No synthesized witness of the keep.** The synthesized suite of the model is the same 3 scenarios with the idiom as with the plain copy, and both pass: the branch under test sends every copied optional present (`docs/design/unread-optional-inputs.md`), so no scenario sends an update with an input left out. A target that clears on missing passes the suite; only an authored scenario holds the keep. This is the one new gap the second request shows, and it is the same gap this story closes for `missing: unchanged`: a keep-on-missing copy of either spelling needs a run with the input left out and the stored value read back.
+5. **The guide names no idiom.** `website/docs/guides/specify/values-and-views.md` documents `coalesce(a, b)` over a command's own values and says nothing of keeping a stored value; a requester has to find `subject.<field>` inside `{expr:}` by trying. Item 3 of the first fit review above recorded the idiom as "gets row 1" only; for a requester that needs rows 1 and 3 (keep on missing, set on a value) it is the answer.
+6. **Class and decision.** The keep half: convenience, answered with the idiom (question 3 of the skill: the idiom keeps the checked figure inside the specification, since the stored field and the view read are in the model; it lacks a synthesized witness, item 4). The clear half: the gap this story already holds, unchanged by the request. Decision: no change to the story's design (accept, redesigned, stands). The request adds PK-D1.
+
+## Owed lines
+
+Owed to the requester of partial update (2026-11-29, a component written against 0.99.9): the id is owed to the requester, `story:an-input-keeps-missing-and-null-apart` (active; `missing: unchanged` and `sent()` not built, target `ess/38`), with the answer: keeping a stored value for an omitted input is possible today as `sets: {<field>: {expr: "coalesce(input.<field>, subject.<field>)"}}` on an `updates:` outcome, from `ess/27` (0.63.0), valid, synthesized and run by the interpreter on 0.99.9 and 0.99.22; it keeps on `null` as well, and the synthesized suite does not hold the keep (an authored scenario does). Not sent from the store.

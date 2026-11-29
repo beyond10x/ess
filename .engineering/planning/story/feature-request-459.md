@@ -49,7 +49,7 @@ scope:
   path: docs/design/set-effects-over-filtered-instances.md
 - confidence: cited
   path: website/docs/guides/specify/selection-effects.md
-revision: 14
+revision: 16
 transitions:
 - {from: "draft", to: "proposed", at: "2026-10-05T23:52:42Z", actor: "human:timo", revision: 12, decided_on: {"recorded":{"review_outcome":5}}}
 - {from: "proposed", to: "active", at: "2026-10-05T23:52:43Z", actor: "human:timo", revision: 13, decided_on: {"recorded":{"review_outcome":5}}}
@@ -105,3 +105,7 @@ accept, redesigned — from `ess/23`, an `affects:` entry may declare `each: {in
 - crates/verify/ess-conformance/tests/interpreted_set_effects.rs  cited — interpreter cases
 - docs/design/set-effects-over-filtered-instances.md  cited — new `## One row per element of an input list (ess/23, beyond10x/ess#459)` after #452's section, before `## Targets`
 - website/docs/guides/specify/selection-effects.md  cited — new section `## Write one record per element of an input list`, after #452's sections
+
+## Follow-up, 2026-11-29
+
+The follow-up this section's design page labels ("admitting `each:` as an outcome's own set subject is a labelled follow-up, not this cut"), an outcome with no subject of its own that writes one row per list element, is `story:a-command-with-no-subject-of-its-own-writes-one-row-per-element-of-an-input-list` (draft, 2026-11-29, a downstream requester's file-import need; decisions BC-D1 to BC-D3). A defect found beside it, a synthesized refusal scenario of an `each:` command reading the written rows absent after an accepting run, is `story:a-refusal-scenario-of-a-command-writing-one-row-per-list-element-reads-the-rows-absent-after-a-run-that-accepted-them` (draft).
