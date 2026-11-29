@@ -2,9 +2,13 @@
 
 ## [Unreleased]
 
+## [0.99.23] — 2026-11-29
+
 ### Fixed
 
 - `ess verify conform synthesize` answers a creator search the row-set count search asked before under the same arguments from memory, and stops trying count vectors that give rows to a selector another refusal of the branch needs empty once one has failed: a command with several row-set refusals whose filters test that a related row does not exist took time that grew with each such refusal (twice as long per refusal), and every suite keeps its bytes.
+
+Language: 0 general, 0 one-to-one, 0 part (general share 0%; cumulative 17%).
 
 ## [0.99.22] — 2026-11-29
 
