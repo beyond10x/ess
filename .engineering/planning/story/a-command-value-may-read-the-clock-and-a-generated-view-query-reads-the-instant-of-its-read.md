@@ -13,7 +13,7 @@ relations:
 - informed_by: story:synthesis-reads-a-view-whose-filter-orders-a-minted-timestamp-against-now-by-observing-the-minted-value-and
 - informed_by: story:a-suite-fixes-the-targets-clock
 - informed_by: story:served-store-and-entry
-revision: 2
+revision: 3
 ---
 ## Need
 
@@ -114,3 +114,14 @@ Reading against this story, which is the place the report belongs: TC-D1 A gives
 Acceptance gains: a level step over a command that stores `now` or `now + <duration>` itself, with no `Timestamp` input, validates and runs on the interpreted target; the instant is the one the step's decision reads, taken from the scenario's clock (`story:a-suite-fixes-the-targets-clock`), so the same scenario gives the same instant on every run.
 
 Not decided here: whether a step may fill a `Timestamp` input with the clock's instant (an input source for steps). That is a different construct from TC-D1's value, it would apply to the time step as well, and it waits for a second requester to ask; the idiom above answers this one.
+
+## Requester input: a second block needs the value, 2026-11-29
+
+The same downstream (2026-11-29, ess 0.99.18) reports a second block of its specification that needs a clock value: a command that stores the instant it is handled, or an instant counted from it, as the first block above does. Two blocks of one model now carry the need, so more than one command of one specification would write `now` the day TC-D1 A lands (acceptance 1).
+
+What it adds, and what it does not:
+
+- It is evidence for TC-D1 A, and for the reach of acceptance 1: `{expr: "now + <duration>"}` in `sets:` and in an event's and an error's `payload:`, in every command of a model, not in one.
+- It is the same downstream, so it is not the second adopter the section above waits for before a step input source is decided; that part stays undecided.
+- The idiom of that section (a stamp the caller sends, a view that orders it against `now`) stays the only way today. Its second half does not run on the interpreted target where a level step reads the view: see the section "Reported: the clock of a step, 2026-11-29" of `story:a-component-declares-level-and-time-steps-that-validate-checks-and-the-interpreter-runs`.
+- A second position of the `now` column reached from the same model is the selection filter of a set effect, which has its own draft: `story:a-set-effect-s-filter-may-order-a-field-against-now-the-instant-of-its-decision`.

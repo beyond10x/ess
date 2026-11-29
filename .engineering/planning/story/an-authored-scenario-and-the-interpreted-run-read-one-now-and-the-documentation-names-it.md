@@ -13,7 +13,7 @@ relations:
 - serves: vision:O2
 - decomposes: epic:adopter-gaps-verdicts
 - informed_by: story:a-suite-fixes-the-targets-clock
-revision: 3
+revision: 4
 ---
 ## Outcome
 
@@ -140,3 +140,13 @@ Each case runs in 60 s or less.
 ## Owed lines
 
 Owed to the downstream that reported the clock contradiction first: the version that carries the fix. Not sent: that session was stopped on 2026-11-28 22:21 CET and a message restarts a stopped session. The story is a draft and no release carries the fix, so there is no version to send; the state of the story went to the session on 2026-11-29 06:14 CET, when it was allowed to run again, with the 0.99.17 line.
+
+## Requester input: a time step in an authored scenario, 2026-11-29
+
+A downstream (2026-11-29, ess 0.99.18, rechecked on 0.99.19) adds evidence for DC-D1 from the other side: a component's time step never runs inside an authored scenario, because the interpreter counts its periods on the runner's clock and every act is decided on the clock of its step, not on the act's `at:`. Reproduced on a neutral model: two acts with `at:` values five minutes apart, a time step every 60 seconds, and the step's effect not there afterwards. The full report is the section "Reported: the clock of a step, 2026-11-29" of `story:a-component-declares-level-and-time-steps-that-validate-checks-and-the-interpreter-runs`, which carries the decision ST-D3.
+
+What it changes here:
+
+- DC-D1 A (one fixed instant at every check and run) leaves every act of a scenario on one instant, so a time step can never see a period pass in an authored scenario. DC-D1 B (`now` is the act's `at:` and advances) is the reading a time step needs. The choice is now between a fixed `now` and the need the steps story records, and ST-D3 A is decided with this one.
+- The cost of B named above (a changed verdict for an authored scenario that relies on the fixed instant, and a suite version) stands. The report adds a cost of A: authored scenarios cannot exercise a model's time steps on the interpreted target.
+- Acceptance row 5 (the runner's other default start, `AdvancingClock`'s 2023 instant) is the same split seen from the step: the time step reads the instant of the step's wall reading, whichever of the instants that is.

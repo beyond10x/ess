@@ -13,7 +13,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:periodic-binding-trigger-contract
 - informed_by: story:system-issued-command-is-awaited-not-driven
-revision: 11
+revision: 12
 ---
 ## Need
 
@@ -152,3 +152,27 @@ A downstream (2026-11-29, ess 0.99.18) states that the stop at `STEP_ROUNDS` lis
 That contradicts the page this story owns: `docs/design/component-steps.md`, "The interpreter", item 3, says the answer names "the bound and the views that still answer rows". It is a defect of the message, not a design question: no decision is needed, and the fix is in the interpreter's step loop (`crates/verify/ess-conformance/src/interpret/`), where `run_level_steps` builds the list from every level step's view (`names`, after the loop) and keeps no record of which views answered a row in the last round.
 
 Acceptance: a test in `crates/verify/ess-conformance/tests/` runs the model above and holds the message: it names `PendingJobs` and not `LeasedJobs`; a second case where both views answer rows names both; both under 60 s. It shares the model with the test of ST-D1 A and ST-D2 A and builds on the same file.
+
+## Reported: the clock of a step, 2026-11-29
+
+A downstream (2026-11-29, ess 0.99.18, rechecked on 0.99.19) reports that a time step never fires inside a scenario. Reproduced on 0.99.19 on a neutral model, and a second finding beside it.
+
+**The time step reads the runner's clock, not the scenario's `at:`.** The model: a job entity with a `size`, a command `Submit`, a command `Sweep` with no input that moves every waiting job (`instances: {where: size >= 0}`), a view of the expired jobs, and a component with `{form: time, command: Sweep, actor, every: PT60S}`. One authored scenario sends `Submit` at `at: 2026-01-05T09:00:00Z`, sends `Submit` again at `at: 2026-01-05T09:05:00Z`, and asserts that the view of expired jobs holds the first job. `ess verify conform run --target interpreted` passes both acts and fails the view: "the view holds no rows". Five minutes of `at:` passed and no period of the step ran.
+
+Where it comes from (origin/main `606d0f6a06`): `run_time_steps` in `crates/verify/ess-conformance/src/interpret/steps.rs` counts whole periods between the instant of the scenario's first command decision (`step_origin`) and the instant of the current one, both read from the target's command clock. `ess verify conform run --target interpreted` hands the target the runner's command clock, the one wall reading the runner takes for each step (`crates/verify/ess-conformance/src/runner/step_instant.rs`, `interpret.rs` "Where the current time comes from"), and the acts' `at:` values are not what it reads. Between two acts the elapsed time is the runner's own, never a period. The decision D3 above says a time step runs "once per elapsed period of the scenario's clock (`story:elapsed-time-claims`), not on wall time", and `docs/design/component-steps.md` says "the scenario's clock" without saying what the scenario's clock is: an authored scenario has no other clock than its `at:` values, so in an authored scenario the interpreter runs no time step at all. The suite's own tests of a time step hand the target a clock they advance, so the step is tested and the path a scenario takes is not.
+
+This is the question the story `story:an-authored-scenario-and-the-interpreted-run-read-one-now-and-the-documentation-names-it` decides in its DC-D1 (what `now` is in an authored scenario): its recommended A, one fixed instant for every check and run, leaves every act on one instant, so elapsed time is zero for a time step by construction; B, `now` is the act's `at:` and advances with the scenario, is the reading a time step needs.
+
+Decisions, open, lettered:
+
+- **ST-D3, the clock a time step counts.**
+  - A (recommended): the act's `at:` is the scenario's instant, for a `now` guard and for the time step's period count alike (DC-D1 B of the story above); a time step runs once for each whole period between the first act and an act, and the page says so. Costs a changed verdict for an authored scenario that relied on the fixed instant (DC-D1's own cost), and decides DC-D1 with this one.
+  - B: keep DC-D1 A's fixed `now` and count a second measure for time steps, the difference of the acts' `at:`. Costs two readings of time in one scenario.
+  - C: document that a time step does not run in an authored scenario, and that the generated suites hold it with a clock the suite advances. Fails closed; leaves the time step unchecked where an author writes a scenario.
+- Recommended: A, decided with DC-D1. Not architecture; taken on default if unanswered.
+
+Acceptance for A: a test in `crates/verify/ess-conformance/tests/` runs the model above and passes the view claim, with a second case whose acts are less than a period apart and asserts the sweep did not run; both under 60 s. `docs/design/component-steps.md` names the clock.
+
+**A level step reads its view with no clock.** The same model with a level step over a view whose `filter:` orders a field against `now` (`due_at <= now`, admitted from `ess/30`) and a command that moves the row it is given: the first `Submit` of an authored scenario ends as unsupported, "cannot expose interpreted view: the model does not determine a complete typed view observation". The same model without the `now` conjunct passes. `run_level_steps` in the same file reads each level view through `views::query(…, None)`, and `views.rs` reads a filter over `now` as Unknown, so unsupported, "without one" (its own comment). The page says a step's command reads the clock once (`component-steps.md`, "A step's command is a decision like any other"); the view read that selects its rows does not read one. It is a defect of the interpreter, not a design question: the read takes the instant of the command decision that started the round, the one instant that decision read.
+
+Acceptance: a test in `crates/verify/ess-conformance/tests/` runs a level step over a view filtered `due_at <= now`, with one row on each side of the instant and holds that only the due row is sent to the command; under 60 s. It matters beyond this page: it is the second half of the idiom (a stamp, a view ordered against `now`, a level step) that `story:a-command-value-may-read-the-clock-and-a-generated-view-query-reads-the-instant-of-its-read` and `story:a-set-effect-s-filter-may-order-a-field-against-now-the-instant-of-its-decision` name as the way to a sweep today.
