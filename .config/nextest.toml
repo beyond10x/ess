@@ -230,36 +230,6 @@ slow-timeout = { period = "94s", terminate-after = 1 }
 filter = "binary_id(ess-cli::known_failures_cli) & test(=mutation_audit_of_a_generated_go_runner_under_a_bound_declaration)"
 slow-timeout = { period = "72s", terminate-after = 1 }
 
-# 52.199 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_ess_issues_2_u9) & test(=accepting_pairs_over_the_enum_stand_in_decide_soundly)"
-slow-timeout = { period = "63s", terminate-after = 1 }
-
-# 52.378 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_ess_issues_2_u9) & test(=guards_differing_only_by_the_answer_stay_scored)"
-slow-timeout = { period = "63s", terminate-after = 1 }
-
-# 54.919 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_ess_issues_2_u9) & test(=not_and_defined_decide_soundly)"
-slow-timeout = { period = "66s", terminate-after = 1 }
-
-# 223.028 s on CI, run 45967957305 (over 60 s in 14 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_u22_pass2) & test(=every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario)"
-slow-timeout = { period = "268s", terminate-after = 1 }
-
-# 366.416 s on CI, run 45970627096 (over 60 s in 14 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_u22_pass3) & test(=every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario)"
-slow-timeout = { period = "440s", terminate-after = 1 }
-
-# 146.422 s on CI, run 45967957305 (over 60 s in 14 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_u22_pass3) & test(=guards_sharing_an_enum_have_their_scenarios_at_sixteen_variants_and_name_the_bound_at_seventeen)"
-slow-timeout = { period = "176s", terminate-after = 1 }
-
 # 74.953 s on CI, run 45800459549 (over 60 s in 1 of 14 runs)
 [[profile.ci.overrides]]
 filter = "binary_id(ess-conformance::adversary_w3_389_s2_pass1) & test(=adversary_player_and_rust_agree_a_1025_source_manifest_is_a_resource_limit)"
@@ -415,11 +385,6 @@ slow-timeout = { period = "87s", terminate-after = 1 }
 filter = "binary_id(ess-synth::view_params_served) & test(=a_request_head_past_the_shared_bound_is_a_431_from_both_servers)"
 slow-timeout = { period = "71s", terminate-after = 1 }
 
-# 51.779 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-ui-test::adversary_pass2) & test(=a_move_of_exactly_the_limit_is_played)"
-slow-timeout = { period = "63s", terminate-after = 1 }
-
 # The slow lane is held to the same 60 s, with its own exceptions from 12 runs of its job.
 [profile.slow]
 slow-timeout = { period = "60s", terminate-after = 1 }
@@ -437,16 +402,6 @@ slow-timeout = { period = "216s", terminate-after = 1 }
 [[profile.slow.overrides]]
 filter = "binary_id(ess-conformance::adversary_u22_pass1) & test(=a_refusal_the_step_bound_cut_short_names_the_bound)"
 slow-timeout = { period = "99s", terminate-after = 1 }
-
-# 311.835 s on CI, run 45970627096 (over 60 s in 12 of 12 runs)
-[[profile.slow.overrides]]
-filter = "binary_id(ess-conformance::adversary_u22_pass1) & test(=every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario)"
-slow-timeout = { period = "375s", terminate-after = 1 }
-
-# 189.114 s on CI, run 45970627096 (over 60 s in 12 of 12 runs)
-[[profile.slow.overrides]]
-filter = "binary_id(ess-conformance::adversary_u22_pass1) & test(=every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario)"
-slow-timeout = { period = "227s", terminate-after = 1 }
 
 # 159.464 s on CI, run 45970627096 (over 60 s in 12 of 12 runs)
 [[profile.slow.overrides]]

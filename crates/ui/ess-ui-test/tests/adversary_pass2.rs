@@ -306,10 +306,16 @@ fn a_move_the_terminal_refuses_is_not_a_plain_step_in_the_browser() {
     );
 }
 
-/// At exactly the limit the move is allowed: 10000 cycles of the 18s `ticket_chat` loop.
+/// At exactly the limit the move is allowed: 10000 cycles of the 18s `ticket_chat` loop. The
+/// other channels' looping scripts are replaced by empty ones: the limit is counted per script,
+/// they stay under it, and playing them as well cost two thirds of this case's time (37.8 s).
 #[test]
 fn a_move_of_exactly_the_limit_is_played() {
-    let outcome = run(&test("", &["open: overview", "advance: 180000s"]));
+    let fixtures = "  fixtures:\n    scripts:\n\
+         \x20     activity: {events: []}\n\
+         \x20     metrics: {events: []}\n\
+         \x20     tickets: {events: []}\n";
+    let outcome = run(&test(fixtures, &["open: overview", "advance: 180000s"]));
     assert_eq!(outcome.status, Status::Passed, "{outcome:?}");
 }
 
