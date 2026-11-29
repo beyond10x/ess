@@ -5797,6 +5797,7 @@ fn creation_inputs(
 /// first witness writing entries there is offered ([`writing_collection`]), and a candidate the
 /// branch's own input guards refuse is grounded against them before it is dropped
 /// ([`grounded_creation`], beyond10x/ess#734).
+#[allow(clippy::too_many_lines)] // Each candidate: the owner-aware `created`, then steered.
 fn make_creations(
     ir: &EssIr,
     entity: &EntityHandle,
@@ -5877,15 +5878,31 @@ fn make_creations(
             grounded_creation(ir, creator, &input, distinction)
         };
         if let Some(input) = input {
-            let made = steered_creation(
+            let made = created(
                 ir,
                 entity,
                 creator,
                 actors,
                 distinction,
-                (arranging, under),
-                &input,
+                arranging,
+                Some(&input),
             );
+            let made = made.ok().or_else(|| {
+                under
+                    .is_none()
+                    .then(|| {
+                        steered_creation(
+                            ir,
+                            entity,
+                            creator,
+                            actors,
+                            distinction,
+                            arranging,
+                            &input,
+                        )
+                    })
+                    .flatten()
+            });
             if let Some(arrangement) = made {
                 out.push(arrangement);
             }
@@ -5910,38 +5927,25 @@ fn make_creations(
     Ok(out)
 }
 
-/// The row a creating branch leaves for `input`, chosen toward the hints: [`created`]'s, or where
-/// it could not send it and the search is not under another, the related row searched toward the
-/// values `input` holds ([`super::related_guard::drive_toward`]), as the existence family's
-/// creation is steered.
+/// The row a creating branch guarded by a related row leaves for `input`, chosen toward the hints,
+/// where [`created`] could not send it: the related row searched toward the values `input` holds
+/// ([`super::related_guard::drive_toward`]), as the existence family's creation is steered.
 ///
 /// [`created`] arranges a related row of its own and sends `input` against it, so a guard comparing
 /// that row with two or more input fields (`any: [kind != input.kind, scope != input.scope]`) takes
 /// the send wherever the row's creator cannot be steered to every compared value at once, and every
 /// row chosen toward the hints was dropped: only the plain row stayed, and a stored-field branch it
-/// does not select was refused (ESS-SYNTH-003). `None` where [`created`] fails and the entity has
-/// an owner, the branch reads no related row through its input, or the steered search fails too.
+/// does not select was refused (ESS-SYNTH-003). `None` where the entity has an owner, the branch
+/// reads no related row through its input, or the steered search fails too.
 fn steered_creation(
     ir: &EssIr,
     entity: &EntityHandle,
     creator: &Driver<'_>,
     actors: &BTreeMap<QualifiedName, ActorRef>,
     distinction: Distinction,
-    (arranging, under): (&[&EntityHandle], Under<'_>),
+    arranging: &[&EntityHandle],
     input: &BTreeMap<String, Node>,
 ) -> Option<Arrangement> {
-    let made = created(
-        ir,
-        entity,
-        creator,
-        actors,
-        distinction,
-        arranging,
-        Some(input),
-    );
-    if made.is_ok() || under.is_some() {
-        return made.ok();
-    }
     if ir.owner_of(entity).is_some()
         || !super::related_guard::routes(creator.command, creator.outcome)
     {
