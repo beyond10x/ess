@@ -5891,7 +5891,9 @@ fn make_creations(
     if let (1, Some(cause)) = (out.len(), left_out) {
         return Err(cause);
     }
-    if under.is_none() && !super::related_guard::routes(creator.command, creator.outcome) {
+    // A creator guarded by a related row copies from it too: the row is arranged first and the
+    // related-row search decides the guards on it ([`copied_creations`]).
+    if under.is_none() {
         out.extend(copied_creations(
             ir,
             entity,
@@ -6121,6 +6123,7 @@ fn copied_creations(
         .flat_map(Predicate::fact_paths)
         .map(|path| path.namespace().to_owned())
         .collect();
+    let guarded = super::related_guard::routes(creator.command, creator.outcome);
     let mut out = Vec::new();
     for (via, (related, copies)) in copies_by_input(creator.outcome) {
         if !copies.iter().any(|(target, _)| read.contains(*target))
@@ -6165,10 +6168,27 @@ fn copied_creations(
                 distinction,
                 owner.as_ref(),
                 |bound, _| {
-                    let input = super::reach(ir, creator.command, creator.outcome, distinction)?;
                     let mut bound = bound.clone();
                     bound.insert(via.to_owned(), row.instance.clone());
-                    let mut invocation = invoke_with(ir, creator, None, actors, &bound, &input);
+                    // A creator guarded by the row it copies from is sent only with an input on
+                    // which that row, as arranged, selects the creating branch.
+                    let mut invocation = if guarded {
+                        let _held = holding(ir, related, &row);
+                        super::related_guard::drive(
+                            ir,
+                            creator,
+                            None,
+                            actors,
+                            distinction,
+                            (&bound, &[]),
+                            None,
+                            &chain,
+                        )?
+                    } else {
+                        let input =
+                            super::reach(ir, creator.command, creator.outcome, distinction)?;
+                        invoke_with(ir, creator, None, actors, &bound, &input)
+                    };
                     let mut steps = row.steps.clone();
                     steps.append(&mut invocation.steps);
                     invocation.steps = steps.into();
@@ -6929,6 +6949,31 @@ pub(super) fn held(
                 std::ptr::eq(held.model, ir)
                     && held.entity == *entity
                     && held.row.instance == *instance
+            })
+            .map(|held| held.row.clone())
+    })
+}
+
+/// The innermost held row ([`holding`]) of `entity` created under the literal identity `value`
+/// ([`super::related_guard::created_identity`]); `None` where none is, or the identity was minted.
+pub(super) fn held_identified(
+    ir: &EssIr,
+    entity: &EntityHandle,
+    value: &Node,
+) -> Option<Arrangement> {
+    HELD.with(|held| {
+        held.borrow()
+            .iter()
+            .rev()
+            .find(|held| {
+                std::ptr::eq(held.model, ir)
+                    && held.entity == *entity
+                    && super::related_guard::created_identity(
+                        ir,
+                        &held.row.steps,
+                        &held.row.instance,
+                    )
+                    .is_some_and(|identity| identity == *value)
             })
             .map(|held| held.row.clone())
     })

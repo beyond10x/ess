@@ -2892,12 +2892,18 @@ pub(super) fn drive(
     });
     // A related row bound to the row a search is advancing — the incident a review is filed under,
     // while the incident is arranged — is decided on that row as the steps so far leave it
-    // (beyond10x/ess#553).
+    // (beyond10x/ess#553). A chosen input naming a held row by the identity it was created under
+    // reads that row too: the row beside the one an arrangement searches for, which a predicate
+    // compares with this row's field ([`beside_compared`]). It is sent as the literal identity the
+    // input holds, so the row this run creates holds that value where a comparison reads it.
     if !names_subject && !is_absent(driver.outcome) {
-        if let Some(row) = bound
-            .get(field)
-            .and_then(|named| subject_fact::held(ir, entity, named))
-        {
+        let row = match bound.get(field) {
+            Some(named) => subject_fact::held(ir, entity, named),
+            None => input
+                .and_then(|chosen| chosen.get(field))
+                .and_then(|value| subject_fact::held_identified(ir, entity, value)),
+        };
+        if let Some(row) = row {
             return on_held(
                 ir,
                 driver,
@@ -3657,6 +3663,13 @@ fn drive_several_strict(
             return Err(unarranged());
         }
         bound.insert(other.via.field().to_owned(), other.row.instance.clone());
+    }
+    // A predicate over the driven row comparing a field with the input naming a row beside
+    // (`region_id != input.region_id`) is decided here on an input the send then replaces with
+    // that row's identity: the run is left to the branch's own scenario, which steers the driven
+    // row toward the row beside ([`arranged_at_on`]).
+    if !beside_compared(ir, &projected, via.field(), &others, &BTreeMap::new()).is_empty() {
+        return Err(unarranged());
     }
     // ess/28: a branch over several rows at once is decided on the rows arranged beside.
     let projected = decided_beside(ir, &projected, driver.outcome, &others);
@@ -5681,6 +5694,11 @@ fn arranged_at_on(
                 }
             }
         }
+        // An input naming a row beside that a predicate over this row compares with a field of it
+        // (`region_id != input.region_id`) is sent holding the identity that row was created
+        // under, as the send names it, and this row is steered toward it: its creator, reading a
+        // row of that entity through the same value, names the row beside ([`drive`]).
+        fixed.extend(beside_compared(ir, command, field, others, &fixed));
         // The rows beside are held while the row is searched for: one filed under a row beside —
         // a machine added to the site the send names — is created by a run decided on that row as
         // it was arranged, and never arranges a second row under its name.
@@ -5870,6 +5888,68 @@ fn place_beside(ir: &EssIr, outcome: &ResolvedOutcome, setup: &mut Setup, others
             &other.row,
         );
     }
+}
+
+/// For each row of `others` whose input a predicate of `command` over the row `focus` names reads
+/// as `input.<field>`, the identity that row was created under, keyed by that field: a literal its
+/// creating step sent, never a minted one. A field `fixed` already decides is left out.
+fn beside_compared(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    focus: &str,
+    others: &[Beside<'_>],
+    fixed: &BTreeMap<String, Node>,
+) -> BTreeMap<String, Node> {
+    let over = predicates_over(command, focus);
+    others
+        .iter()
+        .filter(|other| {
+            !fixed.contains_key(other.via.field()) && reads_input_field(&over, other.via.field())
+        })
+        .filter_map(|other| {
+            let identity = created_identity(ir, &other.row.steps, &other.row.instance)?;
+            Some((other.via.field().to_owned(), identity))
+        })
+        .collect()
+}
+
+/// Whether one of `predicates` reads the input field `named` as `input.<named>`.
+fn reads_input_field(predicates: &[Predicate], named: &str) -> bool {
+    predicates.iter().any(|predicate| {
+        predicate.fact_paths().iter().any(|path| {
+            matches!(path.segments(), [root, field]
+                if root == ess_domain::command::subject_fact::INPUT_NAMESPACE && field == named)
+        })
+    })
+}
+
+/// `row` with each stored field that holds a captured instance settled as the literal identity
+/// that instance was created under, read off the row's own steps or `steps`
+/// ([`created_identity`]); `None` where no field changes, a minted identity among them.
+fn literal_instances(
+    ir: &EssIr,
+    row: &Arrangement,
+    steps: &[&[super::ScenarioStep]],
+) -> Option<Arrangement> {
+    let mut out: Option<Arrangement> = None;
+    for (field, held) in &row.settled {
+        let crate::scenario::ScenarioValue::Instance { instance } = &held.value else {
+            continue;
+        };
+        let identity = std::iter::once(row.steps.as_slice())
+            .chain(steps.iter().copied())
+            .find_map(|steps| created_identity(ir, steps, instance));
+        if let Some(identity) = identity {
+            out.get_or_insert_with(|| row.clone()).settled.insert(
+                field.clone(),
+                super::Determined {
+                    value: crate::scenario::ScenarioValue::literal(identity),
+                    type_ref: held.type_ref.clone(),
+                },
+            );
+        }
+    }
+    out
 }
 
 /// The steps creating the rows `others` names, ahead of everything else the scenario arranges.
@@ -7094,6 +7174,18 @@ fn with_row_where(
         if !admits(node) {
             return Ok(None);
         }
+        // A stored field holding a row the steps captured is decided on the identity that row
+        // was created under, which is what a comparison with the input reads.
+        let beside_steps: Vec<&[super::ScenarioStep]> = std::iter::once(known)
+            .chain(
+                around
+                    .map_or(&[][..], |around| around.rows)
+                    .iter()
+                    .map(|other| other.row.steps.as_slice()),
+            )
+            .collect();
+        let literal = literal_instances(ir, node, &beside_steps);
+        let node = literal.as_ref().unwrap_or(node);
         let picks = row_picks(ir, command, entity, node);
         // The input as it is sent: every field naming a row whose identity a guard reads holds
         // that row's identity — this row's, and each row's beside it (beyond10x/ess#693).

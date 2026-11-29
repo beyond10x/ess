@@ -1,4 +1,4 @@
-#	models=505	lines=692
+#	models=507	lines=694
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	components=1
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	definition=6994335e6a9e9266f5f0ce33a640350814ba12cce3c4ce7439fe61643a3a9cdb:5797
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	create	recorded
@@ -230,6 +230,7 @@ crates/verify/ess-conformance/tests/fixtures/component-scope.yaml	marks-2	REFUSE
 crates/verify/ess-conformance/tests/fixtures/component-scope.yaml	marks-3	REFUSED	c7976c663c63ae369f4d1c83aa71ae7b7bef7a4440225eadf93b0b3ebc393f9a:399
 crates/verify/ess-conformance/tests/fixtures/component-unrealised/system.yaml	ASSEMBLE
 crates/verify/ess-conformance/tests/fixtures/conditional-aggregate-measures.yaml	components=0
+crates/verify/ess-conformance/tests/fixtures/copied-field-guard-on-related-row.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/create-if-absent.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/create-or-update-beside-related-refusal.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/created-rows-kept.yaml	components=0
@@ -355,6 +356,7 @@ crates/verify/ess-conformance/tests/fixtures/refusal-pair-overlap.yaml	hold	demo
 crates/verify/ess-conformance/tests/fixtures/refusal-policy.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/register/register.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/related-copied-view-parameter.yaml	components=0
+crates/verify/ess-conformance/tests/fixtures/related-field-equals-input.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/related-guard-absent-input.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/related-guard-captured-struct.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/related-guard-checked-graph.yaml	components=0
