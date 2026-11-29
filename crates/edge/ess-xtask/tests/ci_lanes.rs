@@ -6398,7 +6398,10 @@ fn the_synthesis_decision_is_the_stamp_and_the_sweep_files_against_the_base() {
     for (path, contents) in [
         (STAMP, "first aa\nkeep\nkeep\nkeep\nlast aa\n"),
         (SWEEP, "sweep"),
-        ("crates/verify/ess-conformance/tests/other.rs", "other"),
+        (
+            "crates/verify/ess-conformance/tests/synthesis_suite_bytes_table.rs",
+            "other",
+        ),
         ("crates/verify/ess-conformance/src/synthesize.rs", "source"),
         ("docs/x.md", "docs"),
     ] {
@@ -6436,20 +6439,18 @@ fn the_synthesis_decision_is_the_stamp_and_the_sweep_files_against_the_base() {
         (
             "a file holding a sweep renamed away",
             Box::new(|| {
-                git(
-                    &origin,
-                    &[
-                        "mv",
-                        SWEEP,
-                        "crates/verify/ess-conformance/tests/renamed.rs",
-                    ],
-                );
+                git(&origin, &["mv", SWEEP, "docs/renamed.rs"]);
             }),
             "true",
         ),
         (
             "another conformance test",
-            Box::new(|| write("crates/verify/ess-conformance/tests/other.rs", "changed")),
+            Box::new(|| {
+                write(
+                    "crates/verify/ess-conformance/tests/synthesis_suite_bytes_table.rs",
+                    "changed",
+                );
+            }),
             "false",
         ),
         (

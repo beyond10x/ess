@@ -42,6 +42,8 @@ pub struct Marked {
 
 /// What `cargo xtask slow-list` prints.
 #[derive(Debug, clap::Args)]
+// Each bool is one command-line flag.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Args {
     /// Print the package names that hold a marked test, one per line.
     #[arg(long)]
