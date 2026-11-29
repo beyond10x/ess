@@ -13,7 +13,7 @@ relations:
 - informed_by: story:feature-request-459
 - informed_by: story:each-entry-moves-the-rows-its-elements-name
 - informed_by: story:an-each-write-may-take-repeated-identities-in-list-order
-revision: 1
+revision: 2
 ---
 ## Need
 
@@ -68,6 +68,10 @@ Per `.agents/skills/assessing-external-requests/SKILL.md`.
 - **BC-D2, an element naming a held row.** A (recommended): the entry's rule, update it (an upsert, as `each:` is documented); an import that must refuse a held identity is B. B: refuse on a held identity (create-only), which adds a mode to the entry. Recommended A: one meaning of `each:` everywhere.
 - **BC-D3, the format.** A (recommended): the newest open format when this lands (`ess/38`), policy 2. B: no format, which leaves a document using it refused below the release that added it with no format to say so.
 - Recommended: A, A, A. Nothing is built before BC-D1 is decided.
+
+- **BC-D2 decided: A, 2026-11-29, taken on the default under host-operator's word of 2026-11-29.** Option text: A (recommended): the entry's rule, update it (an upsert, as `each:` is documented); an import that must refuse a held identity is B. Recommended A: one meaning of `each:` everywhere. Inside the design: it adds no mode to the entry.
+- **BC-D3 decided: A, 2026-11-29, taken on the default under host-operator's word of 2026-11-29.** Option text: A (recommended): the newest open format when this lands (`ess/38`), policy 2. Inside the design: the format policy already says it.
+- **BC-D1 is not taken, 2026-11-29: it goes to Timo.** Admitting an `affects:` entry on an outcome that declares no subject changes the one-thing rule of an outcome (an outcome acts on one subject), which is a change to the language's architecture, so it is not taken on a default under host-operator's word of 2026-11-29. Options A, B and C above stand unchanged; the recommendation stays A. Nothing is built before BC-D1 is decided, and BC-D2 A and BC-D3 A apply only if BC-D1 is A or B.
 
 ## Owed lines
 

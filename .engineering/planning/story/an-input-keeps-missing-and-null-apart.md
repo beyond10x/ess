@@ -47,7 +47,7 @@ scope:
   path: docs/design/omitted-or-null-presence.md
 - confidence: inferred
   path: website/docs/reference/entity-runtime-lowering.md
-revision: 19
+revision: 21
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:39:53Z", actor: "human:timo", revision: 14, decided_on: {"recorded":{"review_outcome":2,"verification":1}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:39:54Z", actor: "human:timo", revision: 15, decided_on: {"recorded":{"review_outcome":2,"verification":1}}}
@@ -201,6 +201,8 @@ every `sets:` writing an existing row. The work is split by target.
 
 Recommended A. The idiom is the answer for keep-on-missing today (item 2 above), and an answer the suite cannot hold is the figure moving out of the specification that question 3 of the skill warns about.
 
+**PK-D1 decided: A, 2026-11-29, taken on the default under host-operator's word of 2026-11-29.** The decision stays inside ESS's design (a synthesized scenario written with the existing steps, and a guide section; no construct and no suite format moves). Option text: A (recommended): this story's acceptance gains two rows. Synthesis sends, for each keep-on-missing copy (`missing: unchanged` once built, and today's `{expr: "coalesce(input.<f>, subject.<f>)"}` over an input read nowhere else), one run with the input left out against a stored row holding a value, and requires the stored value unchanged afterwards, so a target that clears on missing fails. The guide `website/docs/guides/specify/values-and-views.md` gains a short section "Keep a stored value when an input is left out" with the `coalesce` form, what it does with `null`, and the pointer to `missing: unchanged` once it ships. Costs one more synthesized scenario per such copy and a page section. Consequence: the two acceptance rows are built with this story in its scheduled release (see `## Schedule`).
+
 ## Source
 
 github:beyond10x/ess#678
@@ -222,3 +224,11 @@ A second requester (a component written against 0.99.9, 2026-11-29) asks that an
 ## Owed lines
 
 Owed to the requester of partial update (2026-11-29, a component written against 0.99.9): the id is owed to the requester, `story:an-input-keeps-missing-and-null-apart` (active; `missing: unchanged` and `sent()` not built, target `ess/38`), with the answer: keeping a stored value for an omitted input is possible today as `sets: {<field>: {expr: "coalesce(input.<field>, subject.<field>)"}}` on an `updates:` outcome, from `ess/27` (0.63.0), valid, synthesized and run by the interpreter on 0.99.9 and 0.99.22; it keeps on `null` as well, and the synthesized suite does not hold the keep (an authored scenario does). Not sent from the store.
+
+## Schedule
+
+Scheduled for release **0.99.25**, 2026-11-29, taken on the default under host-operator's word of 2026-11-29: the first feature release after 0.99.23 (synthesis fixes) and 0.99.24 (test budget and the synthesis performance gate).
+
+Why: the accepted ADR `architecture-decision-record:a-missing-input-keeps-and-null-clears` (accepted 2026-10-23) targeted 0.70.0 for this half. It did not ship; only the wire half did, in 0.69.0 (`presence: omitted_or_null`, `ess/31`). The target is therefore past by many releases, and this story is the one that carries the keep-versus-clear half. The release number replaces the ADR's 0.70.0.
+
+Scope of 0.99.25: `missing: unchanged` and `sent()` at the newest open format (`ess/38` when this lands, policy 2), the three-valued input in the interpreter, synthesis and the diff, and the two acceptance rows of PK-D1 A (a synthesized keep-on-missing witness and the guide section). Generated Rust and Go decoding and the conformance lift stay with their own stories that depend on this one. A release number is a target, not a promise: if 0.99.25 ships without it, this section is changed with the reason.
