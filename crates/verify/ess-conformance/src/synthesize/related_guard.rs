@@ -420,6 +420,150 @@ fn chooses(
     .is_some_and(|name| name == outcome.name)
 }
 
+/// The `when:` of every input-guarded refusal the precedence plan answers before `outcome`. On any
+/// related row, an input one of them holds for is in what [`selects`] collects, so the branch it
+/// picks is that refusal, one answering before it, or none of a tie: never `outcome`, whatever the
+/// row holds. Decided once per input ([`InputClaims`]), not once per row searched. Empty for an
+/// external `outcome`, which [`leaves_external`] decides.
+fn answered_first_claims<'c>(
+    ir: &EssIr,
+    command: &'c ResolvedCommand,
+    outcome: &ResolvedOutcome,
+) -> Vec<&'c Predicate> {
+    if is_external(outcome) {
+        return Vec::new();
+    }
+    super::precedence::answers_before(ir.format(), command, outcome)
+        .into_iter()
+        .filter(|branch| super::is_input_guarded_refusal(branch))
+        .filter_map(input_guard)
+        .collect()
+}
+
+/// The values of the fields an [`InputClaims`] guard reads, and whether a guard holds for them.
+type ClaimedInput = (BTreeMap<String, Node>, bool);
+
+/// Whether an input-guarded refusal answered before the searched branch claims an input
+/// ([`answered_first_claims`]), kept for one row search by the input alone: every row the search
+/// reaches is sent the same candidates, and the answer reads no row.
+struct InputClaims<'c> {
+    guards: Vec<&'c Predicate>,
+    /// The input fields the guards read.
+    reads: BTreeSet<String>,
+    kept: RefCell<std::collections::HashMap<u64, Vec<ClaimedInput>>>,
+}
+
+impl<'c> InputClaims<'c> {
+    fn new(ir: &EssIr, command: &'c ResolvedCommand, outcome: &ResolvedOutcome) -> Self {
+        let guards = answered_first_claims(ir, command, outcome);
+        let reads = guards
+            .iter()
+            .flat_map(|guard| guard.fact_paths())
+            .map(|path| path.namespace().to_owned())
+            .collect();
+        Self {
+            guards,
+            reads,
+            kept: RefCell::new(std::collections::HashMap::new()),
+        }
+    }
+
+    /// Whether a guard reads the input field `field` names, or a member of it.
+    fn reads(&self, field: &str) -> bool {
+        self.reads
+            .contains(field.split('.').next().unwrap_or(field))
+    }
+
+    /// `true` where one of the guards holds for `input`; `false` where none does, or where the
+    /// input does not flatten or a guard leaves it undecided, which [`chooses`] then decides as
+    /// before. A guard reads only the fields [`Self::reads`] names, so the answer is kept under
+    /// their values: an input holding the same values there, flattened, is decided the same way,
+    /// and one that does not flatten is refused by [`selects`] as well.
+    fn claims(
+        &self,
+        ir: &EssIr,
+        command: &ResolvedCommand,
+        input: &BTreeMap<String, Node>,
+    ) -> bool {
+        if self.guards.is_empty() {
+            return false;
+        }
+        let read: BTreeMap<String, Node> = input
+            .iter()
+            .filter(|(field, _)| self.reads.contains(*field))
+            .map(|(field, value)| (field.clone(), value.clone()))
+            .collect();
+        let key = subject_fact::input_key(&read);
+        if let Some(known) = self.kept.borrow().get(&key).and_then(|kept| {
+            kept.iter()
+                .find(|(asked, _)| *asked == read)
+                .map(|(_, claimed)| *claimed)
+        }) {
+            return known;
+        }
+        let claimed = flatten(ir, command, input).is_ok_and(|facts| {
+            self.guards
+                .iter()
+                .any(|guard| matches!(decides(&facts, &[guard], true), Ok(true)))
+        });
+        self.kept
+            .borrow_mut()
+            .entry(key)
+            .or_default()
+            .push((read, claimed));
+        claimed
+    }
+}
+
+/// The candidate inputs one row search ([`with_row_where`]) tries on its rows, by the guards they
+/// were searched over. The search's command and distinction are fixed, and a row enters the guards
+/// only through the comparisons grounded on its stored values, so the rows a search reaches mostly
+/// ask the same question: the creator of a row other commands need searched its related row's rows
+/// asking it once per row reached, each answer a copy of every candidate input.
+#[derive(Default)]
+struct SearchedOnce {
+    kept: RefCell<Vec<SearchedInputs>>,
+}
+
+/// The guards one [`SearchedOnce`] question was searched over, whether the retry distinction was
+/// searched too, and the candidates found.
+type SearchedInputs = (
+    Vec<Predicate>,
+    bool,
+    Result<Vec<BTreeMap<String, Node>>, crate::witness::WitnessGap>,
+);
+
+impl SearchedOnce {
+    /// The candidates searched over `guards` (with the retry distinction where `retried`), from
+    /// memory where this search asked it before, else `search`'s, kept.
+    fn inputs(
+        &self,
+        guards: &[&Predicate],
+        retried: bool,
+        search: impl FnOnce() -> Result<Vec<BTreeMap<String, Node>>, crate::witness::WitnessGap>,
+    ) -> Result<Vec<BTreeMap<String, Node>>, crate::witness::WitnessGap> {
+        let same = |kept: &SearchedInputs| {
+            kept.1 == retried
+                && kept.0.len() == guards.len()
+                && kept
+                    .0
+                    .iter()
+                    .zip(guards)
+                    .all(|(kept, asked)| kept == *asked)
+        };
+        if let Some((_, _, found)) = self.kept.borrow().iter().find(|kept| same(kept)) {
+            return found.clone();
+        }
+        let found = search();
+        self.kept.borrow_mut().push((
+            guards.iter().map(|guard| (*guard).clone()).collect(),
+            retried,
+            found.clone(),
+        ));
+        found
+    }
+}
+
 /// The branches `command` selects on `row` for each input asked so far, kept for the model
 /// remembered innermost ([`super::made::row_picks`]) under a key of their own; `None` for a
 /// command the model does not declare as such (one projected onto one row), or a model not
@@ -7049,6 +7193,20 @@ fn with_row_where(
     };
     // The `defined(input.x)` tests the row's guards read, as input guards (`input_presence`).
     let presence = subject_fact::input_presence(ir, entity, &predicates);
+    let claims = InputClaims::new(ir, command, outcome);
+    let searched_once = SearchedOnce::default();
+    // Whether a send renames a field `claims` reads to a row's identity ([`on_row`]): this row's
+    // own, or a row's beside it.
+    let renames_claimed = own_via
+        .into_iter()
+        .chain(
+            around
+                .map_or(&[][..], |around| around.rows)
+                .iter()
+                .map(|other| other.via)
+                .filter(|via| guards_read(&guards, via)),
+        )
+        .any(|via| claims.reads(via.field()));
     // The inputs searched on a row: the command's input guards, every row/input comparison
     // grounded on the row, the rows beside it, and the further guards `extra`.
     let searched_inputs = |node: &Arrangement,
@@ -7059,13 +7217,17 @@ fn with_row_where(
         searched.extend(grounded.iter());
         searched.extend(beside_hints.iter());
         searched.extend(extra.iter());
-        let mut inputs =
-            candidates(ir, command, &searched, distinction).map_err(RefusalCause::NoWitness)?;
-        if !grounded.is_empty() {
-            if let Ok(further) = candidates(ir, command, &searched, retry(distinction)) {
-                inputs.extend(further);
-            }
-        }
+        let inputs = searched_once
+            .inputs(&searched, !grounded.is_empty(), || {
+                let mut inputs = candidates(ir, command, &searched, distinction)?;
+                if !grounded.is_empty() {
+                    if let Ok(further) = candidates(ir, command, &searched, retry(distinction)) {
+                        inputs.extend(further);
+                    }
+                }
+                Ok(inputs)
+            })
+            .map_err(RefusalCause::NoWitness)?;
         // A predicate comparing the row's link to its owner with an input naming an owner is
         // decided only on an input naming an arranged owner: the row's own, or a second one
         // (beyond10x/ess#271). The caller sends the owner named through `Setup::bound`, and a
@@ -7098,6 +7260,7 @@ fn with_row_where(
         let decides = |input: &BTreeMap<String, Node>| {
             meets(node, input)
                 && around.is_none_or(|around| around.admits(ir, input))
+                && !claims.claims(ir, command, input)
                 && chooses(
                     ir,
                     command,
@@ -7119,6 +7282,12 @@ fn with_row_where(
         let takes = |input: &BTreeMap<String, Node>| {
             if !fixed.is_empty() {
                 add_fixed_tried((0, 1));
+            }
+            // An input an earlier input-guarded refusal claims is claimed on every send made of
+            // it where no field the refusal reads is renamed to a row below: the send and its
+            // renamed twin both select that refusal, so neither is taken.
+            if !renames_claimed && claims.claims(ir, command, input) {
+                return None;
             }
             let mut input = input.clone();
             if let Some(via) = own_via {

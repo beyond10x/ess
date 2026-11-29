@@ -1,4 +1,4 @@
-#	models=419	commands=888
+#	models=420	commands=894
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	ir=c87449d062a2da60a227a5a4fe21bf6e78c1108f81fca3463834272ed4c44788:14663
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker.ops.Record	default: recorded
 crates/edge/ess-cli/tests/fixtures/bounded-accessor.yaml	ir=d47970055f083eda582673dfe528f0af87f902defa07339aa014f6c8d50be57f:5099
@@ -1223,6 +1223,13 @@ crates/verify/ess-conformance/tests/fixtures/typed-text-operands.yaml	directory.
 crates/verify/ess-conformance/tests/fixtures/unique-within-scope.yaml	ir=a5045537f91f71ddd32df679f1ce792ec226e079909b138b31dcbe2cf9e34c24:13135
 crates/verify/ess-conformance/tests/fixtures/unique-within-scope.yaml	demo.binding.BindIdentity	related_row: already-bound | present_related: claims-taken | default: bound
 crates/verify/ess-conformance/tests/fixtures/unique-within-scope.yaml	demo.binding.ImportIdentity	existence: already-imported | default: imported
+crates/verify/ess-conformance/tests/fixtures/units-on-pools-in-the-callers-scope.yaml	ir=762c1d003974075baad8f7977474f93d050d24d73534c93e9414318dd9be7541:38018
+crates/verify/ess-conformance/tests/fixtures/units-on-pools-in-the-callers-scope.yaml	demo.depot.DefineUnit	input_refusal: not-callers-scope | present_related: no-pool, pool-retired, pool-kind, below-minimum | default: defined
+crates/verify/ess-conformance/tests/fixtures/units-on-pools-in-the-callers-scope.yaml	demo.depot.Place1	present_related: no-unit | default: placed
+crates/verify/ess-conformance/tests/fixtures/units-on-pools-in-the-callers-scope.yaml	demo.depot.Place2	present_related: no-unit | default: placed
+crates/verify/ess-conformance/tests/fixtures/units-on-pools-in-the-callers-scope.yaml	demo.depot.Place3	present_related: no-unit | default: placed
+crates/verify/ess-conformance/tests/fixtures/units-on-pools-in-the-callers-scope.yaml	demo.depot.RegisterPool	default: registered
+crates/verify/ess-conformance/tests/fixtures/units-on-pools-in-the-callers-scope.yaml	demo.depot.RetirePool	held_state: wrong-state | default: retired
 crates/verify/ess-conformance/tests/fixtures/updating-commands-keep-scenarios.yaml	ir=2fe63296436cb312cf9cd7334ca7df41ffbfc151b637e4b80b383d23f80f8d2a:25236
 crates/verify/ess-conformance/tests/fixtures/updating-commands-keep-scenarios.yaml	demo.agents.CreateAgent	default: accepted
 crates/verify/ess-conformance/tests/fixtures/updating-commands-keep-scenarios.yaml	demo.agents.MintEmbedToken	default: minted

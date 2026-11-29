@@ -1,4 +1,4 @@
-#	models=501	lines=688
+#	models=502	lines=689
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	components=1
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	definition=6994335e6a9e9266f5f0ce33a640350814ba12cce3c4ce7439fe61643a3a9cdb:5797
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	create	recorded
@@ -428,6 +428,7 @@ crates/verify/ess-conformance/tests/fixtures/two-sided-pick.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/typed-text-operands.yaml	components=1
 crates/verify/ess-conformance/tests/fixtures/typed-text-operands.yaml	directory-service	REFUSED	188e3d67c725b2e9ee91b6c4b80b45bd369ce6214155132d7a35ff1158d5861e:1330
 crates/verify/ess-conformance/tests/fixtures/unique-within-scope.yaml	components=0
+crates/verify/ess-conformance/tests/fixtures/units-on-pools-in-the-callers-scope.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/updating-commands-keep-scenarios.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/view-absent-row.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/view-paging.yaml	components=0
