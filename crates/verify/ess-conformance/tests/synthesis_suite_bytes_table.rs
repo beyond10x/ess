@@ -373,7 +373,10 @@ fn job_slice(slice: usize, labels: &[String]) -> BTreeSet<String> {
 
 /// The label of every model of [`models`], in walk order.
 fn labels() -> Vec<String> {
-    models(&root()).into_iter().map(|(label, _)| label).collect()
+    models(&root())
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect()
 }
 
 /// The lines by `lines` of the models `slice` holds, inside `with_jobs(count, ..)`, in walk order.
@@ -412,7 +415,11 @@ fn one_two_and_seven_jobs(slice: usize) {
         } else {
             lines_at(1, lines, &held)
         };
-        assert_eq!(one.len(), held.len(), "{name} lines at one job of slice {slice}");
+        assert_eq!(
+            one.len(),
+            held.len(),
+            "{name} lines at one job of slice {slice}"
+        );
         for count in [2, 7] {
             let many = lines_at(count, lines, &held);
             assert_eq!(one.len(), many.len(), "{name} lines at {count} jobs");

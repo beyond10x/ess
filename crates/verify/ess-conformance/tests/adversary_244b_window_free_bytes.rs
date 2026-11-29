@@ -211,7 +211,10 @@ fn models(root: &Path) -> Vec<(String, Work)> {
             .collect::<Vec<_>>()
             .join("\n");
         let differs = relabelled.trim_end() != text.trim_end();
-        found.push((label.clone(), Work::Single(label.clone(), text.clone(), None)));
+        found.push((
+            label.clone(),
+            Work::Single(label.clone(), text.clone(), None),
+        ));
         if differs {
             found.push((
                 format!("{label}@ess22"),
@@ -263,11 +266,7 @@ fn models(root: &Path) -> Vec<(String, Work)> {
 /// The digests of every model of [`models`] that `keep` takes, by label, in walk order. With
 /// `corpus`, the synthesis of each file as written is read from the synthesized corpus
 /// (`ESS_SYNTHESIZED_CORPUS`, or made here where it is unset), not made again.
-fn digests(
-    root: &Path,
-    keep: &dyn Fn(usize, &str) -> bool,
-    corpus: bool,
-) -> Vec<(String, String)> {
+fn digests(root: &Path, keep: &dyn Fn(usize, &str) -> bool, corpus: bool) -> Vec<(String, String)> {
     let kept: Vec<(String, Work)> = models(root)
         .into_iter()
         .enumerate()
@@ -1043,8 +1042,16 @@ fn adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a() {
     assert!(pinned > 200, "{pinned}");
     assert_eq!(gone, Vec::<String>::new(), "bytes moved against 3b1684d1a");
     let here = digests(&root(), &|_, label| UNAFFORDABLE.contains(&label), false);
-    assert_eq!(here.len(), UNAFFORDABLE.len(), "every unaffordable model is found");
-    assert_eq!(compare(&here), UNAFFORDABLE.len(), "every unaffordable model is pinned");
+    assert_eq!(
+        here.len(),
+        UNAFFORDABLE.len(),
+        "every unaffordable model is found"
+    );
+    assert_eq!(
+        compare(&here),
+        UNAFFORDABLE.len(),
+        "every unaffordable model is pinned"
+    );
 }
 
 /// The models of slice `slice` keep their bytes against the pinned base.

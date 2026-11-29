@@ -4415,17 +4415,29 @@ fn includes_the_browser_fixture(source: &str) -> bool {
 
 #[test]
 fn the_browser_scan_finds_the_fixture_from_another_package_and_nothing_but_the_attribute() {
-    let attribute = ["#[path = \"../../../edge/ess-cli/tests/", "support/browser.rs\"]"].concat();
-    assert!(includes_the_browser_fixture(&format!("mod a;\n{attribute}\nmod browser;\n")));
-    let listed = ["const NEVER: &[&str] = &[\"crates/edge/ess-cli/tests/", "support/browser.rs\"];"]
-        .concat();
+    let attribute = [
+        "#[path = \"../../../edge/ess-cli/tests/",
+        "support/browser.rs\"]",
+    ]
+    .concat();
+    assert!(includes_the_browser_fixture(&format!(
+        "mod a;\n{attribute}\nmod browser;\n"
+    )));
+    let listed = [
+        "const NEVER: &[&str] = &[\"crates/edge/ess-cli/tests/",
+        "support/browser.rs\"];",
+    ]
+    .concat();
     assert!(!includes_the_browser_fixture(&listed));
     let browser = binaries_where(includes_the_browser_fixture);
     assert!(
         browser.contains("ess-conformance::adversary_w3_389_s2_pass1"),
         "{browser:?}"
     );
-    assert!(!browser.contains("ess-xtask::no_test_builds"), "{browser:?}");
+    assert!(
+        !browser.contains("ess-xtask::no_test_builds"),
+        "{browser:?}"
+    );
 }
 
 /// The binary ids nextest runs one test at a time: every `binary_id(...)` in a filter whose
