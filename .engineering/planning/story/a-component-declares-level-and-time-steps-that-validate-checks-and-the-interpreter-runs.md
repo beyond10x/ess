@@ -13,7 +13,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:periodic-binding-trigger-contract
 - informed_by: story:system-issued-command-is-awaited-not-driven
-revision: 8
+revision: 11
 ---
 ## Need
 
@@ -114,3 +114,41 @@ The same downstream, reading 0.99.17 and `main`: only the interpreter runs steps
 ## Owed lines
 
 Owed to a requesting downstream (G3 of its report of 2026-11-28, the steps part of authored scenarios for system-issued commands): the release line when `ess/38` steps are published. Not sent: that session was stopped on 2026-11-28 22:21 CET and a message restarts a stopped session. 0.99.18, which carries the steps, is in release and not published when this was written (2026-11-29 06:30 CET).
+
+## Requester input on ST-D1: a second report, 2026-11-29
+
+A second downstream report of the same stop (2026-11-29, ess 0.99.18), reproduced on the released binary on a neutral model: a job entity with a `size`, a level step over a view of the jobs that wait, and a step command whose branch `when_subject: {predicate: size > 5}` refuses the row and leaves it waiting. One authored scenario sends a job of size 10. The run answers `unsupported` with "cannot expose running the level steps: the level steps ran 64 rounds (STEP_ROUNDS) and <view> still answer rows", and `ess verify conform run` exits 1.
+
+What the report adds to ST-D1:
+
+- The consequence it names is a model restriction: a step command cannot have a refusal branch for a row that stays in the view, so a row that is not ready yet (a stored condition not met, a related row not there) cannot be told apart from a row the step can never serve. The model either drops the branch, which moves the check out of the command, or runs into the bound.
+- The ask is one of two: a refused row drops out of the round (ST-D1 B), or the documentation says the stop is intended (ST-D1 A). It does not ask for C.
+- The report also shows that `unsupported` counts against the run: a scenario that ends at the bound makes `conform run` exit 1, so A is not a silent documentation point for an adopter whose suite gates on the exit status; the page's sentence has to say that the run fails, not only that the answer is `unsupported`.
+
+The recommendation stays A on default until the question is answered; the choice between A and B now has two requesters' evidence. Acceptance of A gains: the sentence names the exit status of `conform run`.
+
+## Reported: a step's emitted events are not counted on the scenario step that triggered the round, 2026-11-29
+
+A downstream (2026-11-29, ess 0.99.18) states that the events a step's command emits do not count toward the scenario step that triggered the round, so `events:` of that step cannot see them. Reproduced on the released binary on a neutral model (a job submitted by one command; a level step that leases it with a second command that emits `Leased`): the scenario step that sends the submit and claims `events: [Submitted, Leased]` fails with `event queue.job.Leased published` expected and only `queue.job.Submitted` observed, although the step ran (a view of leased jobs, asserted after the same scenario step with `contains:`, holds the row and passes). Nothing in `docs/design/component-steps.md` says whether a step's events belong to the triggering step, so this is a gap in the documented meaning, not a contradiction of it.
+
+Where it comes from (origin/main `ed2a5f51c4`): `run_step` in `crates/verify/ess-conformance/src/interpret/steps.rs` ends in `self.decide(&request, &mut instant).map(drop)`, so the outcome and the events of a step's decision are discarded.
+
+The need, apart from the spelling: what a system does by itself after a command is part of that command's consequences, and a scenario that cannot claim it cannot check the loop it was written to exercise. It is the second half of the authored need the "Authored scenarios and system-issued commands" section took into this story (the step's effect stated in an authored scenario); that section asks for an `await_outcome` form, this report asks for the claim to be available on the step that caused it.
+
+Decisions, open, lettered:
+
+- **ST-D2, whose events a step's command emits are.**
+  - A (recommended): they belong to the scenario step that triggered the round, after that step's own events and in emission order, for `events:`, `no_events:` and the captured identities; a time step's events belong to the scenario step whose clock advance ran it. One meaning for every claim of the step; no new key. Costs a change of what existing claims see (a `no_events:` of a step with a level step can now fail), which touches only models that declare steps, and `ess/38` is published in 0.99.18 only. How the events of a binding a step's event triggers count is not known to this section; the red test reads it and the answer is written into the page.
+  - B: a separate authored form names the step's events (the `await_outcome` form of the section above) and the triggering step's events stay its own. Costs a second spelling and a scenario that has to name the step it expects.
+  - C: change nothing; document that a step's events are not observable by `events:` and that the view is the way to see the effect. Fails closed; leaves the loop's events unchecked.
+- Recommended: A. Not architecture; taken on default if unanswered. The synthesis and generator halves stay with the story (`step_loop_deferred`); this decision binds the interpreter and the authored claim only.
+
+Acceptance for A: a test in `crates/verify/ess-conformance/tests/` runs the model above, claims `events: [Submitted, Leased]` on the submitting step and passes, and fails when the claim names an event the step's command does not emit; a `no_events: [Leased]` on the same step fails; both under 60 s. `docs/design/component-steps.md` states whose events a step's command emits are.
+
+## Reported: the round-limit message names every level view, 2026-11-29
+
+A downstream (2026-11-29, ess 0.99.18) states that the stop at `STEP_ROUNDS` lists every level view, not only those still answering rows. Reproduced on the released binary on a neutral model with two level steps, `PendingJobs` over jobs that wait and `LeasedJobs` over jobs that were leased, and one scenario that sends a job whose step command is refused: only `PendingJobs` answers rows (no job is leased), and the answer is "cannot expose running the level steps: the level steps ran 64 rounds (STEP_ROUNDS) and `queue.job.PendingJobs`, `queue.job.LeasedJobs` still answer rows".
+
+That contradicts the page this story owns: `docs/design/component-steps.md`, "The interpreter", item 3, says the answer names "the bound and the views that still answer rows". It is a defect of the message, not a design question: no decision is needed, and the fix is in the interpreter's step loop (`crates/verify/ess-conformance/src/interpret/`), where `run_level_steps` builds the list from every level step's view (`names`, after the loop) and keeps no record of which views answered a row in the last round.
+
+Acceptance: a test in `crates/verify/ess-conformance/tests/` runs the model above and holds the message: it names `PendingJobs` and not `LeasedJobs`; a second case where both views answer rows names both; both under 60 s. It shares the model with the test of ST-D1 A and ST-D2 A and builds on the same file.

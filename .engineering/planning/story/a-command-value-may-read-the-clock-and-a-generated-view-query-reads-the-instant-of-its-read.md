@@ -13,7 +13,7 @@ relations:
 - informed_by: story:synthesis-reads-a-view-whose-filter-orders-a-minted-timestamp-against-now-by-observing-the-minted-value-and
 - informed_by: story:a-suite-fixes-the-targets-clock
 - informed_by: story:served-store-and-entry
-revision: 1
+revision: 2
 ---
 ## Need
 
@@ -104,3 +104,13 @@ Each option list names its default, the recommended option A.
    `synthesize.md` and `spec-versions.md` say it.
 
 Every new test runs under 5 s; none may pass the 60 s bound, and the test step stays within 120 s.
+
+## Requester input: a step cannot fill a timestamp input, 2026-11-29
+
+A downstream (2026-11-29, ess 0.99.18) reports that a component step cannot fill a timestamp input: the command a level step runs takes a `Timestamp` (the instant a row was handled), no row field holds it, and `now` is refused as a value. Reproduced on the released binary on a neutral model: a level step over a view of jobs whose command `Lease` has the input `at: Timestamp` is refused `missing_declaration` (`ESS-COMPONENT-005`), "no row field fills its input `at` (hint: project a field `at` of type `Timestamp` in <view>)". The decision D2 of `story:a-component-declares-level-and-time-steps-that-validate-checks-and-the-interpreter-runs` fills each step input from the row's field of the same name, and the system supplies nothing else.
+
+Reading against this story, which is the place the report belongs: TC-D1 A gives a command a clock value, `now` in `sets:` and `payload:`. That covers the reporter's need when the instant is the command's own, because the command stores `now` itself and drops the input: the step then needs no field for it. It does not cover a command whose `Timestamp` input is meant to arrive from the caller; a step is not a caller that has an instant to send, so a step may not be able to run it at all. This report is the first from a model that adopted steps and meets the clock rule, so it adds evidence for TC-D1 A and for acceptance 1's reach: `now` as an operand of `{expr: …}` in the places a step's command writes.
+
+Acceptance gains: a level step over a command that stores `now` or `now + <duration>` itself, with no `Timestamp` input, validates and runs on the interpreted target; the instant is the one the step's decision reads, taken from the scenario's clock (`story:a-suite-fixes-the-targets-clock`), so the same scenario gives the same instant on every run.
+
+Not decided here: whether a step may fill a `Timestamp` input with the clock's instant (an input source for steps). That is a different construct from TC-D1's value, it would apply to the time step as well, and it waits for a second requester to ask; the idiom above answers this one.
