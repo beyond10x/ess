@@ -12,7 +12,7 @@ tags:
 relations:
 - serves: vision:O2
 - informed_by: story:an-absent-optional-under-false-and-unknown-is-arranged
-revision: 8
+revision: 10
 ---
 ## Need
 
@@ -105,3 +105,42 @@ The requester's own wording of the need is the first line of this section; their
 ## Owed lines
 
 The id of this story and of its section of 2026-11-29 (a view filter over an absent Optional, the requesting runtime's own case) is owed to the requesting runtime, with the two answers: the plain filter is refused by the interpreter and hides the row in generated Rust and Go, and `all: [defined(f), f == param.f]` gives "absent never matches". Not sent from the store.
+
+Owed to the requesting runtime of a uniqueness guard over an omitted `Optional` input (2026-11-29): the id is owed to the requester, this story (draft; D160 = B released in 0.99.18 for the stored operand; the input operand in its section "An Optional input operand in a uniqueness guard (2026-11-29)", open under AI-D1, not scheduled), with the answer: on 0.99.22 the interpreter answers `unsupported`, "the guard of `<Command>/taken` is Unknown over this input", which is the correct three-valued answer; the form that decides today is `when: defined(input.<f>)` on the refusal beside `where: {all: [defined(<f>), <f> == input.<f>]}`. Not sent from the store.
+
+## An Optional input operand in a uniqueness guard (2026-11-29)
+
+Requester input (a runtime that follows ESS's validation and interpreter, 2026-11-29): a uniqueness guard reading an omitted `Optional` input answers 501 "undecidable" until the author adds `defined(input.<f>)`. Assessed with `.agents/skills/assessing-external-requests/SKILL.md`. Run on the 0.99.22 release binary (no build) on a neutral model: an entity with `name: String` and `handle: Optional<String>`; a creating command with `handle: Optional<String>` copied into the row; a refusal `taken` before the creating branch; and one authored scenario that opens a row with `handle: alpha`, then opens a second with `handle` left out and expects the creating branch.
+
+| `taken` guard | `validate` | synthesized | authored run (input left out, a row holds a handle) |
+|---|---|---|---|
+| `when_related: {entity: E, where: handle == input.handle, exists: true}` at `ess/38` | refused, `ESS-COMMAND-005` (D160): "compares `handle`, an Optional field of `E` a row may hold absent, … with no `defined(handle)` beside it", help "`defined(handle) and handle == input.handle`" | — | — |
+| the same at `ess/37` | exit 0, the same text as a warning | 2 scenarios | `unsupported` |
+| `where: {all: [defined(handle), handle == input.handle]}` (the D160 hint), `ess/38` and `ess/37` | exit 0, no warning | 2 scenarios, 0 refusals | `unsupported` |
+| `where: {all: [defined(handle), defined(input.handle), handle == input.handle]}` | exit 0 | 1 scenario, 1 refusal (below) | passed |
+| `when: defined(input.handle)` beside `when_related` with the D160 hint form | exit 0 | 2 scenarios, 0 refusals | passed (3 of 3) |
+| `defined(input.handle)` without `defined(handle)` (in `where:` or in `when:`) at `ess/38` | refused, the D160 text | — | — |
+
+The interpreter's answer, quoted (the `ess/38` hint form): `unsupported <domain>/authored/…: ESS-CF-TARGET: cannot expose invoking `<Command>`: the guard of `<Command>/taken` is Unknown over this input: RelatedSet { selection: ResolvedRowSelection { entity: EntityHandle(QualifiedName(<Entity>)), filter: All([Defined(FactPath(handle)), Compare { left: Fact(FactPath(handle)), op: Eq, right: Fact(FactPath(input.handle)), kind: Value }]), reads: [] }, test: Exists(true), input: None }`. The text is `Undetermined::Undecidable` (`crates/verify/ess-conformance/src/interpret/execute.rs:350`, "the guard of `{outcome}` is Unknown over this input: {guard}"), which prints the IR's debug form.
+
+The refusal of the in-selector form, quoted: `refusal[ESS-SYNTH-001]: outcome <Command>/opened has no scenario …/outcome/opened`, "no witness: `<Command>/opened: `taken` is not decidedly passed over: its row set is True` is `row set`, which has no arrangement of rows the declared commands produce on which the rows its selector selects take this branch". `validate` accepts that form and synthesis then refuses the creating branch; it is the class of `story:a-plain-comparison-beside-an-input-presence-test-is-witnessed` (an input presence test inside a row guard), recorded there.
+
+Findings:
+
+1. **The answer is correct.** An absent input compared with a stored value is Unknown, by the documented rule (`docs/design/cross-record-and-stored-field-guards.md:185-188`; `evaluate_compare`, `crates/specify/ess-primitives/src/predicate.rs:2231-2245`). `defined(handle)` is True on the row holding `alpha`, so the conjunction is Unknown, the row is a possible member, and `exists: true` is undecided (`crates/verify/ess-conformance/src/interpret/execute/row_set.rs:252`). A runtime that answers 501 here mirrors the interpreter. Reading it False would be D160's rejected option A.
+2. **The uniqueness guard is one of the four sites.** `when_related: {entity, where, exists}` is a row-set selector, the first site of D160 = B (`crates/specify/ess-domain/src/command/absent_comparison.rs:5-11`). What D160 does not cover is the other operand: the check walks only the entity's stored fields (`absent_comparison.rs:151-166`, the `optional` closure reads `entity.fields`), so an `Optional` input operand is never named, and its own hint, `defined(handle) and handle == input.handle`, is still Unknown when `input.handle` is absent. `validate` exits 0 on a guard the interpreter cannot decide for an input the command admits, which is this story's need on the input side.
+3. **Synthesis does not show it.** No synthesized scenario sends the input left out while a row holds a value (2 scenarios on the hint form, both pass), so a suite stays green while the interpreter refuses the authored run.
+4. **The refusal text names no form.** It prints the guard's debug form and not the comparison, the operand that is absent, or `defined(input.handle)`.
+
+What this adds to the story, under D160 = B (the same decision, a further operand; not a new meaning):
+
+- `validate` names, in the same four positions and a view filter, a comparison one of whose operands is an `Optional` input (`input.<f>` of type `Optional<T>`, or a path whose route may be absent) with no `defined(input.<f>)` in a conjunction around it, in the branch's own `when:`, or `not defined(input.<f>)` in a disjunction around it; a warning below the format that refuses it, a refusal from it, as D160 is gated. Where both operands may be absent the hint names both tests; where the input is the only one, it names `when: defined(input.<f>)`, the form that synthesizes today.
+- The interpreter's undecidable answer names the comparison, the absent operand and the `defined()` form instead of the debug form of the guard.
+- Synthesis writes, for such a guard, the run with the input left out against a row holding a value, and requires the branch the guard then decides.
+
+**AI-D1, the format of the input-side refusal** (open; default A).
+- A (recommended): a warning at every format now, a refusal from the newest open format when it lands (policy 2), as D160 was gated; the answers and IR bytes do not move. Fails closed from that format.
+- B: a refusal at `ess/38` at once. Refuses `ess/38` documents that validate on 0.99.18 to 0.99.22; a released format would change what it admits.
+- C: the message and the synthesized run only, no `validate` finding. Leaves a guard `validate` accepts and the interpreter cannot decide.
+
+Acceptance rows added: on the neutral model above, the hint form at the refusing format is refused naming `input.handle` and `when: defined(input.handle)`, below it warned; `when: defined(input.handle)` beside the hint form validates, synthesizes a run with the input left out against a held row, and the interpreter passes it; the interpreter's undecidable text on the plain form names `handle == input.handle` and `defined(input.handle)`; every new test runs in 60 s or less.
