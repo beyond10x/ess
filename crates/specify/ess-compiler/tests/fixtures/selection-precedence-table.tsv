@@ -1,4 +1,4 @@
-#	models=422	commands=899
+#	models=423	commands=902
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	ir=c87449d062a2da60a227a5a4fe21bf6e78c1108f81fca3463834272ed4c44788:14663
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker.ops.Record	default: recorded
 crates/edge/ess-cli/tests/fixtures/bounded-accessor.yaml	ir=d47970055f083eda582673dfe528f0af87f902defa07339aa014f6c8d50be57f:5099
@@ -1025,6 +1025,10 @@ crates/verify/ess-conformance/tests/fixtures/related-guard-unknown-instance.yaml
 crates/verify/ess-conformance/tests/fixtures/related-guard-unknown-instance.yaml	demo.seats.ChangeTier	existence: unknown-seat | present_related: unknown-tier, tier-closed | default: changed
 crates/verify/ess-conformance/tests/fixtures/related-guard-unknown-instance.yaml	demo.seats.DefineTier	default: defined
 crates/verify/ess-conformance/tests/fixtures/related-guard-unknown-instance.yaml	demo.seats.Issue	default: issued
+crates/verify/ess-conformance/tests/fixtures/related-list-names-a-guarded-row.yaml	ir=7a239b90bbbb18ffd2d65def3483e4c825a47cef4729f21ee44c2f5c3e3334f8:16586
+crates/verify/ess-conformance/tests/fixtures/related-list-names-a-guarded-row.yaml	demo.calls.PublishRev	default: published
+crates/verify/ess-conformance/tests/fixtures/related-list-names-a-guarded-row.yaml	demo.calls.PublishTool	default: published
+crates/verify/ess-conformance/tests/fixtures/related-list-names-a-guarded-row.yaml	demo.calls.Request	present_related: no-tool, no-rev, not-listed | default: requested
 crates/verify/ess-conformance/tests/fixtures/related-owner/system.yaml	ASSEMBLE
 crates/verify/ess-conformance/tests/fixtures/related-refusal-shadowed.yaml	ir=33d106da01775532abef5fa4e651e1631ac948a9ffa9d63050ad662c6367570f:21108
 crates/verify/ess-conformance/tests/fixtures/related-refusal-shadowed.yaml	parcels.locker.CloseLocker	existence: no-such-locker | default: closed

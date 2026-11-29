@@ -1,4 +1,4 @@
-#	models=504	lines=691
+#	models=505	lines=692
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	components=1
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	definition=6994335e6a9e9266f5f0ce33a640350814ba12cce3c4ce7439fe61643a3a9cdb:5797
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	create	recorded
@@ -371,6 +371,7 @@ crates/verify/ess-conformance/tests/fixtures/related-guard-sign-in.yaml	componen
 crates/verify/ess-conformance/tests/fixtures/related-guard-stored-reference.yaml	components=1
 crates/verify/ess-conformance/tests/fixtures/related-guard-stored-reference.yaml	task-service	REFUSED	f0e97f607d07688b5be4736c0bbf888e5cc49af68a0d5e9ec309f673299a2088:773
 crates/verify/ess-conformance/tests/fixtures/related-guard-unknown-instance.yaml	components=0
+crates/verify/ess-conformance/tests/fixtures/related-list-names-a-guarded-row.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/related-owner/system.yaml	ASSEMBLE
 crates/verify/ess-conformance/tests/fixtures/related-refusal-shadowed.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/related-rows-quantifier.yaml	components=0
