@@ -207,14 +207,16 @@ fn key(
         .iter()
         .position(|outcome| std::ptr::eq(outcome, creator.outcome))
         .filter(|_| declared)?;
+    let within = reach(ir, creator.command);
     Some(super::memo_key::of(format_args!(
-        "{entity:?}|{}|{outcome}|{:?}|{actors}|{distinction:?}|{arranging:?}|{owner:?}|{input:?}|{}|{:?}|{}|{}|{}",
+        "{entity:?}|{}|{outcome}|{:?}|{actors}|{distinction:?}|{}|{owner:?}|{input:?}|{}|{:?}|{}|{}|{}",
         creator.command.name,
         creator.effect,
-        super::subject_fact::held_key_within(ir, &reach(ir, creator.command)),
+        Arranging(arranging, &within),
+        super::subject_fact::held_key_within(ir, &within),
         super::earlier_runs::captured(),
-        crate::witness::under_test_read_key(),
-        super::related_guard::open_key(),
+        crate::witness::under_test_read_key_within(&senders(ir, creator.command)),
+        super::related_guard::open_key_within(&senders(ir, creator.command)),
         super::dropped_key(),
         actors = Actors(actors),
     )))
@@ -338,6 +340,66 @@ fn own_key(
         super::threads::Context::current(),
         actors = Actors(actors),
     )))
+}
+
+/// The commands an arrangement of `command` can send: `command`, and every command that creates,
+/// moves or deletes a row of an entity it can reach ([`reach`]). Kept per model.
+pub(super) fn senders(ir: &EssIr, command: &ResolvedCommand) -> Rc<BTreeSet<QualifiedName>> {
+    let make = || {
+        let within = reach(ir, command);
+        let mut senders: BTreeSet<QualifiedName> = ir
+            .commands()
+            .values()
+            .filter(|writer| {
+                writer.outcomes.iter().any(|outcome| {
+                    outcome
+                        .subject
+                        .as_ref()
+                        .is_some_and(|subject| within.contains(subject.entity.name()))
+                        || outcome
+                            .instances
+                            .as_ref()
+                            .is_some_and(|instances| within.contains(instances.entity.name()))
+                        || outcome
+                            .affects
+                            .iter()
+                            .any(|affect| within.contains(affect.entity.name()))
+                })
+            })
+            .map(|writer| writer.name.clone())
+            .collect();
+        senders.insert(command.name.clone());
+        senders
+    };
+    super::made::kept(ir, &format!("own-scenario senders|{}", command.name), make)
+        .unwrap_or_else(|| Rc::new(make()))
+}
+
+/// The entities being arranged around a creation, as its key reads them: each one the creating
+/// command can reach ([`reach`]) by its handle, every other one as `_`, in order. A creation asks
+/// of that list only whether it holds an entity it arranges, whether it is empty and how long it
+/// is, so an entity it cannot reach decides nothing there but its place; the rows held for the
+/// runs advancing them are read the same way ([`super::subject_fact::held_key_within`]).
+pub(super) struct Arranging<'a>(
+    pub(super) &'a [&'a EntityHandle],
+    pub(super) &'a BTreeSet<QualifiedName>,
+);
+
+impl std::fmt::Display for Arranging<'_> {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_char('[')?;
+        for (at, entity) in self.0.iter().enumerate() {
+            if at > 0 {
+                out.write_str(", ")?;
+            }
+            if self.1.contains(entity.name()) {
+                write!(out, "{entity:?}")?;
+            } else {
+                out.write_char('_')?;
+            }
+        }
+        out.write_char(']')
+    }
 }
 
 /// Every qualified name written in `text`, a `Debug` rendering of the model, as

@@ -1,4 +1,4 @@
-#	models=423	commands=902
+#	models=427	commands=924
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	ir=c87449d062a2da60a227a5a4fe21bf6e78c1108f81fca3463834272ed4c44788:14663
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker.ops.Record	default: recorded
 crates/edge/ess-cli/tests/fixtures/bounded-accessor.yaml	ir=d47970055f083eda582673dfe528f0af87f902defa07339aa014f6c8d50be57f:5099
@@ -245,6 +245,14 @@ crates/ui/ess-ui-check/tests/fixtures/model/system.yaml	ASSEMBLE
 crates/ui/ess-ui-react/tests/fixtures/fixture-command-effect/spec/system.yaml	ASSEMBLE
 crates/ui/ess-ui-test/tests/fixtures/adversary-t3-fixture-command-effect/spec/system.yaml	ASSEMBLE
 crates/ui/ess-ui-test/tests/fixtures/fixture-command-effect/spec/system.yaml	ASSEMBLE
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	ir=58ded0b6efb77e4f2f9734bfb2ee4c73d1ab8304b347caa33d91b2eece75e9f6:47708
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	demo.depot.DefineUnit	input_refusal: not-callers-scope | present_related: no-pool, pool-retired, pool-kind, below-minimum | default: defined
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	demo.depot.Place1	present_related: no-unit | default: placed
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	demo.depot.Place2	present_related: no-unit, no-prev | default: placed
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	demo.depot.Place3	present_related: no-unit, no-prev | default: placed
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	demo.depot.Place4	present_related: no-unit, no-prev | default: placed
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	demo.depot.RegisterPool	default: registered
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	demo.depot.RetirePool	held_state: wrong-state | default: retired
 crates/verify/ess-conformance/tests/fixtures/a-creator-chosen-values-beside-several-rows.yaml	ir=bc27d8b18463047338bf3d24eb73805de84aefa8566e8ef1cea9a88ffbf50717:24583
 crates/verify/ess-conformance/tests/fixtures/a-creator-chosen-values-beside-several-rows.yaml	shop.desk.IssueGrant	present_related: no-site, no-desk, elsewhere | default: issued
 crates/verify/ess-conformance/tests/fixtures/a-creator-chosen-values-beside-several-rows.yaml	shop.desk.OpenDesk	present_related: no-site | default: opened
@@ -541,6 +549,12 @@ crates/verify/ess-conformance/tests/fixtures/component-unrealised/system.yaml	AS
 crates/verify/ess-conformance/tests/fixtures/conditional-aggregate-measures.yaml	ir=8dd5d71711712bd413e241f86738084c0536bdf60722e70c37d703543faf7a65:19229
 crates/verify/ess-conformance/tests/fixtures/conditional-aggregate-measures.yaml	demo.cases.Complete	held_state: unavailable | default: completed
 crates/verify/ess-conformance/tests/fixtures/conditional-aggregate-measures.yaml	demo.cases.Open	default: opened
+crates/verify/ess-conformance/tests/fixtures/copied-field-guard-on-related-row.yaml	ir=fa9d1a558f5880a5d1dc33f44c44edf224e31bf26f76c94e96ff9f0fbb2e2bf2:22834
+crates/verify/ess-conformance/tests/fixtures/copied-field-guard-on-related-row.yaml	demo.grants.ActivateGrant	existence: unknown | default: activated
+crates/verify/ess-conformance/tests/fixtures/copied-field-guard-on-related-row.yaml	demo.grants.Approve	existence: unknown | held_state: wrong-state | default: approved
+crates/verify/ess-conformance/tests/fixtures/copied-field-guard-on-related-row.yaml	demo.grants.OpenSpace	default: opened
+crates/verify/ess-conformance/tests/fixtures/copied-field-guard-on-related-row.yaml	demo.grants.RequestGrant	present_related: unknown-space | default: requested
+crates/verify/ess-conformance/tests/fixtures/copied-field-guard-on-related-row.yaml	demo.grants.Submit	present_related: no-grant, not-active, read-only | default: submitted
 crates/verify/ess-conformance/tests/fixtures/create-if-absent.yaml	ir=71273caa0f2f3743448b0ac2bc4cb6b2f2ed26c143536f21474f26d188376b0b:10408
 crates/verify/ess-conformance/tests/fixtures/create-if-absent.yaml	demo.depot.CloseShelf	existence: no-shelf | held_state: wrong-state | default: closed
 crates/verify/ess-conformance/tests/fixtures/create-if-absent.yaml	demo.depot.OpenShelf	present_related: opened | default: shelf-exists
@@ -967,6 +981,11 @@ crates/verify/ess-conformance/tests/fixtures/related-copied-view-parameter.yaml	
 crates/verify/ess-conformance/tests/fixtures/related-copied-view-parameter.yaml	shipping.m.Deliver	held_state: conflict | default: delivered
 crates/verify/ess-conformance/tests/fixtures/related-copied-view-parameter.yaml	shipping.m.OpenOrder	default: opened
 crates/verify/ess-conformance/tests/fixtures/related-copied-view-parameter.yaml	shipping.m.Pack	default: packed
+crates/verify/ess-conformance/tests/fixtures/related-field-equals-input.yaml	ir=744466a0868a8f5f36d0dce9cdc121dbba9be5b5a776bbad5e16aa210db5ead5:20279
+crates/verify/ess-conformance/tests/fixtures/related-field-equals-input.yaml	demo.links.DeclareRegion	default: declared
+crates/verify/ess-conformance/tests/fixtures/related-field-equals-input.yaml	demo.links.DefineLink	present_related: unknown-gateway, unknown-region, region-not-served | default: defined
+crates/verify/ess-conformance/tests/fixtures/related-field-equals-input.yaml	demo.links.OpenGateway	present_related: unknown-region | default: opened
+crates/verify/ess-conformance/tests/fixtures/related-field-equals-input.yaml	demo.links.RetireLink	held_state: wrong-state | default: retired
 crates/verify/ess-conformance/tests/fixtures/related-guard-absent-input.yaml	ir=7b3df44a7fee285e2e0f9a8caf8bbbacf722b81109cee68b32b8cbce239c15cb:16823
 crates/verify/ess-conformance/tests/fixtures/related-guard-absent-input.yaml	tenrel.t.DropChild	existence: no-parent | default: dropped
 crates/verify/ess-conformance/tests/fixtures/related-guard-absent-input.yaml	tenrel.t.MakeChild	present_related: unknown-parent, other-tenant | default: made
@@ -1241,6 +1260,13 @@ crates/verify/ess-conformance/tests/fixtures/typed-text-operands.yaml	directory.
 crates/verify/ess-conformance/tests/fixtures/unique-within-scope.yaml	ir=a5045537f91f71ddd32df679f1ce792ec226e079909b138b31dcbe2cf9e34c24:13135
 crates/verify/ess-conformance/tests/fixtures/unique-within-scope.yaml	demo.binding.BindIdentity	related_row: already-bound | present_related: claims-taken | default: bound
 crates/verify/ess-conformance/tests/fixtures/unique-within-scope.yaml	demo.binding.ImportIdentity	existence: already-imported | default: imported
+crates/verify/ess-conformance/tests/fixtures/units-on-pools-in-the-callers-scope.yaml	ir=762c1d003974075baad8f7977474f93d050d24d73534c93e9414318dd9be7541:38018
+crates/verify/ess-conformance/tests/fixtures/units-on-pools-in-the-callers-scope.yaml	demo.depot.DefineUnit	input_refusal: not-callers-scope | present_related: no-pool, pool-retired, pool-kind, below-minimum | default: defined
+crates/verify/ess-conformance/tests/fixtures/units-on-pools-in-the-callers-scope.yaml	demo.depot.Place1	present_related: no-unit | default: placed
+crates/verify/ess-conformance/tests/fixtures/units-on-pools-in-the-callers-scope.yaml	demo.depot.Place2	present_related: no-unit | default: placed
+crates/verify/ess-conformance/tests/fixtures/units-on-pools-in-the-callers-scope.yaml	demo.depot.Place3	present_related: no-unit | default: placed
+crates/verify/ess-conformance/tests/fixtures/units-on-pools-in-the-callers-scope.yaml	demo.depot.RegisterPool	default: registered
+crates/verify/ess-conformance/tests/fixtures/units-on-pools-in-the-callers-scope.yaml	demo.depot.RetirePool	held_state: wrong-state | default: retired
 crates/verify/ess-conformance/tests/fixtures/updating-commands-keep-scenarios.yaml	ir=2fe63296436cb312cf9cd7334ca7df41ffbfc151b637e4b80b383d23f80f8d2a:25236
 crates/verify/ess-conformance/tests/fixtures/updating-commands-keep-scenarios.yaml	demo.agents.CreateAgent	default: accepted
 crates/verify/ess-conformance/tests/fixtures/updating-commands-keep-scenarios.yaml	demo.agents.MintEmbedToken	default: minted

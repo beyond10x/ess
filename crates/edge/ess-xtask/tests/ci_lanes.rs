@@ -6746,6 +6746,76 @@ fn the_release_check_runs_the_synthesis_sources_stamp_test() {
     );
 }
 
+/// The `--test` targets `command` names, in order.
+fn named_test_targets(command: &str) -> Vec<String> {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    words
+        .windows(2)
+        .filter(|pair| pair[0] == "--test")
+        .map(|pair| pair[1].to_owned())
+        .collect()
+}
+
+/// 0.99.20 refused a Timestamp compared with text that is no RFC 3339 instant, and its local gate,
+/// which named the tests of the synthesis change only, missed the control model of
+/// `expression_distinct` that the refusal hits; the test shards of its pull request found it.
+/// `task release-check` runs every `ess-conformance` test target named `expression_*`, as a test
+/// step, so a validation change that breaks one fails on the local gate.
+#[test]
+fn the_release_check_runs_every_expression_test_of_the_conformance_crate() {
+    let tests = workspace_root().join("crates/verify/ess-conformance/tests");
+    let mut expected: Vec<String> = fs::read_dir(&tests)
+        .expect("the conformance tests")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
+        .filter_map(|path| {
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .map(str::to_owned)
+        })
+        .filter(|stem| stem.starts_with("expression_"))
+        .collect();
+    expected.sort();
+    assert!(
+        expected.len() >= 10,
+        "the conformance crate has its expression tests: {expected:?}"
+    );
+    let targets = expected
+        .iter()
+        .map(|target| format!("--test {target}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let lines = shell_commands(&yaml("Taskfile.yml"), "release-check");
+    let run = lines
+        .iter()
+        .filter(|line| line.contains("release-check"))
+        .map(|line| within_test_step(line, "release-check"))
+        .find(|command| command.contains("--test expression_"))
+        .unwrap_or_else(|| {
+            panic!("`release-check` runs no expression test as its test step: {lines:?}")
+        });
+    let mut ran = named_test_targets(&run);
+    ran.sort();
+    assert_eq!(
+        ran, expected,
+        "`release-check`'s test step runs every `expression_*` test target: {run}"
+    );
+    assert_eq!(
+        run,
+        format!(
+            "cargo nextest run --package ess-conformance --locked --profile ci --no-fail-fast \
+             {targets}"
+        ),
+        "`release-check` runs every expression test whole, unfiltered, in the gate's nextest form"
+    );
+    let build = format!("cargo test --package ess-conformance --locked {targets} --no-run");
+    assert!(
+        lines.contains(&build),
+        "`release-check` compiles the expression tests outside its test step (`{build}`): \
+         {lines:?}"
+    );
+}
+
 #[test]
 fn every_test_running_step_of_the_gate_runs_under_its_step_limit() {
     let taskfile = yaml("Taskfile.yml");

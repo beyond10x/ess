@@ -2634,18 +2634,22 @@ impl<E: TypeEnvironment> Checker<'_, E> {
         if typed.instant && self.current_time_literal(expression, path, op, text) {
             return;
         }
-        if typed.instant
-            && op.needs_ordering()
-            && ess_primitives::time::Rfc3339Instant::parse_rfc3339(text).is_none()
-        {
+        // Under `==` and `!=` too: text that is no instant equals no Timestamp, and synthesis
+        // sent it as one (`now + <a field>`, whose magnitude no offset reads, was kept as text).
+        if typed.instant && ess_primitives::time::Rfc3339Instant::parse_rfc3339(text).is_none() {
+            let compares = if op.needs_ordering() {
+                "orders the Timestamp"
+            } else {
+                "compares the Timestamp"
+            };
             self.checked.errors.push(error(
                 self.owner,
                 ValidationCode::TypeMismatch,
                 Some(path),
                 None,
                 format!(
-                    "`{expression}` orders the Timestamp `{path}` against \"{text}\", which is \
-                     not an RFC 3339 instant; write one such as \"2020-01-01T00:00:00Z\""
+                    "`{expression}` {compares} `{path}` against \"{text}\", which is not an RFC \
+                     3339 instant; write one such as \"2020-01-01T00:00:00Z\""
                 ),
             ));
         }
@@ -3531,7 +3535,39 @@ impl<E: TypeEnvironment> Checker<'_, E> {
             ));
             return;
         }
+        if self.binder_literal(predicate, path, op.keyword(), text) {
+            return;
+        }
         self.namespace_spelling(predicate, path, text);
+    }
+
+    /// A text operator's literal that names a binder in scope: the operator compares with the
+    /// text of the binder's name, never with the element it binds, so `{path: {starts_with: p}}`
+    /// under `as: p` held for a path starting with the letter `p`. Refused as a quoted binder
+    /// under `==` is; `true` when it was.
+    fn binder_literal(
+        &mut self,
+        predicate: &Predicate,
+        path: &FactPath,
+        op: &str,
+        text: &str,
+    ) -> bool {
+        if !self.bindings.iter().any(|binding| binding.name == text) {
+            return false;
+        }
+        self.checked.errors.push(error(
+            self.owner,
+            ValidationCode::TypeMismatch,
+            Some(path),
+            None,
+            format!(
+                "`{predicate}` reads `{text}` as the text literal \"{text}\", not the binder \
+                 `{text}`: `{op}` compares with a text literal only, so it never reads the element \
+                 the binder names. Compare with the binder by `==`, such as `{path} == {text}`, or \
+                 write the literal text"
+            ),
+        ));
+        true
     }
 
     /// From `ess/22`, a string operator's literal spelled `param.<name>` or `input.<name>` where
@@ -3741,7 +3777,9 @@ impl<E: TypeEnvironment> Checker<'_, E> {
                          `{text}`: `{op}` compares with literals only"
                     ),
                 ));
+                continue;
             }
+            self.binder_literal(predicate, path, op.keyword(), text);
         }
     }
 

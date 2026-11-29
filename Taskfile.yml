@@ -848,9 +848,11 @@ tasks:
       - cargo xtask release verify
       - cargo xtask release notes --check
       - cargo test --package ess-conformance --locked --test synthesis_suite_bytes_table --no-run
+      - cargo test --package ess-conformance --locked --test expression_a1 --test expression_a2 --test expression_a4 --test expression_arithmetic_and_time --test expression_distinct --test expression_format_suite40 --test expression_identity --test expression_roots --test expression_timestamp --test expression_utf8_bytes --no-run
       - rm -f target/nextest/ci/junit.xml
       - defer: { task: test-slowest }
       - '{{.TEST_STEP}} release-check 120 cargo nextest run --package ess-conformance --locked --profile ci --no-fail-fast --test synthesis_suite_bytes_table the_synthesis_sources_digest_matches_the_committed_stamp'
+      - '{{.TEST_STEP}} release-check 120 cargo nextest run --package ess-conformance --locked --profile ci --no-fail-fast --test expression_a1 --test expression_a2 --test expression_a4 --test expression_arithmetic_and_time --test expression_distinct --test expression_format_suite40 --test expression_identity --test expression_roots --test expression_timestamp --test expression_utf8_bytes'
 
   action-check:
     cmds:

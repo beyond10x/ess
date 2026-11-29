@@ -1474,6 +1474,139 @@ impl FactSource for InputFacts<'_> {
     }
 }
 
+/// The facts of a candidate that differs from the one `base` was flattened from in a few
+/// top-level fields only: those fields bound again, every other read answered by `base`.
+///
+/// A field's facts all lie under its own name and [`bind`] projects each field alone, so this
+/// answers every read exactly as [`flatten`] of the whole changed candidate would, and refuses
+/// exactly where it would: only a changed field can be refused, `base` having been bound.
+pub(crate) struct Rebound<'a, 'ir> {
+    base: &'a InputFacts<'ir>,
+    changed: BTreeSet<&'a str>,
+    facts: FactStore,
+    types: &'a Declared,
+}
+
+/// [`Rebound`]: `base` with each field in `changed` bound to its new value, or left out where
+/// that is `None`, with `types` keeping what the declared types answer across every candidate
+/// rebound on `base`.
+pub(crate) fn rebind<'a, 'ir>(
+    base: &'a InputFacts<'ir>,
+    changed: &'a BTreeMap<String, Option<Node>>,
+    types: &'a Declared,
+) -> Result<Rebound<'a, 'ir>, ShapeErrors> {
+    let mut facts = FactStore::new();
+    let mut errors = Vec::new();
+    for field in &base.command.input {
+        let Some(value) = changed.get(&field.name) else {
+            continue;
+        };
+        let Ok(path) = FactPath::new(&field.name) else {
+            errors.push(ShapeError::UnnameableField {
+                field: field.name.clone(),
+            });
+            continue;
+        };
+        match value {
+            Some(value) => project(
+                base.ir,
+                &field.type_ref,
+                value,
+                &path,
+                0,
+                &mut facts,
+                &mut errors,
+            ),
+            None if admits_absence(base.ir, &field.type_ref, 0) => {}
+            None => errors.push(ShapeError::MissingField {
+                at: String::new(),
+                field: field.name.clone(),
+            }),
+        }
+    }
+    for name in changed.keys() {
+        if !base.command.input.iter().any(|field| &field.name == name) {
+            errors.push(ShapeError::UndeclaredField {
+                at: String::new(),
+                field: name.clone(),
+            });
+        }
+    }
+    if errors.is_empty() {
+        Ok(Rebound {
+            base,
+            changed: changed.keys().map(String::as_str).collect(),
+            facts,
+            types,
+        })
+    } else {
+        Err(ShapeErrors(errors))
+    }
+}
+
+impl Rebound<'_, '_> {
+    /// The store that answers a read of `path`: the rebound one for a changed field.
+    fn store(&self, path: &FactPath) -> &FactStore {
+        match path.segments().first() {
+            Some(field) if self.changed.contains(field.as_str()) => &self.facts,
+            _ => &self.base.facts,
+        }
+    }
+}
+
+impl FactSource for Rebound<'_, '_> {
+    fn fact(&self, path: &FactPath) -> Option<FactValue> {
+        self.store(path).fact(path)
+    }
+
+    fn present(&self, path: &FactPath) -> bool {
+        self.store(path).present(path)
+    }
+
+    fn scales(&self) -> &Scales {
+        self.base.scales()
+    }
+
+    fn orders_text_by_bytes(&self, path: &FactPath) -> bool {
+        self.declared(path, Primitive::Duration, |base, path| {
+            base.orders_text_by_bytes(path)
+        })
+    }
+
+    fn orders_as_instant(&self, path: &FactPath) -> bool {
+        self.declared(path, Primitive::Timestamp, |base, path| {
+            base.orders_as_instant(path)
+        })
+    }
+
+    fn now(&self) -> Option<ess_primitives::time::Rfc3339Instant> {
+        self.base.now()
+    }
+}
+
+/// What the declared types of a command's input answer about each path read, by path and the
+/// primitive asked about ([`Rebound`]): a property of the types alone, which every candidate of
+/// the command shares, so it is resolved once per path rather than once per read.
+pub(crate) type Declared = std::cell::RefCell<BTreeMap<(FactPath, Primitive), bool>>;
+
+impl Rebound<'_, '_> {
+    /// `answer` of `path` for `primitive`, kept in [`Self::types`].
+    fn declared(
+        &self,
+        path: &FactPath,
+        primitive: Primitive,
+        answer: impl FnOnce(&InputFacts<'_>, &FactPath) -> bool,
+    ) -> bool {
+        let key = (path.clone(), primitive);
+        if let Some(known) = self.types.borrow().get(&key) {
+            return *known;
+        }
+        let known = answer(self.base, path);
+        self.types.borrow_mut().insert(key, known);
+        known
+    }
+}
+
 /// Where a fact path lands in a set of declared fields.
 ///
 /// Public because the same question is asked of two different surfaces. A guard reads a *command's
