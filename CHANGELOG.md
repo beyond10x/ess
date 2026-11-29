@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.99.20] — 2026-11-29
+
 ### Fixed
 
 - `ess validate` refuses a binder in scope as the operand of a text operator (`starts_with`, `ends_with`, `contains`, `equals_ignore_case`, `in_ignore_case`) with `ESS-COMMAND-002`. The operand was read as the literal text of the binder's name, so `forall: {in: paths, as: p, that: input.path starts_with p}` compared with the text "p" and never with the element.
@@ -10,6 +12,8 @@
 - `ess verify conform synthesize` arranges a guard comparing a related row's field with an input (`when_related: {via: input.gateway_id, predicate: region_id != input.region_id}`) on the identity the input sends. The related row stored a captured identity that compared with the sent literal as undecided, so the guard's branch was refused and the default's scenario named the wrong row.
 
 A pinned suite of a model with such a branch gains or changes those scenarios when it is synthesized anew; every other suite keeps its bytes.
+
+Language: 0 general, 0 one-to-one, 0 part (general share 0%; cumulative 17%).
 
 ## [0.99.19] — 2026-11-29
 
