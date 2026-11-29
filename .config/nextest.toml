@@ -190,90 +190,41 @@ slow-timeout = { period = "67s", terminate-after = 1 }
 filter = "binary_id(ess-conformance::undeclared_fields) & test(=the_typescript_runner_gives_the_native_verdicts_on_the_same_vectors)"
 slow-timeout = { period = "78s", terminate-after = 1 }
 
-# 51.322 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::actor_grants) & test(=the_go_server_refuses_a_caller_no_grant_admits_before_the_port_runs)"
-slow-timeout = { period = "62s", terminate-after = 1 }
-
-# 60.075 s on CI, run 45879426222 (over 60 s in 1 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::adversary_go_behaviour_pass2) & test(=adversary_a_domain_named_like_a_standard_library_import_still_builds)"
-slow-timeout = { period = "73s", terminate-after = 1 }
-
-# 68.502 s on CI, run 45955734414 (over 60 s in 3 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::adversary_related_guard_behaviour_pass1) & test(=adv319_a_missing_row_answered_before_existing_instance_is_caught_go)"
-slow-timeout = { period = "83s", terminate-after = 1 }
-
-# 53.863 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::adversary_related_guard_behaviour_pass1) & test(=adv319_a_related_row_of_another_domain_go)"
-slow-timeout = { period = "65s", terminate-after = 1 }
-
-# 83.313 s on CI, run 46005987110 (over 60 s in 8 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::adversary_related_guard_behaviour_pass1) & test(=adv319_concurrent_requests_against_the_go_entry_point_race_free)"
-slow-timeout = { period = "100s", terminate-after = 1 }
-
-# 55.823 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::adversary_related_guard_behaviour_pass1) & test(=adv319_existing_instance_answers_before_a_missing_related_row_go)"
-slow-timeout = { period = "67s", terminate-after = 1 }
-
-# 94.565 s on CI, run 45955734414 (over 60 s in 14 of 14 runs)
+# 94.565 s on CI, run 45955734414 (over 60 s in 14 of 14 runs); lowered on 2026-11-29: Go's cache
+# warmed before the step, each runner package built once; 40-46 s on a 4-thread node run of every
+# test of its binary at once
 [[profile.ci.overrides]]
 filter = "binary_id(ess-synth::adversary_related_guard_behaviour_pass1) & test(=adv319_generated_go_answers_every_sequence_as_the_interpreter)"
-slow-timeout = { period = "114s", terminate-after = 1 }
+slow-timeout = { period = "90s", terminate-after = 1 }
 
 # 60.167 s on CI, run 45819511304 (over 60 s in 1 of 14 runs)
 [[profile.ci.overrides]]
 filter = "binary_id(ess-synth::adversary_related_guard_behaviour_pass1) & test(=adv319_generated_rust_answers_every_sequence_as_the_interpreter)"
 slow-timeout = { period = "73s", terminate-after = 1 }
 
-# 62.837 s on CI, run 45955734414 (over 60 s in 2 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::declared_behaviour) & test(=an_absent_optional_reference_reads_no_row_go)"
-slow-timeout = { period = "76s", terminate-after = 1 }
-
-# 53.109 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::declared_behaviour) & test(=a_related_guard_command_is_generated_and_passes_its_suite_go)"
-slow-timeout = { period = "64s", terminate-after = 1 }
-
 # 69.791 s on CI, run 45901071526 (over 60 s in 5 of 14 runs)
 [[profile.ci.overrides]]
 filter = "binary_id(ess-synth::emit_swap_served) & test(=a_typescript_runner_that_discards_event_expectations_fails_the_audit)"
 slow-timeout = { period = "84s", terminate-after = 1 }
 
-# 180.826 s on CI, run 45879426222 (over 60 s in 14 of 14 runs)
+# 180.826 s on CI, run 45879426222 (over 60 s in 14 of 14 runs); lowered on 2026-11-29: Go's cache
+# warmed before the step, each runner package built once; 40-46 s on a 4-thread node run of every
+# test of its binary at once
 [[profile.ci.overrides]]
 filter = "binary_id(ess-synth::emit_swap_served) & test(=the_generated_runners_kill_every_swap_against_each_generated_service_as_the_native_one_does)"
-slow-timeout = { period = "217s", terminate-after = 1 }
+slow-timeout = { period = "90s", terminate-after = 1 }
 
-# 116.783 s on CI, run 45955734414 (over 60 s in 14 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::external_request_binding) & test(=go_matching_and_missing_proof_controls_compile_and_execute)"
-slow-timeout = { period = "141s", terminate-after = 1 }
-
-# 106.740 s on CI, run 45819511304 (over 60 s in 14 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::external_request_binding) & test(=go_substituted_request_is_refused_by_direct_and_http)"
-slow-timeout = { period = "129s", terminate-after = 1 }
-
-# 231.575 s on CI, run 45996485809 (over 60 s in 14 of 14 runs)
+# 231.575 s on CI, run 45996485809 (over 60 s in 14 of 14 runs); lowered on 2026-11-29: one cold
+# Rust build per test since (one per layout and model before), and Go's cache warmed before the step
 [[profile.ci.overrides]]
 filter = "binary_id(ess-synth::external_request_binding) & test(=no_use_and_owed_only_models_compile_without_an_external_port)"
-slow-timeout = { period = "278s", terminate-after = 1 }
+slow-timeout = { period = "72s", terminate-after = 1 }
 
-# 292.986 s on CI, run 45879426222 (over 60 s in 14 of 14 runs)
+# 292.986 s on CI, run 45879426222 (over 60 s in 14 of 14 runs); lowered on 2026-11-29: one cold
+# Rust build per test since (one per layout and model before), and Go's cache warmed before the step
 [[profile.ci.overrides]]
 filter = "binary_id(ess-synth::external_request_binding) & test(=served_code_alias_preserves_direct_and_http_request_binding)"
-slow-timeout = { period = "352s", terminate-after = 1 }
-
-# 54.327 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::json_go) & test(=issue_224_json_round_trips_through_the_go_server_package)"
-slow-timeout = { period = "66s", terminate-after = 1 }
+slow-timeout = { period = "72s", terminate-after = 1 }
 
 # 286.783 s on CI, run 45819511304 (over 60 s in 14 of 14 runs)
 [[profile.ci.overrides]]
@@ -285,60 +236,10 @@ slow-timeout = { period = "345s", terminate-after = 1 }
 filter = "binary_id(ess-synth::one_time_wasm) & test(=shared_disclosure_controls_execute_inside_wasm_through_browser_bridge)"
 slow-timeout = { period = "340s", terminate-after = 1 }
 
-# 69.082 s on CI, run 45966151501 (over 60 s in 8 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::optional_recursive_codecs) & test(=adv_g_dotted_and_coded_labels_reach_every_rust_and_go_site)"
-slow-timeout = { period = "83s", terminate-after = 1 }
-
-# 72.985 s on CI, run 45879426222 (over 60 s in 8 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::optional_recursive_codecs) & test(=a_variant_code_names_its_identifier_on_every_target)"
-slow-timeout = { period = "88s", terminate-after = 1 }
-
-# 67.090 s on CI, run 45819511304 (over 60 s in 2 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::optional_recursive_codecs) & test(=dotted_labels_synthesize_as_derived_identifiers_on_every_code_target)"
-slow-timeout = { period = "81s", terminate-after = 1 }
-
-# 60.320 s on CI, run 45819511304 (over 60 s in 1 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::optional_recursive_codecs) & test(=go_server_codecs_carry_labels_and_recursive_values)"
-slow-timeout = { period = "73s", terminate-after = 1 }
-
-# 52.716 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::served_entry) & test(=generated_names_do_not_hide_ports_or_runtime_imports)"
-slow-timeout = { period = "64s", terminate-after = 1 }
-
-# 62.542 s on CI, run 45879426222 (over 60 s in 1 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::served_unfinished_committed) & test(=the_go_server_answers_a_failed_delivery_as_committed)"
-slow-timeout = { period = "76s", terminate-after = 1 }
-
 # 52.196 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
 [[profile.ci.overrides]]
 filter = "binary_id(ess-synth::typed_text_operands) & test(=t200_the_generated_rust_system_applies_every_operand_and_each_fault_fails)"
 slow-timeout = { period = "63s", terminate-after = 1 }
-
-# 77.208 s on CI, run 45879426222 (over 60 s in 1 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::union_unit_variants) & test(=go_server_codecs_round_trip_both_variants_and_refuse_the_malformed_shapes)"
-slow-timeout = { period = "93s", terminate-after = 1 }
-
-# 55.138 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::union_unit_variants_adversary) & test(=the_go_target_vets_an_optional_union_with_a_unit_variant)"
-slow-timeout = { period = "67s", terminate-after = 1 }
-
-# 72.187 s on CI, run 45879426222 (over 60 s in 1 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::view_params_served) & test(=a_param_bound_by_the_ui_binding_reaches_the_port_through_both_servers)"
-slow-timeout = { period = "87s", terminate-after = 1 }
-
-# 58.904 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::view_params_served) & test(=a_request_head_past_the_shared_bound_is_a_431_from_both_servers)"
-slow-timeout = { period = "71s", terminate-after = 1 }
 
 # 51.779 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
 [[profile.ci.overrides]]
@@ -402,28 +303,3 @@ slow-timeout = { period = "192s", terminate-after = 1 }
 [[profile.slow.overrides]]
 filter = "binary_id(ess-conformance::synthesis_suite_bytes_table) & test(=every_repository_model_keeps_its_synthesized_bytes)"
 slow-timeout = { period = "67s", terminate-after = 1 }
-
-# 221.704 s on CI, run 45970627096 (over 60 s in 12 of 12 runs)
-[[profile.slow.overrides]]
-filter = "binary_id(ess-synth::adversary_e_u2_bytes) & test(=adv_e_u2_byte_identity_probe)"
-slow-timeout = { period = "267s", terminate-after = 1 }
-
-# 337.143 s on CI, run 45970627096 (over 60 s in 12 of 12 runs)
-[[profile.slow.overrides]]
-filter = "binary_id(ess-synth::adversary_e_u6_bytes) & test(=adv_e_u6_byte_identity_probe)"
-slow-timeout = { period = "405s", terminate-after = 1 }
-
-# 119.806 s on CI, run 45970627096 (over 60 s in 8 of 12 runs)
-[[profile.slow.overrides]]
-filter = "binary_id(ess-synth::generated_view_queries) & test(=conditional_measure_all_six_functions_execute_in_the_generated_go_queries)"
-slow-timeout = { period = "144s", terminate-after = 1 }
-
-# 132.444 s on CI, run 45970627096 (over 60 s in 8 of 12 runs)
-[[profile.slow.overrides]]
-filter = "binary_id(ess-synth::generated_view_queries) & test(=conditional_measure_all_six_functions_execute_in_the_generated_rust_queries)"
-slow-timeout = { period = "159s", terminate-after = 1 }
-
-# 57.113 s on CI at most, under 60 s in all 12 runs; held at 1.2 times it, at most 72 s
-[[profile.slow.overrides]]
-filter = "binary_id(ess-synth::generated_view_queries) & test(=the_rust_servers_of_the_workbench_views_answer_their_parameters_and_orders)"
-slow-timeout = { period = "69s", terminate-after = 1 }

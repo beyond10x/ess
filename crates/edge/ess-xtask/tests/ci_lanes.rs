@@ -7023,36 +7023,15 @@ ess-conformance::row_sets_runtimes row_sets_typescript_gives_the_reference_verdi
 ess-conformance::runtime_parity_go_28_35 direct_profile_preserves_presence_and_payload_local_bounds 72
 ess-conformance::set_effects_go go_gives_the_reference_verdict_for_every_set_effect_mode 67
 ess-conformance::undeclared_fields the_typescript_runner_gives_the_native_verdicts_on_the_same_vectors 78
-ess-synth::actor_grants the_go_server_refuses_a_caller_no_grant_admits_before_the_port_runs 62
-ess-synth::adversary_go_behaviour_pass2 adversary_a_domain_named_like_a_standard_library_import_still_builds 73
-ess-synth::adversary_related_guard_behaviour_pass1 adv319_a_missing_row_answered_before_existing_instance_is_caught_go 83
-ess-synth::adversary_related_guard_behaviour_pass1 adv319_a_related_row_of_another_domain_go 65
-ess-synth::adversary_related_guard_behaviour_pass1 adv319_concurrent_requests_against_the_go_entry_point_race_free 100
-ess-synth::adversary_related_guard_behaviour_pass1 adv319_existing_instance_answers_before_a_missing_related_row_go 67
-ess-synth::adversary_related_guard_behaviour_pass1 adv319_generated_go_answers_every_sequence_as_the_interpreter 114
+ess-synth::adversary_related_guard_behaviour_pass1 adv319_generated_go_answers_every_sequence_as_the_interpreter 90
 ess-synth::adversary_related_guard_behaviour_pass1 adv319_generated_rust_answers_every_sequence_as_the_interpreter 73
-ess-synth::declared_behaviour an_absent_optional_reference_reads_no_row_go 76
-ess-synth::declared_behaviour a_related_guard_command_is_generated_and_passes_its_suite_go 64
 ess-synth::emit_swap_served a_typescript_runner_that_discards_event_expectations_fails_the_audit 84
-ess-synth::emit_swap_served the_generated_runners_kill_every_swap_against_each_generated_service_as_the_native_one_does 217
-ess-synth::external_request_binding go_matching_and_missing_proof_controls_compile_and_execute 141
-ess-synth::external_request_binding go_substituted_request_is_refused_by_direct_and_http 129
-ess-synth::external_request_binding no_use_and_owed_only_models_compile_without_an_external_port 278
-ess-synth::external_request_binding served_code_alias_preserves_direct_and_http_request_binding 352
-ess-synth::json_go issue_224_json_round_trips_through_the_go_server_package 66
+ess-synth::emit_swap_served the_generated_runners_kill_every_swap_against_each_generated_service_as_the_native_one_does 90
+ess-synth::external_request_binding no_use_and_owed_only_models_compile_without_an_external_port 72
+ess-synth::external_request_binding served_code_alias_preserves_direct_and_http_request_binding 72
 ess-synth::nested_response_wasm actual_wasm_observes_independent_response_event_and_generated_sibling 345
 ess-synth::one_time_wasm shared_disclosure_controls_execute_inside_wasm_through_browser_bridge 340
-ess-synth::optional_recursive_codecs adv_g_dotted_and_coded_labels_reach_every_rust_and_go_site 83
-ess-synth::optional_recursive_codecs a_variant_code_names_its_identifier_on_every_target 88
-ess-synth::optional_recursive_codecs dotted_labels_synthesize_as_derived_identifiers_on_every_code_target 81
-ess-synth::optional_recursive_codecs go_server_codecs_carry_labels_and_recursive_values 73
-ess-synth::served_entry generated_names_do_not_hide_ports_or_runtime_imports 64
-ess-synth::served_unfinished_committed the_go_server_answers_a_failed_delivery_as_committed 76
 ess-synth::typed_text_operands t200_the_generated_rust_system_applies_every_operand_and_each_fault_fails 63
-ess-synth::union_unit_variants go_server_codecs_round_trip_both_variants_and_refuse_the_malformed_shapes 93
-ess-synth::union_unit_variants_adversary the_go_target_vets_an_optional_union_with_a_unit_variant 67
-ess-synth::view_params_served a_param_bound_by_the_ui_binding_reaches_the_port_through_both_servers 87
-ess-synth::view_params_served a_request_head_past_the_shared_bound_is_a_431_from_both_servers 71
 ess-ui-test::adversary_pass2 a_move_of_exactly_the_limit_is_played 63
 ";
 
@@ -7068,11 +7047,6 @@ ess-conformance::adversary_w3_266_267_dump adv_every_model_synthesizes_one_docum
 ess-conformance::enum_presence_guard no_corpus_suite_requires_a_branch_the_precedence_takes_elsewhere 192
 ess-conformance::synthesis_suite_bytes_table every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs 192
 ess-conformance::synthesis_suite_bytes_table every_repository_model_keeps_its_synthesized_bytes 67
-ess-synth::adversary_e_u2_bytes adv_e_u2_byte_identity_probe 267
-ess-synth::adversary_e_u6_bytes adv_e_u6_byte_identity_probe 405
-ess-synth::generated_view_queries conditional_measure_all_six_functions_execute_in_the_generated_go_queries 144
-ess-synth::generated_view_queries conditional_measure_all_six_functions_execute_in_the_generated_rust_queries 159
-ess-synth::generated_view_queries the_rust_servers_of_the_workbench_views_answer_their_parameters_and_orders 69
 ";
 
 /// The pinned exceptions of `list`: `(binary id, test name, seconds)`.
@@ -7490,24 +7464,17 @@ fn adversary_budget_a_feature_off_step_that_wrote_no_report_prints_no_earlier_on
 // Adversary pass 2 on the test budget.
 
 /// The slow lane's tests whose longest time in the CI runs of 2026-11-26 and 2026-11-27 was 50 to
-/// 60 s, each with that time in milliseconds (both in run 45901071526, Slow lane job). AGENTS.md
-/// § Gate: "and so has each
-/// test whose longest time there was 50 to 60 s (1.2 times it, at most 72 s), since tests that
-/// close cross 60 s on some runs". The `slow` profile kills at 60 s and gates the merge (`Gate`
-/// needs `slow`); in run 45901071526 every pinned slow-lane test ran 20 % to 57 % over its longest
-/// time in the four runs before.
-const ADVERSARY_SLOW_NEAR_SIXTY: [(&str, &str, u32); 2] = [
-    (
-        "ess-synth::generated_view_queries",
-        "the_rust_servers_of_the_workbench_views_answer_their_parameters_and_orders",
-        57_113,
-    ),
-    (
-        "ess-conformance::synthesis_suite_bytes_table",
-        "every_repository_model_keeps_its_synthesized_bytes",
-        55_390,
-    ),
-];
+/// 60 s, each with that time in milliseconds (run 45901071526, Slow lane job); the workbench Rust
+/// servers (57,113 ms) left it on 2026-11-29, when their four examples came to share one target.
+/// AGENTS.md § Gate: "and so has each test whose longest time there was 50 to 60 s (1.2 times it,
+/// at most 72 s), since tests that close cross 60 s on some runs". The `slow` profile kills at 60 s
+/// and gates the merge (`Gate` needs `slow`); in run 45901071526 every pinned slow-lane test ran
+/// 20 % to 57 % over its longest time in the four runs before.
+const ADVERSARY_SLOW_NEAR_SIXTY: [(&str, &str, u32); 1] = [(
+    "ess-conformance::synthesis_suite_bytes_table",
+    "every_repository_model_keeps_its_synthesized_bytes",
+    55_390,
+)];
 
 #[test]
 fn adversary_budget_a_slow_lane_test_of_fifty_to_sixty_seconds_has_its_exception() {

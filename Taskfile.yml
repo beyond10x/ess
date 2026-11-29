@@ -136,6 +136,7 @@ tasks:
       - task: library-crate-harness
       - task: refusal-policy-harness
       - task: schema-contract-native-crates
+      - task: go-build-cache
       - cargo test --workspace --exclude ess-xtask --locked
       # The workspace run has serde_json's `arbitrary_precision` on: entity-core enables it, and
       # ess-entity-runtime unifies it in. This run selects packages that do not depend on
@@ -180,6 +181,7 @@ tasks:
       - task: library-crate-harness
       - task: refusal-policy-harness
       - task: schema-contract-native-crates
+      - task: go-build-cache
       # The ten slowest are printed here, before `test-xtask` below writes its own report.
       - |
         set -eu
@@ -230,6 +232,23 @@ tasks:
       - task: library-crate-harness
       - task: refusal-policy-harness
       - task: schema-contract-native-crates
+
+  # The Go standard library, compiled into Go's own build cache once before a test step, as the
+  # tests build it: with cgo and without, and with the race detector. Cold, it was compiled inside
+  # the first Go tests of each shard, once per test running beside them, and held them over 60 s
+  # (2026-11-29). Go keys each cache entry by the digest of its sources and flags, so the tests
+  # read these entries as they are and compile only the generated packages.
+  go-build-cache:
+    desc: Compile the Go standard library into Go's build cache before the tests; does nothing without Go on PATH.
+    cmds:
+      - |
+        if ! command -v go > /dev/null; then
+          echo 'go-build-cache: no go on PATH'
+          exit 0
+        fi
+        CGO_ENABLED=1 go build std
+        CGO_ENABLED=0 go build std
+        CGO_ENABLED=1 go build -race std
 
   # A test that runs cargo builds a crate graph inside its lane
   # (`crates/edge/ess-xtask/tests/no_test_builds.rs`), so the harness the `integer_spellings` test
@@ -649,6 +668,7 @@ tasks:
     env:
       ESS_TUTORIAL_NETWORK: "1"
     cmds:
+      - task: go-build-cache
       - |
         set -eu
         status=0
@@ -705,6 +725,7 @@ tasks:
       - cargo nextest list --archive-file {{.NEXTEST_ARCHIVES}}/workspace-{{.GROUP}}.tar.zst --workspace-remap . --extract-to . --extract-overwrite > /dev/null
       - rm {{.NEXTEST_ARCHIVES}}/workspace-{{.GROUP}}.tar.zst
       - task: restore-harness-modes
+      - task: go-build-cache
       - rm -f target/nextest/ci/junit.xml
       - defer: { task: test-slowest }
       - '{{.TEST_STEP}} test-shard 1483 cargo nextest run --binaries-metadata target/nextest/binaries-metadata.json --cargo-metadata target/nextest/cargo-metadata.json --workspace-remap . --target-dir-remap target --profile ci --no-fail-fast --partition slice:{{.PART}}'

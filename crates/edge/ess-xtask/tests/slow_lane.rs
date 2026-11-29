@@ -20,14 +20,6 @@ const MARKED: &[(&str, &[&str])] = &[
         &["the_walkthrough_runs_the_npm_and_go_blocks_too"],
     ),
     (
-        "crates/generate/ess-synth/tests/adversary_e_u2_bytes.rs",
-        &["adv_e_u2_byte_identity_probe"],
-    ),
-    (
-        "crates/generate/ess-synth/tests/adversary_e_u6_bytes.rs",
-        &["adv_e_u6_byte_identity_probe"],
-    ),
-    (
         "crates/generate/ess-synth/tests/generated_view_queries.rs",
         &[
             "adversary_go_typed_parameters_and_orders_answer_as_the_interpreted_target",
