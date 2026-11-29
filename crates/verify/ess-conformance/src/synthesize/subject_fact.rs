@@ -5797,6 +5797,7 @@ fn creation_inputs(
 /// first witness writing entries there is offered ([`writing_collection`]), and a candidate the
 /// branch's own input guards refuse is grounded against them before it is dropped
 /// ([`grounded_creation`], beyond10x/ess#734).
+#[allow(clippy::too_many_lines)] // Each candidate: the owner-aware `created`, then steered.
 fn make_creations(
     ir: &EssIr,
     entity: &EntityHandle,
@@ -5877,7 +5878,7 @@ fn make_creations(
             grounded_creation(ir, creator, &input, distinction)
         };
         if let Some(input) = input {
-            if let Ok(arrangement) = created(
+            let made = created(
                 ir,
                 entity,
                 creator,
@@ -5885,7 +5886,24 @@ fn make_creations(
                 distinction,
                 arranging,
                 Some(&input),
-            ) {
+            );
+            let made = made.ok().or_else(|| {
+                under
+                    .is_none()
+                    .then(|| {
+                        steered_creation(
+                            ir,
+                            entity,
+                            creator,
+                            actors,
+                            distinction,
+                            arranging,
+                            &input,
+                        )
+                    })
+                    .flatten()
+            });
+            if let Some(arrangement) = made {
                 out.push(arrangement);
             }
         }
@@ -5907,6 +5925,45 @@ fn make_creations(
         ));
     }
     Ok(out)
+}
+
+/// The row a creating branch guarded by a related row leaves for `input`, chosen toward the hints,
+/// where [`created`] could not send it: the related row searched toward the values `input` holds
+/// ([`super::related_guard::drive_toward`]), as the existence family's creation is steered.
+///
+/// [`created`] arranges a related row of its own and sends `input` against it, so a guard comparing
+/// that row with two or more input fields (`any: [kind != input.kind, scope != input.scope]`) takes
+/// the send wherever the row's creator cannot be steered to every compared value at once, and every
+/// row chosen toward the hints was dropped: only the plain row stayed, and a stored-field branch it
+/// does not select was refused (ESS-SYNTH-003). `None` where the entity has an owner, the branch
+/// reads no related row through its input, or the steered search fails too.
+fn steered_creation(
+    ir: &EssIr,
+    entity: &EntityHandle,
+    creator: &Driver<'_>,
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+    distinction: Distinction,
+    arranging: &[&EntityHandle],
+    input: &BTreeMap<String, Node>,
+) -> Option<Arrangement> {
+    if ir.owner_of(entity).is_some()
+        || !super::related_guard::routes(creator.command, creator.outcome)
+    {
+        return None;
+    }
+    let chain: Vec<&EntityHandle> = arranging.iter().copied().chain([entity]).collect();
+    super::created_by(ir, entity, creator, distinction, None, |bound, steps| {
+        super::related_guard::drive_toward(
+            ir,
+            creator,
+            actors,
+            distinction,
+            (bound, steps),
+            input,
+            &chain,
+        )
+    })
+    .ok()
 }
 
 /// The first witness of `creator`'s own input guards that writes entries into a stored collection
@@ -9492,6 +9549,39 @@ fn isolating(
 /// The most further rows the default of one command is witnessed against.
 const MAX_BOUNDARIES: usize = 8;
 
+/// `input` as a further row of [`boundaries`] sends it, where `command` also reads a related row
+/// through its input: with every such reference left out, so no row is read and no `when_related`
+/// branch is selected, as the interpreter reads an absent Optional reference. A further row arranges
+/// no related row, and a reference it sent would name none, so the branch over a missing row
+/// answered instead of the one the boundary expects. `None` where a reference is required; `input`
+/// unchanged for a command reading no related row, or one through a stored field.
+fn no_related_row(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    mut input: BTreeMap<String, Node>,
+) -> Option<BTreeMap<String, Node>> {
+    let rows = super::related_guard::rows(command);
+    if !super::related_guard::uses(command)
+        || rows
+            .iter()
+            .any(|(via, _)| !matches!(via, ess_compiler::ir::ResolvedRelatedVia::Input { .. }))
+    {
+        return Some(input);
+    }
+    if !super::related_guard::optional(command) {
+        return None;
+    }
+    for (via, _) in rows {
+        let field = via.field();
+        let left_out = super::optional_prefixes(ir, command, field)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| field.to_owned());
+        super::set_at(&mut input, &left_out, None);
+    }
+    Some(input)
+}
+
 /// Further rows the default branch is witnessed against, one per conjunct of a guarded sibling.
 ///
 /// One row refuting a conjunctive guard shows only that *some* conjunct is read: `Express` at
@@ -9600,19 +9690,32 @@ pub(super) fn boundaries(
                 {
                     return Ok(None);
                 }
-                if limit {
-                    return answer_at(ir, command, entity, node);
-                }
-                return Ok(
+                let found = if limit {
+                    answer_at(ir, command, entity, node)?
+                } else {
                     reach_at(ir, command, outcome, entity, node)?.map(|input| (input, outcome))
-                );
+                };
+                let Some((input, answering)) = found else {
+                    return Ok(None);
+                };
+                let Some(sent) = no_related_row(ir, command, input) else {
+                    return Ok(None);
+                };
+                let still = selects(ir, command, entity, node, &sent, Order::Unique)?;
+                return Ok(still
+                    .is_some_and(|branch| branch.name == answering.name)
+                    .then_some((sent, answering)));
             }
             let mut unsure = undecided.get();
+            let inputs = linked_inputs(ir, command, entity, node)?
+                .into_iter()
+                .filter_map(|input| no_related_row(ir, command, input))
+                .collect();
             let found = goal_input(
                 ir,
                 (command, outcome),
                 (entity, node),
-                (linked_inputs(ir, command, entity, node)?, &|_| Ok(true)),
+                (inputs, &|_| Ok(true)),
                 (&refuted, &held),
                 &mut unsure,
             );
