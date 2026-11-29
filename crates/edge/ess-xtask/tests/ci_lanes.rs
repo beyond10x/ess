@@ -7031,38 +7031,18 @@ ess-cli::explore_optional_unknown_concurrent actual_concurrent_ports_record_opti
 ess-cli::generate_ui_tui the_built_crate_reads_a_view_from_a_synthesized_gatepass_server 71
 ess-cli::generate_ui_tui the_generated_crate_builds_and_its_help_names_base_url 94
 ess-cli::known_failures_cli mutation_audit_of_a_generated_go_runner_under_a_bound_declaration 72
-ess-conformance::adversary_273_pass1 sweep_every_input_identity_an_event_copies_is_compared 70
-ess-conformance::adversary_273_pass1 sweep_identity_comparisons_never_fail_the_reference_interpreter 111
 ess-conformance::adversary_287_pass1 caller_upsert_go_and_typescript_match_actual_native_outcomes 101
 ess-conformance::adversary_287_pass1 wasm_executes_the_same_shared_row_and_isolation_fixtures 300
-ess-conformance::adversary_e1_reachability go_gives_the_native_verdict_at_every_position 129
-ess-conformance::adversary_e1_reachability typescript_gives_the_native_verdict_at_every_position 155
 ess-conformance::adversary_ess_issues_2_u9 accepting_pairs_over_the_enum_stand_in_decide_soundly 63
 ess-conformance::adversary_ess_issues_2_u9 guards_differing_only_by_the_answer_stay_scored 63
 ess-conformance::adversary_ess_issues_2_u9 not_and_defined_decide_soundly 66
-ess-conformance::adversary_map_witness_pass1 adv196_go_runtime_agrees_and_catches_every_dropped_map 151
-ess-conformance::adversary_mutate_pass2 a_mutant_whose_only_excluded_scenario_is_unchanged_from_the_baseline_survives 79
 ess-conformance::adversary_u22_pass2 every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario 268
 ess-conformance::adversary_u22_pass3 every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario 440
 ess-conformance::adversary_u22_pass3 guards_sharing_an_enum_have_their_scenarios_at_sixteen_variants_and_name_the_bound_at_seventeen 176
 ess-conformance::adversary_w3_389_s2_pass1 adversary_player_and_rust_agree_a_1025_source_manifest_is_a_resource_limit 90
-ess-conformance::aggregate_delta_go go_gives_the_reference_verdict_for_every_change_mutant_on_both_seeds 97
 ess-conformance::aggregate_group_selection the_generated_go_runtime_agrees_with_the_native_runner 116
 ess-conformance::aggregate_group_selection the_generated_typescript_runtime_agrees_with_the_native_runner 97
 ess-conformance::aggregate_group_selection the_wasm_runner_agrees_with_the_native_runner 268
-ess-conformance::binding_arrangement_go go_fails_every_drop_control 66
-ess-conformance::binding_arrangement_typescript typescript_fails_every_drop_control 63
-ess-conformance::direct_response_constraints the_go_runner_gives_the_native_verdicts_on_the_same_vectors 77
-ess-conformance::direct_response_constraints the_typescript_runner_gives_the_native_verdicts_on_the_same_vectors 101
-ess-conformance::mixed_guard_overlap no_condition_contradicts_itself 75
-ess-conformance::nested_response_observations actual_foreign_readers_refuse_malformed_authority_before_any_target_callback 236
-ess-conformance::one_row_instance_bound one_row_no_repository_scenario_reads_an_instance_no_earlier_step_binds 97
-ess-conformance::one_time_compact_suite a_malformed_absent_run_or_unpublished_list_is_refused_by_every_reader 81
-ess-conformance::refusal_policy go_gives_the_native_verdicts_for_every_sender 66
-ess-conformance::row_sets_runtimes row_sets_typescript_gives_the_reference_verdicts_for_the_healthy_and_each_faulty_target 90
-ess-conformance::runtime_parity_go_28_35 direct_profile_preserves_presence_and_payload_local_bounds 72
-ess-conformance::set_effects_go go_gives_the_reference_verdict_for_every_set_effect_mode 67
-ess-conformance::undeclared_fields the_typescript_runner_gives_the_native_verdicts_on_the_same_vectors 78
 ess-synth::actor_grants the_go_server_refuses_a_caller_no_grant_admits_before_the_port_runs 62
 ess-synth::adversary_go_behaviour_pass2 adversary_a_domain_named_like_a_standard_library_import_still_builds 73
 ess-synth::adversary_related_guard_behaviour_pass1 adv319_a_missing_row_answered_before_existing_instance_is_caught_go 83
@@ -7104,10 +7084,7 @@ ess-conformance::adversary_287_pass1 caller_upsert_wasm_matches_actual_native_ou
 ess-conformance::adversary_u22_pass1 a_refusal_the_step_bound_cut_short_names_the_bound 99
 ess-conformance::adversary_u22_pass1 every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario 375
 ess-conformance::adversary_u22_pass1 every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario 227
-ess-conformance::adversary_w3_266_267_dump adv_every_model_synthesizes_one_document_and_dumps_for_base_comparison 341
-ess-conformance::enum_presence_guard no_corpus_suite_requires_a_branch_the_precedence_takes_elsewhere 192
 ess-conformance::synthesis_suite_bytes_table every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs 192
-ess-conformance::synthesis_suite_bytes_table every_repository_model_keeps_its_synthesized_bytes 67
 ess-synth::adversary_e_u2_bytes adv_e_u2_byte_identity_probe 267
 ess-synth::adversary_e_u6_bytes adv_e_u6_byte_identity_probe 405
 ess-synth::generated_view_queries conditional_measure_all_six_functions_execute_in_the_generated_go_queries 144
@@ -7535,19 +7512,14 @@ fn adversary_budget_a_feature_off_step_that_wrote_no_report_prints_no_earlier_on
 /// test whose longest time there was 50 to 60 s (1.2 times it, at most 72 s), since tests that
 /// close cross 60 s on some runs". The `slow` profile kills at 60 s and gates the merge (`Gate`
 /// needs `slow`); in run 45901071526 every pinned slow-lane test ran 20 % to 57 % over its longest
-/// time in the four runs before.
-const ADVERSARY_SLOW_NEAR_SIXTY: [(&str, &str, u32); 2] = [
-    (
-        "ess-synth::generated_view_queries",
-        "the_rust_servers_of_the_workbench_views_answer_their_parameters_and_orders",
-        57_113,
-    ),
-    (
-        "ess-conformance::synthesis_suite_bytes_table",
-        "every_repository_model_keeps_its_synthesized_bytes",
-        55_390,
-    ),
-];
+/// time in the four runs before. `synthesis_suite_bytes_table`'s
+/// `every_repository_model_keeps_its_synthesized_bytes` (55,390 ms) left the list when it came to
+/// read the synthesized corpus instead of synthesizing every model (under 1 s on the build node).
+const ADVERSARY_SLOW_NEAR_SIXTY: [(&str, &str, u32); 1] = [(
+    "ess-synth::generated_view_queries",
+    "the_rust_servers_of_the_workbench_views_answer_their_parameters_and_orders",
+    57_113,
+)];
 
 #[test]
 fn adversary_budget_a_slow_lane_test_of_fifty_to_sixty_seconds_has_its_exception() {

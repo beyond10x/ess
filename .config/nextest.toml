@@ -230,16 +230,6 @@ slow-timeout = { period = "94s", terminate-after = 1 }
 filter = "binary_id(ess-cli::known_failures_cli) & test(=mutation_audit_of_a_generated_go_runner_under_a_bound_declaration)"
 slow-timeout = { period = "72s", terminate-after = 1 }
 
-# 58.167 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_273_pass1) & test(=sweep_every_input_identity_an_event_copies_is_compared)"
-slow-timeout = { period = "70s", terminate-after = 1 }
-
-# 92.487 s on CI, run 45800459549 (over 60 s in 11 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_273_pass1) & test(=sweep_identity_comparisons_never_fail_the_reference_interpreter)"
-slow-timeout = { period = "111s", terminate-after = 1 }
-
 # 84.143 s on CI, run 45955734414 (over 60 s in 9 of 14 runs)
 [[profile.ci.overrides]]
 filter = "binary_id(ess-conformance::adversary_287_pass1) & test(=caller_upsert_go_and_typescript_match_actual_native_outcomes)"
@@ -249,16 +239,6 @@ slow-timeout = { period = "101s", terminate-after = 1 }
 [[profile.ci.overrides]]
 filter = "binary_id(ess-conformance::adversary_287_pass1) & test(=wasm_executes_the_same_shared_row_and_isolation_fixtures)"
 slow-timeout = { period = "300s", terminate-after = 1 }
-
-# 107.081 s on CI, run 45898236720 (over 60 s in 14 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_e1_reachability) & test(=go_gives_the_native_verdict_at_every_position)"
-slow-timeout = { period = "129s", terminate-after = 1 }
-
-# 129.030 s on CI, run 45800459549 (over 60 s in 14 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_e1_reachability) & test(=typescript_gives_the_native_verdict_at_every_position)"
-slow-timeout = { period = "155s", terminate-after = 1 }
 
 # 52.199 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
 [[profile.ci.overrides]]
@@ -274,16 +254,6 @@ slow-timeout = { period = "63s", terminate-after = 1 }
 [[profile.ci.overrides]]
 filter = "binary_id(ess-conformance::adversary_ess_issues_2_u9) & test(=not_and_defined_decide_soundly)"
 slow-timeout = { period = "66s", terminate-after = 1 }
-
-# 125.150 s on CI, run 45967418523 (over 60 s in 14 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_map_witness_pass1) & test(=adv196_go_runtime_agrees_and_catches_every_dropped_map)"
-slow-timeout = { period = "151s", terminate-after = 1 }
-
-# 65.515 s on CI, run 45898236720 (over 60 s in 9 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_mutate_pass2) & test(=a_mutant_whose_only_excluded_scenario_is_unchanged_from_the_baseline_survives)"
-slow-timeout = { period = "79s", terminate-after = 1 }
 
 # 223.028 s on CI, run 45967957305 (over 60 s in 14 of 14 runs)
 [[profile.ci.overrides]]
@@ -305,11 +275,6 @@ slow-timeout = { period = "176s", terminate-after = 1 }
 filter = "binary_id(ess-conformance::adversary_w3_389_s2_pass1) & test(=adversary_player_and_rust_agree_a_1025_source_manifest_is_a_resource_limit)"
 slow-timeout = { period = "90s", terminate-after = 1 }
 
-# 80.362 s on CI, run 45819511304 (over 60 s in 12 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::aggregate_delta_go) & test(=go_gives_the_reference_verdict_for_every_change_mutant_on_both_seeds)"
-slow-timeout = { period = "97s", terminate-after = 1 }
-
 # 96.038 s on CI, run 45898236720 (over 60 s in 14 of 14 runs)
 [[profile.ci.overrides]]
 filter = "binary_id(ess-conformance::aggregate_group_selection) & test(=the_generated_go_runtime_agrees_with_the_native_runner)"
@@ -324,71 +289,6 @@ slow-timeout = { period = "97s", terminate-after = 1 }
 [[profile.ci.overrides]]
 filter = "binary_id(ess-conformance::aggregate_group_selection) & test(=the_wasm_runner_agrees_with_the_native_runner)"
 slow-timeout = { period = "268s", terminate-after = 1 }
-
-# 54.659 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::binding_arrangement_go) & test(=go_fails_every_drop_control)"
-slow-timeout = { period = "66s", terminate-after = 1 }
-
-# 52.163 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::binding_arrangement_typescript) & test(=typescript_fails_every_drop_control)"
-slow-timeout = { period = "63s", terminate-after = 1 }
-
-# 63.526 s on CI, run 45898236720 (over 60 s in 4 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::direct_response_constraints) & test(=the_go_runner_gives_the_native_verdicts_on_the_same_vectors)"
-slow-timeout = { period = "77s", terminate-after = 1 }
-
-# 84.050 s on CI, run 45966151501 (over 60 s in 9 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::direct_response_constraints) & test(=the_typescript_runner_gives_the_native_verdicts_on_the_same_vectors)"
-slow-timeout = { period = "101s", terminate-after = 1 }
-
-# 61.701 s on CI, run 45879426222 (over 60 s in 1 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::mixed_guard_overlap) & test(=no_condition_contradicts_itself)"
-slow-timeout = { period = "75s", terminate-after = 1 }
-
-# 195.837 s on CI, run 45970627096 (over 60 s in 14 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::nested_response_observations) & test(=actual_foreign_readers_refuse_malformed_authority_before_any_target_callback)"
-slow-timeout = { period = "236s", terminate-after = 1 }
-
-# 80.588 s on CI, run 45879426222 (over 60 s in 7 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::one_row_instance_bound) & test(=one_row_no_repository_scenario_reads_an_instance_no_earlier_step_binds)"
-slow-timeout = { period = "97s", terminate-after = 1 }
-
-# 67.448 s on CI, run 45898236720 (over 60 s in 3 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::one_time_compact_suite) & test(=a_malformed_absent_run_or_unpublished_list_is_refused_by_every_reader)"
-slow-timeout = { period = "81s", terminate-after = 1 }
-
-# 54.412 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::refusal_policy) & test(=go_gives_the_native_verdicts_for_every_sender)"
-slow-timeout = { period = "66s", terminate-after = 1 }
-
-# 74.973 s on CI, run 45879426222 (over 60 s in 1 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::row_sets_runtimes) & test(=row_sets_typescript_gives_the_reference_verdicts_for_the_healthy_and_each_faulty_target)"
-slow-timeout = { period = "90s", terminate-after = 1 }
-
-# 59.187 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::runtime_parity_go_28_35) & test(=direct_profile_preserves_presence_and_payload_local_bounds)"
-slow-timeout = { period = "72s", terminate-after = 1 }
-
-# 55.558 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::set_effects_go) & test(=go_gives_the_reference_verdict_for_every_set_effect_mode)"
-slow-timeout = { period = "67s", terminate-after = 1 }
-
-# 64.631 s on CI, run 45967957305 (over 60 s in 1 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::undeclared_fields) & test(=the_typescript_runner_gives_the_native_verdicts_on_the_same_vectors)"
-slow-timeout = { period = "78s", terminate-after = 1 }
 
 # 51.322 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
 [[profile.ci.overrides]]
@@ -583,25 +483,10 @@ slow-timeout = { period = "375s", terminate-after = 1 }
 filter = "binary_id(ess-conformance::adversary_u22_pass1) & test(=every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario)"
 slow-timeout = { period = "227s", terminate-after = 1 }
 
-# 283.669 s on CI, run 45901071526 (over 60 s in 12 of 12 runs)
-[[profile.slow.overrides]]
-filter = "binary_id(ess-conformance::adversary_w3_266_267_dump) & test(=adv_every_model_synthesizes_one_document_and_dumps_for_base_comparison)"
-slow-timeout = { period = "341s", terminate-after = 1 }
-
-# 159.496 s on CI, run 45970627096 (over 60 s in 11 of 12 runs)
-[[profile.slow.overrides]]
-filter = "binary_id(ess-conformance::enum_presence_guard) & test(=no_corpus_suite_requires_a_branch_the_precedence_takes_elsewhere)"
-slow-timeout = { period = "192s", terminate-after = 1 }
-
 # 159.464 s on CI, run 45970627096 (over 60 s in 12 of 12 runs)
 [[profile.slow.overrides]]
 filter = "binary_id(ess-conformance::synthesis_suite_bytes_table) & test(=every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs)"
 slow-timeout = { period = "192s", terminate-after = 1 }
-
-# 55.390 s on CI at most, under 60 s in all 12 runs; held at 1.2 times it, at most 72 s
-[[profile.slow.overrides]]
-filter = "binary_id(ess-conformance::synthesis_suite_bytes_table) & test(=every_repository_model_keeps_its_synthesized_bytes)"
-slow-timeout = { period = "67s", terminate-after = 1 }
 
 # 221.704 s on CI, run 45970627096 (over 60 s in 12 of 12 runs)
 [[profile.slow.overrides]]
