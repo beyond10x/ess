@@ -29,7 +29,7 @@ scope:
   path: website/docs/reference/cli.md
 - confidence: inferred
   path: website/docs/reference/formats.md
-revision: 20
+revision: 21
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-22T22:32:35Z", actor: "human:timo", revision: 14}
 - {from: "proposed", to: "active", at: "2026-11-22T22:32:37Z", actor: "human:timo", revision: 15}
@@ -202,3 +202,26 @@ no smaller cut than the class.
 This confirms the premise of decision D4 and its recommended option A: the cut a caller needs is below a class, and the
 faster synthesis of 0.99.9 did not bring any class of this specification under the job limit. Nothing else changes in
 this story.
+
+## A fourth report: a scope of one domain or component, 2026-11-29
+
+A fourth downstream report, public (a library of specification blocks, a hardening pass of 2026-11-29 on ess 0.99.17 and `main` at `71903756b0`): the audit of a model of several domains cannot be limited to one domain or one component. Reproduced by the reporter on both:
+
+- `ess verify conform mutate` has no `--domain`;
+- `--component` is accepted only with `--emit` or `--collect`;
+- `--target` takes no `--component`: the run that scores a suite against a target audits the whole model.
+
+So a caller who wants the audit of one domain's suite against a target runs the mutants of every domain, each mutant still costing one full synthesis of the whole model. The cuts the story holds so far (the class under D3, the slice of sites under D4) shorten the list of mutants; none shortens what one mutant costs or limits the model to the part a suite covers.
+
+Fit, per `.agents/skills/assessing-external-requests/SKILL.md`. The need is a cut by structure: the part of a model a team owns, which is also the part its suite covers. It is a second axis beside D4's, and the two compose (a scope, then a class, then a slice). `ess verify conform run --component` already scopes a run to one component (`story:a-run-with-component-says-what-it-covers-in-text-and-in-json`); this extends the same selector to the audit, and to `--target`. Second adopter: any specification of several domains held by several teams.
+
+### Decisions
+
+- **D5 (open). Which scope does a mutation audit take, and what does it do to the cost of a mutant?** (A) `--domain <name>` (repeatable) and `--component <name>` on `mutate`, with and without `--target`: only the mutation sites of the named domain's declarations or the named component's operations are mutated, and the report lists the sites and the suite scenarios outside the scope as not audited, never as survivors. The synthesis of each mutant stays the whole model's. (B) As A, and each mutant's synthesis is scoped to the same part of the model, so its cost falls with the scope; costs a statement of what a scoped synthesis may leave out and a test that its scenarios equal the whole model's for the part (byte-identity). (C) Nothing new: select by class and slice only. **Recommended: (A) first, then (B) as its own step**, because A is checkable by a single test and fails closed (an unknown name is a refusal, an empty scope is a refusal, not an empty pass), and B changes what synthesis does and needs the byte-identity proof the D2 design page already requires.
+
+### Acceptance
+
+- `mutate --domain <name>` and `mutate --component <name>`, each with `--target`, on a generic model of two domains with invented names, mutate only the named part's sites; the verdicts of the two scopes of a two-domain model, put together, equal the verdicts of the unscoped run for the same classes; a test in `ess-conformance` holds it on a model small enough to synthesize once per mutant, under 60 s.
+- A name no declaration carries, and a scope that selects no site, are refused naming the name or the empty scope, with exit status 2; neither is an empty pass.
+- The report names the scope and counts the sites outside it as not audited; `--emit` and `--report-out` of the unscoped run stay byte-identical.
+- `--component` beside `--target` stops being refused where it is accepted for `--emit`, and the help states the scope rule in one place (`story:a-run-with-component-says-what-it-covers-in-text-and-in-json`).

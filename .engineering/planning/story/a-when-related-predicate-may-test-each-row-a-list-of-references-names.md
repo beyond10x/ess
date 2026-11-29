@@ -14,7 +14,7 @@ relations:
 - informed_by: story:row-queries-quantify-over-a-list-of-references
 - informed_by: story:navigation-reaches-any-depth-in-guards
 - informed_by: story:a-guard-compares-fields-of-two-named-rows
-revision: 2
+revision: 3
 ---
 ## Need
 
@@ -70,10 +70,43 @@ Accept, as the next cut of the list guard.
 
 A second downstream, public, report of 2026-11-28 on ess 0.99.2, the second of two list-of-references guard findings.
 
-## Reported with it: a list of structs and rows of an entity, 2026-11-28
+## Reported with it: a guard over the elements of a list and the rows of an entity, 2026-11-28, corrected 2026-11-29
 
-The same downstream, on ess 0.99.2, a second refusal in the same area: a command refuses when some row of an entity has a field equal to one of the members of the elements of a list input, `input.<list>[*].<member>.<field>` in its words. Its guard, which the report does not carry, was read by the validator as a rows quantifier over the entity, and it got `ESS-COMMAND-005` (`missing_declaration`): "the rows of `<Entity>` this test walks are not tied to the candidate: `that:` compares no `p.<field>` with a field of the candidate in a top-level equality". The refusal is right for its shape: the rows quantifier of `ess/27` tests each candidate's related rows and needs a tie to the candidate (`website/docs/reference/predicates.md`, "From `ess/27`: a test over each candidate's related rows"), and this test has no candidate to tie.
+The same downstream, on ess 0.99.2 and again on 0.99.14, a second refusal in the same area. This section replaces the one the story carried from 2026-11-28, which answered the report with a workaround that reads the wrong way.
 
-Assessed with `.agents/skills/assessing-external-requests/SKILL.md`; decision: decline, with the idiom, and no new surface. Question 3: the test is a row-set guard over the entity whose `where:` quantifies over the list, `exists: {in: input.<list>, as: x, that: <field> == x.<member>.<field>}`. That form is the `ess/23` membership in an input list (`predicates.md`, "`exists: {in: input.genres, as: g, that: code == g}`"), and it takes a member of a struct element and a member of that member. Shown running: on ess 0.99.14 a model with an entity `Pool` (field `label`), a struct `Slot {pool: Ref, size}` with `Ref {name}`, and a command whose refusal is `when_related: {entity: Pool, where: {exists: {in: input.slots, as: s, that: label == s.pool.name}}, exists: false}` validates ("1 file(s), valid"); the same with `s.pool` as a `String` member validates too. The guard reads "no row of the entity has a `label` equal to the `pool.name` of any element", and `exists: true` reads "some row has" (only `exists: false` was run).
+### The need
 
-What this story takes from it: the hint of `ESS-COMMAND-005` names `when_related: {entity, where: …, exists: true}` for a test that does not depend on the candidate and does not say that `where:` may quantify over an input list of structs. Acceptance row, red first in `crates/specify/ess-domain/tests/related_rows_quantifier.rs`: the hint of the no-tie refusal names the list-quantifier form when the test compares the row with a member of a list input. The check for the downstream's own model is its to run: the report carries only the refusals, not the guard.
+A command refuses when, for some element of a stored list on a row the input names by identity, no row of a second entity has a field equal to a member of that element: "some listed element has no matching row". The same is wanted for each element of an input list. In the shape of a model: a row `H` holds `items: List<Item>`, each `Item` has a member `name`; the command takes `h_id`; it refuses when some element of `H[h_id].items` has no row of entity `E` whose `name` equals the element's `name` and whose state is not `Deleted`.
+
+### What the earlier section got wrong
+
+It said the guard is a row-set guard over `E` whose `where:` quantifies over the list, `{entity: E, where: {exists: {in: <list>, as: x, that: name == x.<member>}}, exists: false}`, read "no row matches any element". That is the other statement: `exists: false` over that row set holds when no row of `E` matches any element, not when some element matches no row (shown by the reporter on 0.99.14, probe `P6`, for the input-list case). A command refusing under it lets through a list where only one element has a row. The workaround is withdrawn, and so is the acceptance row the earlier section added for a hint of `ESS-COMMAND-005`: the refusal is right for its own shape, and no hint text stands in for the guard.
+
+### What is refused today, on 0.99.14
+
+- `P1`: `when_related: {via: input.h_id, predicate: exists: {in: items, as: x, that: {not: {exists: {in: {entity: E}, as: e, that: {all: [e.name == x.name, e.state != Deleted]}}}}}}`, the predicate walking the stored list of the related row and, inside it, the rows of `E`. Refused `ESS-COMMAND-009` (`unsupported_construct`): a nested walk in a related predicate.
+- `P2` and `P3`: the row-set forms of the same test, one over `E` and one over `H` with `exists: true` and the nested `not: {exists: …}` over `E` inside the list's `exists`. Refused `ESS-COMMAND-005` (`missing_declaration`): the rows of `E` the test walks are not tied to the candidate, because the tie `e.name == x.name` is to the list element of an enclosing quantifier and not to the candidate row of the row set.
+
+### Assessment
+
+Per `.agents/skills/assessing-external-requests/SKILL.md`. It is not the case of this story's Outcome: that story tests the stored row of each identity a list names; this one compares the values in a list with a field of the rows of an entity, a join on a field that is not the entity's identity. It composes with the same quantifier machinery (`exists` over a list's elements, `exists` over an entity's rows) and needs the two nested, which neither refusal above admits. Second adopter: a request listing the names of things that must all exist (roles, tags, regions, features) before the command accepts; a document whose references are checked against a catalogue.
+
+### Decisions
+
+- **LM-D1 (open). Where does the nested test live?**
+  - A: in this story: a `predicate:` of a `when_related:` guard may walk a stored list of the related row and, inside it, rows of an entity (the `P1` form), read as a quantifier pair. Costs the nested walk in the predicate grammar, its precedence step and synthesis of the missing element.
+  - B (recommended): in the row-set guard: the no-tie check of `ESS-COMMAND-005` takes a tie to any enclosing quantifier's variable (a list element), not only to the candidate row, so `P3` validates. Costs one rule in validation, with the same witnesses; no new key, no new surface.
+  - C: a new story for the list-element-against-rows guard alone, leaving this one the identity-named case. Costs a second story for a pair of forms with one design.
+- Recommended: B. Not architecture; taken on default if unanswered.
+
+### Acceptance (provisional until LM-D1)
+
+For B, each test runs in 60 s or less:
+
+1. Red first, `crates/specify/ess-domain/tests/related_rows_quantifier.rs`: the `P3` form over a stored list validates; today it is `ESS-COMMAND-005` quoted above. The `P6` form still reads "no row matches any element", held by a test beside it, so the two readings stay apart.
+2. The interpreter refuses for a list where one element has no row and accepts a list where every element has one, including an empty list, per the quantifier's reading stated in the story.
+3. Synthesis witnesses both sides: a list whose elements all have rows, and a list in which one element has none, the rows arranged through the creating command of `E`.
+4. The same for an element of an input list, `input.<list>[*].<member>`.
+5. The generated Rust and Go behaviour evaluate the guard or keep the command an obligation that names it; no target reads it as false.
+
+The probes are the reporter's, on a downstream model that is not copied here.
