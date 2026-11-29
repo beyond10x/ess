@@ -47,7 +47,7 @@ scope:
   path: docs/design/omitted-or-null-presence.md
 - confidence: inferred
   path: website/docs/reference/entity-runtime-lowering.md
-revision: 21
+revision: 23
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:39:53Z", actor: "human:timo", revision: 14, decided_on: {"recorded":{"review_outcome":2,"verification":1}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:39:54Z", actor: "human:timo", revision: 15, decided_on: {"recorded":{"review_outcome":2,"verification":1}}}
@@ -225,6 +225,8 @@ A second requester (a component written against 0.99.9, 2026-11-29) asks that an
 
 Owed to the requester of partial update (2026-11-29, a component written against 0.99.9): the id is owed to the requester, `story:an-input-keeps-missing-and-null-apart` (active; `missing: unchanged` and `sent()` not built, target `ess/38`), with the answer: keeping a stored value for an omitted input is possible today as `sets: {<field>: {expr: "coalesce(input.<field>, subject.<field>)"}}` on an `updates:` outcome, from `ess/27` (0.63.0), valid, synthesized and run by the interpreter on 0.99.9 and 0.99.22; it keeps on `null` as well, and the synthesized suite does not hold the keep (an authored scenario does). Not sent from the store.
 
+Owed to the requester of `coalesce` over a list (2026-11-29, a component written against 0.99.9): the id is owed to the requester, this story (active, scheduled 0.99.25) for `missing: unchanged` over a list input (section "List inputs and the other declared types (2026-11-29)"), and `story:coalesce-picks-between-two-values-of-any-one-declared-type-so-a-stored-list-map-struct-enum-or-identity-is-kept` (draft, not scheduled) for `coalesce` over a list; the form today is two outcome branches, one `when: defined(input.<f>)` copying `input.<f>`, one leaving `<f>` out. Not sent from the store.
+
 ## Schedule
 
 Scheduled for release **0.99.25**, 2026-11-29, taken on the default under host-operator's word of 2026-11-29: the first feature release after 0.99.23 (synthesis fixes) and 0.99.24 (test budget and the synthesis performance gate).
@@ -232,3 +234,18 @@ Scheduled for release **0.99.25**, 2026-11-29, taken on the default under host-o
 Why: the accepted ADR `architecture-decision-record:a-missing-input-keeps-and-null-clears` (accepted 2026-10-23) targeted 0.70.0 for this half. It did not ship; only the wire half did, in 0.69.0 (`presence: omitted_or_null`, `ess/31`). The target is therefore past by many releases, and this story is the one that carries the keep-versus-clear half. The release number replaces the ADR's 0.70.0.
 
 Scope of 0.99.25: `missing: unchanged` and `sent()` at the newest open format (`ess/38` when this lands, policy 2), the three-valued input in the interpreter, synthesis and the diff, and the two acceptance rows of PK-D1 A (a synthesized keep-on-missing witness and the guide section). Generated Rust and Go decoding and the conformance lift stay with their own stories that depend on this one. A release number is a target, not a promise: if 0.99.25 ships without it, this section is changed with the reason.
+
+## List inputs and the other declared types (2026-11-29)
+
+A requester (a component written against 0.99.9, 2026-11-29) writes `sets: {tags: {expr: "coalesce(input.tags, subject.tags)"}}` on a `List` field, is refused, and asks whether this story covers a list input (`missing: unchanged` on a list). Assessed with `.agents/skills/assessing-external-requests/SKILL.md`. Run on the 0.99.22 release binary and read on `main` at `7d3c8e4f28`, on a neutral model: an entity with `title: String`, `tags: List<String>`, `labels: Map<String, String>`, an `Optional` struct field and an enum field, and an `updates:` command with one `Optional` input per field.
+
+1. **Does this story cover a list input?** By its design yes, by its acceptance no. `missing: unchanged` is a source on `{input: …}`, and a source copies a value of any declared type: `tags: {subject: tags}` validates on 0.99.22, and `presence: omitted_or_null` on an `Optional<List<String>>` input validates on 0.99.22. But the reproduction and every acceptance row above are on `Optional<String>`, so a build that handled scalars only would pass all of them. On 0.99.22 `tags: {input: tags, missing: unchanged}` is refused as it is for a String (not built): `ESS-COMMAND-002` (`type_mismatch`), "`tags` is `List<String>`, and a nested mapping fills a struct's fields".
+2. **A case the refusals above do not name.** Under `omitted_or_null` a `null` clears the field. Into a stored field that is not `Optional` (here `tags: List<String>`) the `null` spelling has nothing to write. Today the plain copy into such a field is refused, `ESS-COMMAND-002`: "`<Command>.tags` has type `Optional<List<String>>`, and `<Entity>.tags` holds `List<String>`; no conversion is declared". `missing: unchanged` needs the same refusal, by name, or it would admit a `null` that clears a required field.
+3. **`coalesce` over a list is not this story's construct.** It is the typing of the expression language (grid O, the `coalesce(x, d)` row of `docs/design/language-grids.md`), and it keeps on `null` as well, which is a different answer from `missing: unchanged`. It is held by `story:coalesce-picks-between-two-values-of-any-one-declared-type-so-a-stored-list-map-struct-enum-or-identity-is-kept`, drafted the same day with its own fit review. The PK-D1 witness of this story reads "a keep-on-missing copy" of any declared type, so it covers a `coalesce` keep of a list once that story opens one.
+
+Acceptance rows added (read with `## Acceptance`; same release, 0.99.25):
+
+- `cargo test -p ess-domain --locked --test keep_on_missing` holds `missing: unchanged` over an `Optional<List<T>>`, an `Optional<Map<K, V>>`, an `Optional` struct, an `Optional` enum and an `Optional` identity input, each validating and compiling as `Optional<String>` does; the interpreter and the PK-D1 witness give each the same three answers (missing keeps, `null` clears, a value sets).
+- `missing: unchanged` into a stored field that is not `Optional` is refused by name (`type_mismatch`, at the entry), the message saying that `null` would clear a field that cannot be absent and the hint naming an `Optional` stored field.
+
+Decision: no change to the design (accept, redesigned, stands). The fit review's item 4, "`missing: unchanged` over every `sets:` writing an existing row", reads "of every declared type"; the two rows above hold it. The schedule (0.99.25) is unchanged.
