@@ -20,7 +20,6 @@ const ALLOWED: &[&str] = &[
     "crates/edge/ess-cli/tests/adversary_tui_app_pass2.rs",
     "crates/edge/ess-cli/tests/browser_product_adversary.rs",
     "crates/edge/ess-cli/tests/browser_response_conformance.rs",
-    "crates/edge/ess-cli/tests/generate_ui_tui.rs",
     "crates/edge/ess-xtask/tests/layout.rs",
     "crates/generate/ess-cli-project/tests/adversarial.rs",
     "crates/generate/ess-cli-project/tests/json_results.rs",
