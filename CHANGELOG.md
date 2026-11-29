@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.99.18] — 2026-11-29
+
 ### Added
 
 - `ess generate synthesize --target rust --layout crate` reads and writes the crate's own types as JSON without a server: the crate root carries `wire` and `json`, with `decode_<type>` and `encode_<type>` for every declared struct, enum and newtype, the event payload and error codecs, and `decode_entity_<entity>` and `encode_entity_<entity>` for every entity snapshot, whose decoder refuses a value that breaks one of the entity's invariants. A decoder refuses at the key path of the first refusal, in the words the served decoders use. Command and view codecs stay with a server.
@@ -35,6 +37,10 @@
 - The hint of `ESS-COMMAND-005` for a related row with no `exists: false` branch names the command's declared inputs where its `via:` names no input of the command (a member of a struct input, `via: input.<a>.<b>`), where it named `when_related: {via: input.<a>.<b>, exists: false}`, a branch `ESS-COMMAND-001` refuses. Where the `via:` is an input, the hint is unchanged.
 - `ess generate synthesize --target rust` and `--target web` emit a binding whose mapping copies a required event member into a command input of type `Optional` of the same type (a `String`, a scalar, a newtype identifier or a struct) and passes it as `Some(event.<member>.clone())`, as the Go target wraps it; both refused the whole workspace with "emits a plain clone of `<T>` for `<input>` of type `Optional<T>`". A newtype copied into an `Optional` of another newtype is still refused by validation as `type_mismatch`, and a copy that adds more than one `Optional` level by both targets.
 - `ess generate synthesize --target rust` and `--target go` select by an enum member the way the predicate compares it, by the variant's name: Rust printed the variant's internal record and the generated crate failed to build while the plan said generated, and Go compared the variant's wire spelling, so a variant declaring a wire spelling was never selected.
+
+A pinned consumer opts into format `ess/38` and `ess-diff/24` by naming them; a model that uses none of what they add keeps its IR bytes, and the synthesis speed-ups of this release keep every suite byte for byte.
+
+Language: 0 general, 3 one-to-one, 0 part (general share 0%; cumulative 17%).
 
 ## [0.99.17] — 2026-11-28
 
