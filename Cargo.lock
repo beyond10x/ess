@@ -870,6 +870,7 @@ dependencies = [
  "ess-primitives",
  "ess-realization",
  "ess-yaml",
+ "nix",
  "proc-macro2",
  "quote",
  "rustix 1.1.4",

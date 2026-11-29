@@ -1,6 +1,7 @@
 # Prepares a verified release artifact for every version tag. The reusable gate, WASM correctness
-# checks and native packages run concurrently at one resolved commit; preparation requires all
-# three. The gate is skipped only when the checks the ruleset requires — `Gate` and the two
+# checks, native packages and the synthesis performance lane (`perf.yml`) run concurrently at one
+# resolved commit; preparation requires all four. The gate is skipped only when the checks the
+# ruleset requires — `Gate` and the two
 # `Output ownership (…)` witnesses — already passed on the tagged tree in a qualifying run of this
 # repository's `ci.yml`: on the commit itself, or on the queue head it merged, whose pull-request
 # run `ci.yml` runs in full (the `prior-gate` step states the whole condition). The native
@@ -541,10 +542,18 @@ jobs:
       ref: ${{ needs.resolve.outputs.commit }}
       version: ${{ needs.resolve.outputs.tag }}
 
+  # The synthesis performance lane on the tagged commit: a release waits for it
+  # (docs/design/performance-tracking.md).
+  perf:
+    needs: resolve
+    uses: ./.github/workflows/perf.yml
+    with:
+      checkout-ref: ${{ needs.resolve.outputs.commit }}
+
   release:
     name: Prepare the release artifact
-    needs: [resolve, gate, hotfix-checks, hotfix-tests, wasm, package]
-    if: ${{ always() && needs.resolve.result == 'success' && (needs.gate.result == 'success' || (needs.gate.result == 'skipped' && needs.resolve.outputs.gate-passed == 'true') || (needs.gate.result == 'skipped' && needs.resolve.outputs.scope == 'targeted' && needs.hotfix-checks.result == 'success' && needs.hotfix-tests.result == 'success')) &&needs.wasm.result == 'success' && (needs.package.result == 'success' || (needs.package.result == 'skipped' && needs.resolve.outputs.prebuilt-run != '')) }}
+    needs: [resolve, gate, hotfix-checks, hotfix-tests, wasm, package, perf]
+    if: ${{ always() && needs.resolve.result == 'success' && (needs.gate.result == 'success' || (needs.gate.result == 'skipped' && needs.resolve.outputs.gate-passed == 'true') || (needs.gate.result == 'skipped' && needs.resolve.outputs.scope == 'targeted' && needs.hotfix-checks.result == 'success' && needs.hotfix-tests.result == 'success')) &&needs.wasm.result == 'success' && (needs.package.result == 'success' || (needs.package.result == 'skipped' && needs.resolve.outputs.prebuilt-run != '')) && needs.perf.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

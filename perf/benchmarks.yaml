@@ -1,0 +1,49 @@
+format: ess-perf-benchmarks/1
+jobs: 4
+sets:
+  neutral:
+    time_ratio: 1.5
+    time_slack_seconds: 60
+    memory_ratio: 1.3
+    noise_seconds: 2
+    noise_mib: 64
+  gate:
+    time_ratio: 1.25
+    memory_ratio: 1.25
+    noise_seconds: 2
+    noise_mib: 64
+    floor_ratio: 2
+inputs:
+  - {name: example-billing, set: neutral, path: examples/billing}
+  - {name: example-gatepass, set: neutral, path: examples/gatepass}
+  - {name: example-oracle-fixture, set: neutral, path: examples/oracle-fixture}
+  - {name: example-revision-pair-after, set: neutral, path: examples/revision-pair/after}
+  - {name: row-set-promote, set: neutral, path: perf/inputs/row-set-promote.yaml.in}
+  - {name: row-set-approvals-3, set: neutral, path: perf/inputs/row-set-approvals-3.yaml.in}
+  - {name: row-set-approvals-4, set: neutral, path: perf/inputs/row-set-approvals-4.yaml.in}
+  - {name: row-set-approvals-5, set: neutral, path: perf/inputs/row-set-approvals-5.yaml.in}
+  - {name: row-set-approvals-6, set: neutral, path: perf/inputs/row-set-approvals-6.yaml.in}
+  - {name: input-refusals-units-on-pools, set: neutral, path: perf/inputs/input-refusals-units-on-pools.yaml.in}
+  - {name: chain-of-rows-on-units, set: neutral, path: perf/inputs/chain-of-rows-on-units.yaml.in}
+  - {name: caller-readings-board-48, set: neutral, path: perf/inputs/caller-readings-board-48.yaml.in}
+  - name: orgspec-blocks
+    set: gate
+    repository: https://github.com/beyond10x/orgspec
+    commit: 4f287fa151372c3f5cd96f2d87985debf02e024e
+    path: blocks
+    scenarios: blocks
+    floor: 0.99.2
+  - name: agenticspec-blocks
+    set: gate
+    repository: https://github.com/beyond10x/agenticspec
+    commit: d5e8ab53a7bab03c90a603f2907f6e2818b6fff3
+    path: blocks
+    scenarios: blocks
+    floor: 0.99.19
+  - name: agenticspec-system
+    set: gate
+    repository: https://github.com/beyond10x/agenticspec
+    commit: d5e8ab53a7bab03c90a603f2907f6e2818b6fff3
+    path: .
+    scenarios: .
+    floor: 0.99.19
