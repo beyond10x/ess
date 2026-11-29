@@ -46,6 +46,9 @@ vars:
   LIBRARY_CRATE_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/library-crate-harness'
   REFUSAL_POLICY_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/refusal-policy-harness'
   SCHEMA_CONTRACT_NATIVE_CRATES: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/schema-contract-native-crates'
+  # Every repository model synthesized once by `synthesized-corpus`, for the slow-lane walks of
+  # ess-conformance that read every model's suite (`tests/support_corpus`).
+  SYNTHESIZED_CORPUS: '{{.ROOT_DIR}}/target/synthesized-corpus'
   # The feature-off cases a pull request runs, when `FEATURE_OFF=number-semantics`: every package
   # but ess-cli, ess-cli's unit tests, and the ess-cli binaries about number semantics — every one
   # whose source names `arbitrary_precision` among them, which `ci_lanes.rs` checks. The `main`
@@ -608,10 +611,30 @@ tasks:
     cmds:
       - cargo test --locked -p ess-cli --test browser_response_conformance --test browser_product_adversary -- --include-ignored --test-threads=1
 
+  # The slow-lane walks of ess-conformance read every repository model's synthesis; synthesizing
+  # the 400-odd models in each of them took 60 to 284 s per test. `write_the_synthesized_corpus`,
+  # the ignored generator of `tests/synthesized_corpus.rs`, synthesizes them once, on every core,
+  # into SYNTHESIZED_CORPUS, keyed by the sources of synthesis and the build; a test refuses a
+  # corpus of another tree.
+  synthesized-corpus:
+    desc: Synthesize every repository model once into SYNTHESIZED_CORPUS, which the slow-lane walks of ess-conformance read.
+    env:
+      ESS_SYNTHESIZED_CORPUS_WRITE: '{{.SYNTHESIZED_CORPUS}}'
+    cmds:
+      - rm -rf {{.SYNTHESIZED_CORPUS}}
+      - cargo nextest run --locked --package ess-conformance --test synthesized_corpus --profile ci --no-run
+      - rm -f target/nextest/ci/junit.xml
+      - defer: { task: test-slowest }
+      - >-
+        {{.TEST_STEP}} synthesized-corpus 60 cargo nextest run --locked --package ess-conformance
+        --test synthesized_corpus --profile ci --run-ignored only
+        -E 'test(=write_the_synthesized_corpus)'
+
   test-slow:
     desc: Run every test marked for the slow lane under the nextest profile `slow`, one run per package (optional PACKAGES), and print the ten slowest of each.
     env:
       ESS_TUTORIAL_NETWORK: "1"
+      ESS_SYNTHESIZED_CORPUS: '{{.SYNTHESIZED_CORPUS}}'
     cmds:
       - |
         set -eu
@@ -625,6 +648,7 @@ tasks:
           if [ -n "$wanted" ] && ! echo " $wanted " | grep -q " $package "; then
             continue
           fi
+          [ "$package" != ess-conformance ] || task synthesized-corpus
           targets=""
           for target in $(cargo xtask slow-list --package "$package" --targets); do
             targets="$targets --test $target"

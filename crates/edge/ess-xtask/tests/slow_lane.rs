@@ -46,6 +46,13 @@ const MARKED: &[(&str, &[&str])] = &[
         &["adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a"],
     ),
     (
+        "crates/verify/ess-conformance/tests/adversary_273_pass1.rs",
+        &[
+            "sweep_every_input_identity_an_event_copies_is_compared",
+            "sweep_identity_comparisons_never_fail_the_reference_interpreter",
+        ],
+    ),
+    (
         "crates/verify/ess-conformance/tests/adversary_287_pass1.rs",
         &[
             "caller_set_wasm_matches_actual_native_outcomes",
@@ -84,6 +91,14 @@ const MARKED: &[(&str, &[&str])] = &[
     (
         "crates/verify/ess-conformance/tests/enum_presence_guard.rs",
         &["no_corpus_suite_requires_a_branch_the_precedence_takes_elsewhere"],
+    ),
+    (
+        "crates/verify/ess-conformance/tests/mixed_guard_overlap.rs",
+        &["no_condition_of_a_fixture_contradicts_itself"],
+    ),
+    (
+        "crates/verify/ess-conformance/tests/one_row_instance_bound.rs",
+        &["one_row_no_repository_scenario_reads_an_instance_no_earlier_step_binds"],
     ),
     (
         "crates/verify/ess-conformance/tests/synthesis_suite_bytes_table.rs",
