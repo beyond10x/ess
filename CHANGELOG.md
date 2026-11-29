@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.99.21] — 2026-11-29
+
+### Fixed
+
+- `ess verify conform synthesize` keeps a row it creates inside a related-row search for every search open around it that the creation cannot meet: the row is kept under the open searches and the caller's scope of the commands its creation can send, and under the rows being arranged that it reaches. It was created again under every such search, so a chain of rows, each naming the one before it, created the same unit once for every row above it, and a model in which such a creation became arrangeable did not finish within 900 s at `--jobs 2`.
+- `ess verify conform synthesize` decides each combination of the guard-directed witness search on the search's base input, with only the top-level input fields the combination changes built and read again, and only the guards that combination varies decided. It built and read the whole input for every combination, which for a command with a large input took most of the synthesis.
+
+Every suite keeps its bytes.
+
+Language: 0 general, 0 one-to-one, 0 part (general share 0%; cumulative 17%).
+
 ## [0.99.20] — 2026-11-29
 
 ### Fixed
