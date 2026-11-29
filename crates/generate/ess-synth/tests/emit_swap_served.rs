@@ -672,17 +672,18 @@ fn run_package(runner: &str, package: &Package, binary: &Path, report: &Path) ->
     output
 }
 
-/// The emission's suites, each run by `runner` against `binary`, collected.
-fn collected(runner: &str, binary: &Path, blind: bool) -> MutationReport {
+/// The emission's suites, each run by `runner` against each of `binaries`, collected: one report
+/// per binary, in their order. Each suite's package is written and compiled once, and run against
+/// every binary, since it does not depend on the service it runs against.
+fn collected(runner: &str, binaries: &[PathBuf], blind: bool) -> Vec<MutationReport> {
     let (files, texts) = documents();
     let emission = mutate::emit(&files, &texts, SWAP).expect("emits");
     let root = scratch(&format!(
-        "{runner}-{}-{}",
-        binary.file_name().unwrap().to_string_lossy(),
+        "{runner}-{}",
         if blind { "blind" } else { "seeing" }
     ));
     let _ = std::fs::remove_dir_all(&root);
-    let mut written = emission.files.clone();
+    let mut written = vec![emission.files.clone(); binaries.len()];
     let mut dirs = vec![BASELINE_DIR.to_owned()];
     dirs.extend(
         emission
@@ -699,27 +700,35 @@ fn collected(runner: &str, binary: &Path, blind: bool) -> MutationReport {
         } else {
             typescript_package(&at, suite, blind)
         };
-        let report = at.join("report.json");
-        let output = run_package(runner, &package, binary, &report);
-        let text = std::fs::read_to_string(&report).unwrap();
-        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-        println!(
-            "{runner} runner, {dir}: {} report/2 counts {}",
-            String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .rfind(|line| ["ok ", "FAIL", "# pass", "# fail"]
-                    .iter()
-                    .any(|it| line.starts_with(it)))
-                .unwrap_or_default()
-                .trim(),
-            value["counts"]
-        );
-        written.insert(format!("{dir}/{REPORT_FILE}"), text);
+        for (binary, written) in binaries.iter().zip(&mut written) {
+            let service = binary.file_name().unwrap().to_string_lossy();
+            let report = at.join(format!("report-{service}.json"));
+            let output = run_package(runner, &package, binary, &report);
+            let text = std::fs::read_to_string(&report).unwrap();
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+            println!(
+                "{runner} runner against {service}, {dir}: {} report/2 counts {}",
+                String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .rfind(|line| ["ok ", "FAIL", "# pass", "# fail"]
+                        .iter()
+                        .any(|it| line.starts_with(it)))
+                    .unwrap_or_default()
+                    .trim(),
+                value["counts"]
+            );
+            written.insert(format!("{dir}/{REPORT_FILE}"), text);
+        }
     }
-    let report = mutate::collect(|path| written.get(path).cloned())
-        .unwrap_or_else(|refusal| panic!("{runner}: {refusal}"));
+    let reports = written
+        .iter()
+        .map(|written| {
+            mutate::collect(|path| written.get(path).cloned())
+                .unwrap_or_else(|refusal| panic!("{runner}: {refusal}"))
+        })
+        .collect();
     let _ = std::fs::remove_dir_all(&root);
-    report
+    reports
 }
 
 #[test]
@@ -731,10 +740,12 @@ fn the_generated_runners_kill_every_swap_against_each_generated_service_as_the_n
     if tool("tsc") && tool("node") {
         runners.push("typescript");
     }
-    for (service, binary) in services() {
-        let native = native(&binary);
-        for runner in &runners {
-            let report = collected(runner, &binary, false);
+    let services = services();
+    let natives: Vec<MutationReport> = services.iter().map(|(_, binary)| native(binary)).collect();
+    let binaries: Vec<PathBuf> = services.iter().map(|(_, binary)| binary.clone()).collect();
+    for runner in &runners {
+        let reports = collected(runner, &binaries, false);
+        for (((service, _), native), report) in services.iter().zip(&natives).zip(reports) {
             println!(
                 "{runner} runner against the generated {service} service: {}",
                 report.render_text().lines().next().unwrap()
@@ -745,7 +756,7 @@ fn the_generated_runners_kill_every_swap_against_each_generated_service_as_the_n
             );
             assert_eq!(
                 verdicts(&report),
-                verdicts(&native),
+                verdicts(native),
                 "{runner} {service}: {}",
                 report.render_text()
             );
@@ -777,7 +788,9 @@ fn a_typescript_runner_that_discards_event_expectations_fails_the_audit() {
     if !(tool("tsc") && tool("node")) {
         return;
     }
-    let report = collected("typescript", &built().rust, true);
+    let report = collected("typescript", &[built().rust.clone()], true)
+        .pop()
+        .expect("one report");
     println!(
         "typescript runner without event expectations: {}",
         report.render_text().lines().next().unwrap()

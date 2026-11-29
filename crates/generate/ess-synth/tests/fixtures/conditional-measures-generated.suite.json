@@ -1,0 +1,864 @@
+{
+  "provenance": {
+    "suite_version": "ess-conformance/38",
+    "system": "ledger",
+    "specification_version": "v1",
+    "spec_digest": "cca4f396c66336af648a3a949a481c33fca113ea0490013fbac6204e27a2cb54",
+    "contract_digest": "489e4ebbb413c5beeaa4038cb09311e0d3e44468cbfec9aff5d76184ee3b3156",
+    "scenario_initial_state": "empty"
+  },
+  "scenarios": {
+    "ledger.work.CreateTask/outcome/created": {
+      "purpose": "`ledger.work.CreateTask` answers `created` for an input no other branch's guard claims",
+      "steps": [
+        {
+          "step": "execute_command",
+          "command": "ledger.work.CreateTask",
+          "input": {
+            "cost": {
+              "kind": "literal",
+              "value": 201.0
+            },
+            "due": {
+              "kind": "literal",
+              "value": "2020-01-01T03:03:00Z"
+            },
+            "effort": {
+              "kind": "literal",
+              "value": 1.0
+            },
+            "hours": {
+              "kind": "literal",
+              "value": 101.0
+            },
+            "kind": {
+              "kind": "literal",
+              "value": "Build"
+            },
+            "owner": {
+              "kind": "literal",
+              "value": "owner"
+            },
+            "points": {
+              "kind": "literal",
+              "value": 2.0
+            },
+            "rush": {
+              "kind": "literal",
+              "value": true
+            },
+            "team": {
+              "kind": "literal",
+              "value": "team"
+            }
+          }
+        },
+        {
+          "step": "expect_outcome",
+          "outcome": {
+            "command": "ledger.work.CreateTask",
+            "outcome": "created"
+          }
+        },
+        {
+          "step": "expect_event",
+          "event": "ledger.work.TaskCreated",
+          "shape": {
+            "task_id": {
+              "holds": "primitive",
+              "kind": "uuid"
+            }
+          }
+        },
+        {
+          "step": "expect_no_event",
+          "event": "ledger.work.TaskDone"
+        }
+      ],
+      "source": [
+        {
+          "kind": "type",
+          "name": "ledger.work.Kind"
+        },
+        {
+          "kind": "type",
+          "name": "ledger.work.TaskId"
+        },
+        {
+          "kind": "type",
+          "name": "ledger.work.Team"
+        },
+        {
+          "kind": "entity",
+          "name": "ledger.work.Task"
+        },
+        {
+          "kind": "command",
+          "name": "ledger.work.CreateTask"
+        },
+        {
+          "kind": "outcome",
+          "name": {
+            "command": "ledger.work.CreateTask",
+            "outcome": "created"
+          }
+        },
+        {
+          "kind": "event",
+          "name": "ledger.work.TaskCreated"
+        },
+        {
+          "kind": "event",
+          "name": "ledger.work.TaskDone"
+        }
+      ]
+    },
+    "ledger.work.FinishTask/outcome/finished": {
+      "purpose": "`ledger.work.FinishTask` answers `finished` for an input no other branch's guard claims",
+      "steps": [
+        {
+          "step": "execute_command",
+          "command": "ledger.work.CreateTask",
+          "input": {
+            "effort": {
+              "kind": "literal",
+              "value": 1.0
+            },
+            "kind": {
+              "kind": "literal",
+              "value": "Build"
+            },
+            "owner": {
+              "kind": "literal",
+              "value": "owner"
+            },
+            "points": {
+              "kind": "literal",
+              "value": 1.0
+            },
+            "rush": {
+              "kind": "literal",
+              "value": true
+            }
+          }
+        },
+        {
+          "step": "expect_outcome",
+          "outcome": {
+            "command": "ledger.work.CreateTask",
+            "outcome": "created"
+          }
+        },
+        {
+          "step": "capture_instance",
+          "instance": "task",
+          "entity": "ledger.work.Task",
+          "event": "ledger.work.TaskCreated",
+          "field": "task_id"
+        },
+        {
+          "step": "execute_command",
+          "command": "ledger.work.FinishTask",
+          "input": {
+            "task_id": {
+              "kind": "instance",
+              "instance": "task"
+            }
+          }
+        },
+        {
+          "step": "expect_outcome",
+          "outcome": {
+            "command": "ledger.work.FinishTask",
+            "outcome": "finished"
+          }
+        },
+        {
+          "step": "expect_event_values",
+          "event": "ledger.work.TaskDone",
+          "payload": {
+            "task_id": {
+              "kind": "instance",
+              "instance": "task"
+            }
+          },
+          "shape": {
+            "task_id": {
+              "holds": "primitive",
+              "kind": "uuid"
+            }
+          }
+        },
+        {
+          "step": "expect_no_event",
+          "event": "ledger.work.TaskCreated"
+        }
+      ],
+      "source": [
+        {
+          "kind": "type",
+          "name": "ledger.work.TaskId"
+        },
+        {
+          "kind": "entity",
+          "name": "ledger.work.Task"
+        },
+        {
+          "kind": "command",
+          "name": "ledger.work.CreateTask"
+        },
+        {
+          "kind": "command",
+          "name": "ledger.work.FinishTask"
+        },
+        {
+          "kind": "outcome",
+          "name": {
+            "command": "ledger.work.CreateTask",
+            "outcome": "created"
+          }
+        },
+        {
+          "kind": "outcome",
+          "name": {
+            "command": "ledger.work.FinishTask",
+            "outcome": "finished"
+          }
+        },
+        {
+          "kind": "event",
+          "name": "ledger.work.TaskCreated"
+        },
+        {
+          "kind": "event",
+          "name": "ledger.work.TaskDone"
+        }
+      ]
+    },
+    "ledger.work.FinishTask/outcome/no-such-task": {
+      "purpose": "`ledger.work.FinishTask` for an identity no record carries takes `no-such-task` and reports `ledger.work.NoSuchTask`",
+      "steps": [
+        {
+          "step": "execute_command",
+          "command": "ledger.work.FinishTask",
+          "input": {
+            "task_id": {
+              "kind": "literal",
+              "value": "00000000-0000-4000-8000-0ae165f2ef3a"
+            }
+          }
+        },
+        {
+          "step": "expect_outcome",
+          "outcome": {
+            "command": "ledger.work.FinishTask",
+            "outcome": "no-such-task"
+          }
+        },
+        {
+          "step": "expect_error",
+          "error": "ledger.work.NoSuchTask"
+        },
+        {
+          "step": "expect_no_event",
+          "event": "ledger.work.TaskCreated"
+        },
+        {
+          "step": "expect_no_event",
+          "event": "ledger.work.TaskDone"
+        }
+      ],
+      "source": [
+        {
+          "kind": "entity",
+          "name": "ledger.work.Task"
+        },
+        {
+          "kind": "command",
+          "name": "ledger.work.FinishTask"
+        },
+        {
+          "kind": "outcome",
+          "name": {
+            "command": "ledger.work.FinishTask",
+            "outcome": "no-such-task"
+          }
+        },
+        {
+          "kind": "event",
+          "name": "ledger.work.TaskCreated"
+        },
+        {
+          "kind": "event",
+          "name": "ledger.work.TaskDone"
+        },
+        {
+          "kind": "error",
+          "name": "ledger.work.NoSuchTask"
+        }
+      ]
+    },
+    "ledger.work.Scorecard/aggregate": {
+      "purpose": "`ledger.work.Scorecard` reports every group's exact aggregates over rows this scenario made, and no empty group",
+      "steps": [
+        {
+          "step": "execute_command",
+          "command": "ledger.work.CreateTask",
+          "input": {
+            "effort": {
+              "kind": "literal",
+              "value": 101.0
+            },
+            "kind": {
+              "kind": "literal",
+              "value": "Build"
+            },
+            "owner": {
+              "kind": "literal",
+              "value": "ledger.work.Scorecard/A"
+            },
+            "points": {
+              "kind": "literal",
+              "value": 1.0
+            },
+            "rush": {
+              "kind": "literal",
+              "value": true
+            }
+          }
+        },
+        {
+          "step": "expect_outcome",
+          "outcome": {
+            "command": "ledger.work.CreateTask",
+            "outcome": "created"
+          }
+        },
+        {
+          "step": "capture_instance",
+          "instance": "task-2",
+          "entity": "ledger.work.Task",
+          "event": "ledger.work.TaskCreated",
+          "field": "task_id"
+        },
+        {
+          "step": "execute_command",
+          "command": "ledger.work.FinishTask",
+          "input": {
+            "task_id": {
+              "kind": "instance",
+              "instance": "task-2"
+            }
+          }
+        },
+        {
+          "step": "expect_outcome",
+          "outcome": {
+            "command": "ledger.work.FinishTask",
+            "outcome": "finished"
+          }
+        },
+        {
+          "step": "execute_command",
+          "command": "ledger.work.CreateTask",
+          "input": {
+            "effort": {
+              "kind": "literal",
+              "value": 101.0
+            },
+            "kind": {
+              "kind": "literal",
+              "value": "Build"
+            },
+            "owner": {
+              "kind": "literal",
+              "value": "ledger.work.Scorecard/A"
+            },
+            "points": {
+              "kind": "literal",
+              "value": 1.0
+            },
+            "rush": {
+              "kind": "literal",
+              "value": true
+            }
+          }
+        },
+        {
+          "step": "expect_outcome",
+          "outcome": {
+            "command": "ledger.work.CreateTask",
+            "outcome": "created"
+          }
+        },
+        {
+          "step": "capture_instance",
+          "instance": "task-3",
+          "entity": "ledger.work.Task",
+          "event": "ledger.work.TaskCreated",
+          "field": "task_id"
+        },
+        {
+          "step": "execute_command",
+          "command": "ledger.work.CreateTask",
+          "input": {
+            "effort": {
+              "kind": "literal",
+              "value": 101.0
+            },
+            "kind": {
+              "kind": "literal",
+              "value": "Build"
+            },
+            "owner": {
+              "kind": "literal",
+              "value": "ledger.work.Scorecard/A"
+            },
+            "points": {
+              "kind": "literal",
+              "value": 3.0
+            },
+            "rush": {
+              "kind": "literal",
+              "value": false
+            }
+          }
+        },
+        {
+          "step": "expect_outcome",
+          "outcome": {
+            "command": "ledger.work.CreateTask",
+            "outcome": "created"
+          }
+        },
+        {
+          "step": "capture_instance",
+          "instance": "task-4",
+          "entity": "ledger.work.Task",
+          "event": "ledger.work.TaskCreated",
+          "field": "task_id"
+        },
+        {
+          "step": "execute_command",
+          "command": "ledger.work.CreateTask",
+          "input": {
+            "effort": {
+              "kind": "literal",
+              "value": 103.0
+            },
+            "kind": {
+              "kind": "literal",
+              "value": "Fix"
+            },
+            "owner": {
+              "kind": "literal",
+              "value": "ledger.work.Scorecard/A"
+            },
+            "points": {
+              "kind": "literal",
+              "value": 7.0
+            },
+            "rush": {
+              "kind": "literal",
+              "value": true
+            }
+          }
+        },
+        {
+          "step": "expect_outcome",
+          "outcome": {
+            "command": "ledger.work.CreateTask",
+            "outcome": "created"
+          }
+        },
+        {
+          "step": "capture_instance",
+          "instance": "task-5",
+          "entity": "ledger.work.Task",
+          "event": "ledger.work.TaskCreated",
+          "field": "task_id"
+        },
+        {
+          "step": "execute_command",
+          "command": "ledger.work.CreateTask",
+          "input": {
+            "effort": {
+              "kind": "literal",
+              "value": 107.0
+            },
+            "kind": {
+              "kind": "literal",
+              "value": "Build"
+            },
+            "owner": {
+              "kind": "literal",
+              "value": "ledger.work.Scorecard/A"
+            },
+            "points": {
+              "kind": "literal",
+              "value": 13.0
+            },
+            "rush": {
+              "kind": "literal",
+              "value": false
+            }
+          }
+        },
+        {
+          "step": "expect_outcome",
+          "outcome": {
+            "command": "ledger.work.CreateTask",
+            "outcome": "created"
+          }
+        },
+        {
+          "step": "capture_instance",
+          "instance": "task-6",
+          "entity": "ledger.work.Task",
+          "event": "ledger.work.TaskCreated",
+          "field": "task_id"
+        },
+        {
+          "step": "execute_command",
+          "command": "ledger.work.CreateTask",
+          "input": {
+            "effort": {
+              "kind": "literal",
+              "value": 115.0
+            },
+            "kind": {
+              "kind": "literal",
+              "value": "Build"
+            },
+            "owner": {
+              "kind": "literal",
+              "value": "ledger.work.Scorecard/A"
+            },
+            "points": {
+              "kind": "literal",
+              "value": 21.0
+            },
+            "rush": {
+              "kind": "literal",
+              "value": false
+            }
+          }
+        },
+        {
+          "step": "expect_outcome",
+          "outcome": {
+            "command": "ledger.work.CreateTask",
+            "outcome": "created"
+          }
+        },
+        {
+          "step": "capture_instance",
+          "instance": "task-7",
+          "entity": "ledger.work.Task",
+          "event": "ledger.work.TaskCreated",
+          "field": "task_id"
+        },
+        {
+          "step": "execute_command",
+          "command": "ledger.work.CreateTask",
+          "input": {
+            "effort": {
+              "kind": "literal",
+              "value": 185.0
+            },
+            "kind": {
+              "kind": "literal",
+              "value": "Build"
+            },
+            "owner": {
+              "kind": "literal",
+              "value": "ledger.work.Scorecard/B"
+            },
+            "points": {
+              "kind": "literal",
+              "value": 85.0
+            },
+            "rush": {
+              "kind": "literal",
+              "value": false
+            }
+          }
+        },
+        {
+          "step": "expect_outcome",
+          "outcome": {
+            "command": "ledger.work.CreateTask",
+            "outcome": "created"
+          }
+        },
+        {
+          "step": "capture_instance",
+          "instance": "task-8",
+          "entity": "ledger.work.Task",
+          "event": "ledger.work.TaskCreated",
+          "field": "task_id"
+        },
+        {
+          "step": "query_view",
+          "view": "ledger.work.Scorecard"
+        },
+        {
+          "step": "expect_view",
+          "view": "ledger.work.Scorecard",
+          "expectation": {
+            "expect": "contains",
+            "fields": {
+              "done": {
+                "kind": "literal",
+                "value": 1.0
+              },
+              "done_high": {
+                "kind": "literal",
+                "value": 101.0
+              },
+              "done_spread": {
+                "kind": "literal",
+                "value": 1.0
+              },
+              "fix_effort": {
+                "kind": "literal",
+                "value": 103.0
+              },
+              "fix_low": {
+                "kind": "literal",
+                "value": 103.0
+              },
+              "owner": {
+                "kind": "literal",
+                "value": "ledger.work.Scorecard/A"
+              },
+              "points": {
+                "kind": "literal",
+                "value": 46.0
+              },
+              "rush_mean": {
+                "kind": "literal",
+                "value": 101.666667
+              },
+              "tasks": {
+                "kind": "literal",
+                "value": 6.0
+              },
+              "urgent": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            }
+          }
+        },
+        {
+          "step": "expect_view",
+          "view": "ledger.work.Scorecard",
+          "expectation": {
+            "expect": "contains",
+            "fields": {
+              "done": {
+                "kind": "literal",
+                "value": 0.0
+              },
+              "done_high": {
+                "kind": "literal",
+                "value": null
+              },
+              "done_spread": {
+                "kind": "literal",
+                "value": 0.0
+              },
+              "fix_effort": {
+                "kind": "literal",
+                "value": 0.0
+              },
+              "fix_low": {
+                "kind": "literal",
+                "value": null
+              },
+              "owner": {
+                "kind": "literal",
+                "value": "ledger.work.Scorecard/B"
+              },
+              "points": {
+                "kind": "literal",
+                "value": 85.0
+              },
+              "rush_mean": {
+                "kind": "literal",
+                "value": null
+              },
+              "tasks": {
+                "kind": "literal",
+                "value": 1.0
+              },
+              "urgent": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            }
+          }
+        }
+      ],
+      "source": [
+        {
+          "kind": "entity",
+          "name": "ledger.work.Task"
+        },
+        {
+          "kind": "command",
+          "name": "ledger.work.CreateTask"
+        },
+        {
+          "kind": "command",
+          "name": "ledger.work.FinishTask"
+        },
+        {
+          "kind": "outcome",
+          "name": {
+            "command": "ledger.work.CreateTask",
+            "outcome": "created"
+          }
+        },
+        {
+          "kind": "outcome",
+          "name": {
+            "command": "ledger.work.FinishTask",
+            "outcome": "finished"
+          }
+        },
+        {
+          "kind": "event",
+          "name": "ledger.work.TaskCreated"
+        },
+        {
+          "kind": "view",
+          "name": "ledger.work.Scorecard"
+        }
+      ]
+    },
+    "ledger.work.Task/transition/finish/by/ledger.work.FinishTask/finished": {
+      "purpose": "`ledger.work.FinishTask` on `finished` moves a `ledger.work.Task` to `Done` along `finish`",
+      "steps": [
+        {
+          "step": "execute_command",
+          "command": "ledger.work.CreateTask",
+          "input": {
+            "effort": {
+              "kind": "literal",
+              "value": 1.0
+            },
+            "kind": {
+              "kind": "literal",
+              "value": "Build"
+            },
+            "owner": {
+              "kind": "literal",
+              "value": "owner"
+            },
+            "points": {
+              "kind": "literal",
+              "value": 1.0
+            },
+            "rush": {
+              "kind": "literal",
+              "value": true
+            }
+          }
+        },
+        {
+          "step": "expect_outcome",
+          "outcome": {
+            "command": "ledger.work.CreateTask",
+            "outcome": "created"
+          }
+        },
+        {
+          "step": "capture_instance",
+          "instance": "task",
+          "entity": "ledger.work.Task",
+          "event": "ledger.work.TaskCreated",
+          "field": "task_id"
+        },
+        {
+          "step": "execute_command",
+          "command": "ledger.work.FinishTask",
+          "input": {
+            "task_id": {
+              "kind": "instance",
+              "instance": "task"
+            }
+          }
+        },
+        {
+          "step": "expect_outcome",
+          "outcome": {
+            "command": "ledger.work.FinishTask",
+            "outcome": "finished"
+          }
+        },
+        {
+          "step": "expect_event_values",
+          "event": "ledger.work.TaskDone",
+          "payload": {
+            "task_id": {
+              "kind": "instance",
+              "instance": "task"
+            }
+          },
+          "shape": {
+            "task_id": {
+              "holds": "primitive",
+              "kind": "uuid"
+            }
+          }
+        },
+        {
+          "step": "expect_no_event",
+          "event": "ledger.work.TaskCreated"
+        }
+      ],
+      "source": [
+        {
+          "kind": "type",
+          "name": "ledger.work.TaskId"
+        },
+        {
+          "kind": "entity",
+          "name": "ledger.work.Task"
+        },
+        {
+          "kind": "command",
+          "name": "ledger.work.CreateTask"
+        },
+        {
+          "kind": "command",
+          "name": "ledger.work.FinishTask"
+        },
+        {
+          "kind": "outcome",
+          "name": {
+            "command": "ledger.work.CreateTask",
+            "outcome": "created"
+          }
+        },
+        {
+          "kind": "outcome",
+          "name": {
+            "command": "ledger.work.FinishTask",
+            "outcome": "finished"
+          }
+        },
+        {
+          "kind": "event",
+          "name": "ledger.work.TaskCreated"
+        },
+        {
+          "kind": "event",
+          "name": "ledger.work.TaskDone"
+        }
+      ]
+    }
+  }
+}
