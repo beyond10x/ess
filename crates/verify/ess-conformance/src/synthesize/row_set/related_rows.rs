@@ -402,6 +402,8 @@ pub(super) struct Context<'c> {
     pub(super) actors: &'c BTreeMap<QualifiedName, ActorRef>,
     pub(super) taken: &'c mut BTreeSet<InstanceName>,
     pub(super) steps: &'c mut Vec<ScenarioStep>,
+    /// What the searches for the branch's rows found before ([`super::Searched`]).
+    pub(super) searched: &'c super::Searched,
 }
 
 impl Context<'_> {
@@ -481,22 +483,28 @@ impl Context<'_> {
         }
         let distinction = next(ir, &entity, self.taken);
         let owners_held = held_owners(ir, &entity, self.steps, None);
-        let row = arrange_row(
-            ir,
-            &entity,
-            &goal,
-            self.actors,
-            (
-                distinction,
-                Owner {
-                    under: None,
-                    held: &owners_held,
-                    linked: None,
-                    subject: None,
-                },
-            ),
-            &accept,
-        )?;
+        let key = super::super::memo_key::of(format_args!(
+            "related|{entity:?}|{}|{goal:?}|{forbid:?}|{distinction:?}|{owners_held:?}",
+            super::super::memo_key::Actors(self.actors),
+        ));
+        let row = self.searched.row(key, || {
+            arrange_row(
+                ir,
+                &entity,
+                &goal,
+                self.actors,
+                (
+                    distinction,
+                    Owner {
+                        under: None,
+                        held: &owners_held,
+                        linked: None,
+                        subject: None,
+                    },
+                ),
+                &accept,
+            )
+        })?;
         let mut after = self.steps.clone();
         after.extend(row.steps.iter().cloned());
         if walk(ir, &after, true).is_err() {
@@ -666,14 +674,21 @@ fn one_failing(
             })
     };
     let distinction = next(ir, owner, context.taken);
-    let candidate = arrange_row(
-        ir,
-        owner,
-        &goal,
-        context.actors,
-        (distinction, Owner::NONE),
-        &accept,
-    )?;
+    let key = super::super::memo_key::of(format_args!(
+        "failing|{owner:?}|{}|{goal:?}|{stripped:?}|{:?}|{distinction:?}",
+        super::super::memo_key::Actors(context.actors),
+        above.map(|above| (above.first, &above.value)),
+    ));
+    let candidate = context.searched.row(key, || {
+        arrange_row(
+            ir,
+            owner,
+            &goal,
+            context.actors,
+            (distinction, Owner::NONE),
+            &accept,
+        )
+    })?;
     let before = context.steps.clone();
     context.steps.extend(candidate.steps.iter().cloned());
     let mut related = Vec::new();

@@ -185,6 +185,42 @@ fn key(preparing: &Preparing<'_>, position: usize, context: &Context) -> String 
     )
 }
 
+/// The part of [`key`] that names no branch: the model, the actors and the thread's context. A
+/// search a preparation runs that reads nothing of the branch beyond its own arguments answers the
+/// same under the same context, whichever branch asks (`row_set::Searched`).
+pub(super) fn context_key(
+    arrangement: &EssIr,
+    actors: &BTreeMap<ess_domain::name::QualifiedName, ess_compiler::refs::ActorRef>,
+) -> String {
+    let Context {
+        scope,
+        dropped_write,
+        dropped_grant,
+        added_grant,
+        phase_order,
+        created_unkept,
+        runs_unkept,
+        first_fresh,
+        attempts_fresh,
+        companion_fresh,
+        prepares_unkept,
+    } = &Context::current();
+    format!(
+        "{actors}|model={:p}|scope={scope:?}|dropped_write={dropped_write:?}|\
+         dropped_grant={dropped_grant:?}|added_grant={added_grant:?}|phase_order={phase_order:?}|\
+         created_unkept={created_unkept}|runs_unkept={runs_unkept}|first_fresh={first_fresh}|\
+         attempts_fresh={attempts_fresh}|companion_fresh={companion_fresh}|\
+         prepares_unkept={prepares_unkept}|held={}|earlier={:?}|under_test={}|open={}|dropped={}",
+        std::ptr::from_ref(arrangement),
+        super::subject_fact::held_key(arrangement),
+        super::earlier_runs::captured(),
+        crate::witness::under_test_read_key(),
+        super::related_guard::open_key(),
+        super::dropped_key(),
+        actors = super::memo_key::Actors(actors),
+    )
+}
+
 /// `make`'s preparation of `preparing`'s branch, from memory where the model remembered innermost
 /// prepared it under the same key before. Anything else is made every time.
 pub(super) fn prepare(
