@@ -46,7 +46,7 @@
 //! the_synthesis_sources_digest_matches_the_committed_stamp`.
 mod support_corpus;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -354,11 +354,41 @@ fn every_repository_component_keeps_its_synthesized_bytes() {
     compare(COMPONENT_TABLE, &here, COMPONENT_REPIN);
 }
 
-/// Every model's lines by `lines` inside `with_jobs(count, ..)`, in walk order.
-fn lines_at(count: usize, lines: fn(&str, Model) -> Vec<String>) -> Vec<(String, Vec<String>)> {
+/// How many slices the comparison at one, two and seven jobs is dealt into. Every model and
+/// component synthesized two times more took 85 to 160 s in one test, over the 60 s a test may
+/// take (the organization rule `Tests stay fast`), so each slice is a test of its own.
+const JOB_SLICES: usize = 10;
+
+/// The labels of the models in slice `slice` (from 1) of [`JOB_SLICES`]: the models of
+/// [`models`] dealt round by walk position, so the models of one directory, often alike in size,
+/// spread over the slices.
+fn job_slice(slice: usize, labels: &[String]) -> BTreeSet<String> {
+    labels
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| at % JOB_SLICES == slice - 1)
+        .map(|(_, label)| label.clone())
+        .collect()
+}
+
+/// The label of every model of [`models`], in walk order.
+fn labels() -> Vec<String> {
+    models(&root())
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect()
+}
+
+/// The lines by `lines` of the models `slice` holds, inside `with_jobs(count, ..)`, in walk order.
+fn lines_at(
+    count: usize,
+    lines: fn(&str, Model) -> Vec<String>,
+    slice: &BTreeSet<String>,
+) -> Vec<(String, Vec<String>)> {
     with_jobs(NonZeroUsize::new(count).unwrap(), || {
         models(&root())
             .into_iter()
+            .filter(|(label, _)| slice.contains(label))
             .map(|(label, model)| {
                 let made = lines(&label, model);
                 (label, made)
@@ -367,21 +397,31 @@ fn lines_at(count: usize, lines: fn(&str, Model) -> Vec<String>) -> Vec<(String,
     })
 }
 
-#[test]
-#[ignore = "slow lane: every model and component synthesized at 1, 2 and 7 jobs, about 450 s"]
-fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs() {
+/// Every model and component of slice `slice` writes at two and at seven jobs the lines it writes
+/// at one.
+fn one_two_and_seven_jobs(slice: usize) {
+    let held = job_slice(slice, &labels());
+    assert!(!held.is_empty(), "slice {slice} holds no model");
     for (name, lines) in [
         ("model", model_lines as fn(&str, Model) -> Vec<String>),
         ("component", component_lines),
     ] {
         // The model lines at one job are the synthesized corpus's, made at one job.
         let one = if name == "model" {
-            corpus_lines()
+            support_corpus::entries(&|label| held.contains(label))
+                .into_iter()
+                .map(|entry| (entry.label, vec![entry.line]))
+                .collect()
         } else {
-            lines_at(1, lines)
+            lines_at(1, lines, &held)
         };
+        assert_eq!(
+            one.len(),
+            held.len(),
+            "{name} lines at one job of slice {slice}"
+        );
         for count in [2, 7] {
-            let many = lines_at(count, lines);
+            let many = lines_at(count, lines, &held);
             assert_eq!(one.len(), many.len(), "{name} lines at {count} jobs");
             for ((label, at_one), (_, at_many)) in one.iter().zip(&many) {
                 assert!(
@@ -392,4 +432,80 @@ fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jo
             }
         }
     }
+}
+
+/// The slices deal every model to exactly one of them, so together they compare every model.
+#[test]
+fn the_job_slices_hold_every_model_once() {
+    let every = labels();
+    let mut dealt = 0;
+    let mut union = BTreeSet::new();
+    for slice in 1..=JOB_SLICES {
+        let held = job_slice(slice, &every);
+        assert!(!held.is_empty(), "slice {slice} holds no model");
+        dealt += held.len();
+        union.extend(held);
+    }
+    assert_eq!(dealt, every.len(), "a model is dealt to two slices");
+    assert_eq!(union, every.into_iter().collect::<BTreeSet<_>>());
+}
+
+#[test]
+#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
+fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_1() {
+    one_two_and_seven_jobs(1);
+}
+
+#[test]
+#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
+fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_2() {
+    one_two_and_seven_jobs(2);
+}
+
+#[test]
+#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
+fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_3() {
+    one_two_and_seven_jobs(3);
+}
+
+#[test]
+#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
+fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_4() {
+    one_two_and_seven_jobs(4);
+}
+
+#[test]
+#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
+fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_5() {
+    one_two_and_seven_jobs(5);
+}
+
+#[test]
+#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
+fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_6() {
+    one_two_and_seven_jobs(6);
+}
+
+#[test]
+#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
+fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_7() {
+    one_two_and_seven_jobs(7);
+}
+
+#[test]
+#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
+fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_8() {
+    one_two_and_seven_jobs(8);
+}
+
+#[test]
+#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
+fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_9() {
+    one_two_and_seven_jobs(9);
+}
+
+#[test]
+#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
+fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_10() {
+    one_two_and_seven_jobs(10);
 }

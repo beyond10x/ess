@@ -142,11 +142,11 @@ in `.config/nextest.toml` at 1.2 times its longest time there, and so has each t
 time there was 50 to 60 s (1.2 times it, at most 72 s), since tests that close cross 60 s on some
 runs: 174 under `ci` (33 of them the tests of 50 to 60 s) and 15 under `slow` (2 of them the tests
 of 50 to 60 s, from the slow job's 12 runs) on 2026-11-27. Each test that was made fast left its
-list, and 10 remain under `ci` (the longest `nested_response_wasm`'s, 345 s; one of them a test
-of 50 to 60 s) and 3 under `slow` (`adversary_244b_window_free_bytes`'s, 216 s) as of 2026-11-29.
-`ci_lanes.rs` pins both lists (`CI_EXCEPTIONS`,
-`SLOW_EXCEPTIONS`), so an override may only be dropped or lowered, and refuses any spelling of
-`.config/nextest.toml` but the one its reader understands: the workspace has no TOML parser.
+list: none remains under `ci`, and 2 remain under `slow` (`adversary_244b_window_free_bytes`'s
+115 s and `adversary_u22_pass1`'s step-bound test, 99 s, both the cost of one synthesis) as of
+2026-11-29. `ci_lanes.rs` pins both lists (`CI_EXCEPTIONS`, `SLOW_EXCEPTIONS`), so an override
+may only be dropped or lowered, and refuses any spelling of `.config/nextest.toml` but the one its
+reader understands: the workspace has no TOML parser.
 
 The steps' limits: `test-xtask` and `fuzz-check` 120 s, `test-doc` and `test-feature-off-doc` 60 s.
 Three steps are known to be over 120 s and have a ceiling of 1.2 times the longest time seen in

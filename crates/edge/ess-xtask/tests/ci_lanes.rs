@@ -4400,6 +4400,46 @@ fn binaries_where(matches: impl Fn(&str) -> bool) -> BTreeSet<String> {
     found
 }
 
+/// Whether a test source includes the Firefox fixture `ess-cli/tests/support/browser.rs`: a line
+/// `#[path = "<path>"]` whose path ends there, from `ess-cli`'s own tests (`support/browser.rs`)
+/// or from another package's (`ess-conformance`'s `adversary_w3_389_s2_pass1`, through
+/// `../../../edge/ess-cli/tests/support/browser.rs`).
+fn includes_the_browser_fixture(source: &str) -> bool {
+    // Split, so that this file does not contain what it scans for.
+    let end = ["support/", "browser.rs\"]"].concat();
+    source.lines().any(|line| {
+        let line = line.trim();
+        line.starts_with("#[path = \"") && line.ends_with(&end)
+    })
+}
+
+#[test]
+fn the_browser_scan_finds_the_fixture_from_another_package_and_nothing_but_the_attribute() {
+    let attribute = [
+        "#[path = \"../../../edge/ess-cli/tests/",
+        "support/browser.rs\"]",
+    ]
+    .concat();
+    assert!(includes_the_browser_fixture(&format!(
+        "mod a;\n{attribute}\nmod browser;\n"
+    )));
+    let listed = [
+        "const NEVER: &[&str] = &[\"crates/edge/ess-cli/tests/",
+        "support/browser.rs\"];",
+    ]
+    .concat();
+    assert!(!includes_the_browser_fixture(&listed));
+    let browser = binaries_where(includes_the_browser_fixture);
+    assert!(
+        browser.contains("ess-conformance::adversary_w3_389_s2_pass1"),
+        "{browser:?}"
+    );
+    assert!(
+        !browser.contains("ess-xtask::no_test_builds"),
+        "{browser:?}"
+    );
+}
+
 /// The binary ids nextest runs one test at a time: every `binary_id(...)` in a filter whose
 /// override assigns a test group declared with `max-threads = 1`.
 fn serialised_binaries(config: &str) -> BTreeSet<String> {
@@ -4447,9 +4487,7 @@ fn nextest_serialises_exactly_the_binaries_that_coordinate_through_process_state
     let config = fs::read_to_string(workspace_root().join(".config/nextest.toml"))
         .expect("the nextest configuration is readable");
     let serialised = serialised_binaries(&config);
-    // Split, so that this file does not contain what it scans for.
-    let include = ["#[path = \"support/", "browser.rs\"]"].concat();
-    let browser = binaries_where(|source| source.contains(&include));
+    let browser = binaries_where(includes_the_browser_fixture);
     let pruning = binaries_where(prunes_from_a_once_per_process);
     assert!(
         browser.contains("ess-cli::coverage_browser"),
@@ -4510,9 +4548,7 @@ fn every_browser_binary_takes_the_whole_shard_while_it_runs() {
     let config = fs::read_to_string(workspace_root().join(".config/nextest.toml"))
         .expect("the nextest configuration is readable");
     let whole = whole_shard_binaries(&config);
-    // Split, so that this file does not contain what it scans for.
-    let include = ["#[path = \"support/", "browser.rs\"]"].concat();
-    let browser = binaries_where(|source| source.contains(&include));
+    let browser = binaries_where(includes_the_browser_fixture);
     assert!(
         browser.contains("ess-cli::coverage_browser"),
         "the browser scan found {browser:?}; it no longer sees the fixture it exists to find"
@@ -7006,14 +7042,12 @@ fn no_workflow_job_runs_tests_outside_a_task_unless_it_is_named_here() {
 /// 2026-11-27 (at most 72 s for the tests whose longest time was 50 to 60 s). A line may only
 /// be dropped or its seconds lowered.
 const CI_EXCEPTIONS: &str = "\
-ess-conformance::adversary_w3_389_s2_pass1 adversary_player_and_rust_agree_a_1025_source_manifest_is_a_resource_limit 90
 ";
 
 /// The tests the nextest profile `slow` gives more than 60 s, in the form of [`CI_EXCEPTIONS`].
 const SLOW_EXCEPTIONS: &str = "\
-ess-conformance::adversary_244b_window_free_bytes adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a 216
+ess-conformance::adversary_244b_window_free_bytes adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a 115
 ess-conformance::adversary_u22_pass1 a_refusal_the_step_bound_cut_short_names_the_bound 99
-ess-conformance::synthesis_suite_bytes_table every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs 192
 ";
 
 /// The pinned exceptions of `list`: `(binary id, test name, seconds)`.
@@ -7226,7 +7260,8 @@ fn the_ci_and_slow_profiles_kill_a_test_at_sixty_seconds_and_their_exceptions_on
         "a `default` override sets slow-timeout, which every profile inherits"
     );
 
-    let (binary, test, ceiling) = pinned_exceptions(CI_EXCEPTIONS).remove(0);
+    // The ci profile has no exception left; the slow profile's first one stands for both.
+    let (binary, test, ceiling) = pinned_exceptions(SLOW_EXCEPTIONS).remove(0);
     let raised = config.replace(
         &format!(
             "filter = \"binary_id({binary}) & test(={test})\"\nslow-timeout = {{ period = \"{ceiling}s\""
@@ -7238,13 +7273,13 @@ fn the_ci_and_slow_profiles_kill_a_test_at_sixty_seconds_and_their_exceptions_on
     );
     assert_ne!(
         raised, config,
-        "the first ci exception is not where the case expects it"
+        "the first slow exception is not where the case expects it"
     );
     assert!(
         std::panic::catch_unwind(|| assert_profile_kills_at_sixty_seconds(
             &raised,
-            "ci",
-            CI_EXCEPTIONS
+            "slow",
+            SLOW_EXCEPTIONS
         ))
         .is_err(),
         "a raised exception went unnoticed"

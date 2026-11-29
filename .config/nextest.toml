@@ -6,7 +6,7 @@
 firefox = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = "binary_id(ess-cli::coverage_browser) | binary_id(ess-cli::coverage_writer_adversary_pass1) | binary_id(ess-cli::coverage_writer_adversary_pass2) | binary_id(ess-cli::browser_startup_slow_serve_boundary) | binary_id(ess-cli::browser_startup_refusal_boundary) | binary_id(ess-cli::replay_fidelity_browser) | binary_id(ess-cli::one_time_browser) | binary_id(ess-cli::browser_product_adversary) | binary_id(ess-cli::browser_response_conformance) | binary_id(ess-cli::captured_identities_browser)"
+filter = "binary_id(ess-cli::coverage_browser) | binary_id(ess-cli::coverage_writer_adversary_pass1) | binary_id(ess-cli::coverage_writer_adversary_pass2) | binary_id(ess-cli::browser_startup_slow_serve_boundary) | binary_id(ess-cli::browser_startup_refusal_boundary) | binary_id(ess-cli::replay_fidelity_browser) | binary_id(ess-cli::one_time_browser) | binary_id(ess-cli::browser_product_adversary) | binary_id(ess-cli::browser_response_conformance) | binary_id(ess-cli::captured_identities_browser) | binary_id(ess-conformance::adversary_w3_389_s2_pass1)"
 test-group = "firefox"
 threads-required = "num-test-threads"
 
@@ -17,23 +17,17 @@ filter = "test(=the_cost_of_one_document_stays_within_reach_of_linear_in_the_reg
 threads-required = "num-test-threads"
 
 # A test over 60 s is killed and fails (the organization rule `Tests stay fast`). Each test seen
-# over 60 s on CI has an override below with 1.2 times its longest time there, from 14 CI runs of
-# 2026-11-26 and 2026-11-27 (13 successful, and 46063361909, red on one test killed at its
-# override, whose 82 s is taken as its longest time), and so has each test whose longest time
-# there was 50 to 60 s (1.2 times it, at most 72 s), because tests that close cross 60 s on some
-# runs; each is a defect of story:the-test-step-meets-the-test-budget. `ci_lanes.rs` pins the list, so an override
-# may only be dropped or lowered, and refuses any spelling of this file but the one used here.
+# over 60 s on CI in 14 runs of 2026-11-26 and 2026-11-27, and each of 50 to 60 s there, had an
+# override at 1.2 times its longest time there; each was a defect of
+# story:the-test-step-meets-the-test-budget, and none is left under `ci` since 2026-11-29.
+# `ci_lanes.rs` pins the list, so an override may only be dropped or lowered, and refuses any
+# spelling of this file but the one used here.
 [profile.ci]
 slow-timeout = { period = "60s", terminate-after = 1 }
 final-status-level = "slow"
 
 [profile.ci.junit]
 path = "junit.xml"
-
-# 74.953 s on CI, run 45800459549 (over 60 s in 1 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_w3_389_s2_pass1) & test(=adversary_player_and_rust_agree_a_1025_source_manifest_is_a_resource_limit)"
-slow-timeout = { period = "90s", terminate-after = 1 }
 
 # The slow lane is held to the same 60 s, with its own exceptions from 12 runs of its job.
 [profile.slow]
@@ -43,17 +37,17 @@ final-status-level = "slow"
 [profile.slow.junit]
 path = "junit.xml"
 
-# 179.742 s on CI, run 45901071526 (over 60 s in 12 of 12 runs)
+# 179.742 s on CI, run 45901071526 (over 60 s in 12 of 12 runs); lowered on 2026-11-29: the other
+# models are compared in eight slices reading the synthesized corpus, and this test synthesizes only
+# conditional-measures-generated (52.6 to 83.0 s on the build node), so 1.2 times 1.3 times the
+# 72.5 s of the last node run, 1.3 being the walk's CI to node ratio before the split
 [[profile.slow.overrides]]
 filter = "binary_id(ess-conformance::adversary_244b_window_free_bytes) & test(=adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a)"
-slow-timeout = { period = "216s", terminate-after = 1 }
+slow-timeout = { period = "115s", terminate-after = 1 }
 
-# 82.384 s on CI, run 45970627096 (over 60 s in 5 of 12 runs)
+# 82.384 s on CI, run 45970627096 (over 60 s in 5 of 12 runs); kept on 2026-11-29: its one synthesis
+# is the cost (44 to 60 s on the build node, 175,410 guard-directed steps, the same at eight jobs), and
+# none of 23 smaller chains probed is cut short by the step bound
 [[profile.slow.overrides]]
 filter = "binary_id(ess-conformance::adversary_u22_pass1) & test(=a_refusal_the_step_bound_cut_short_names_the_bound)"
 slow-timeout = { period = "99s", terminate-after = 1 }
-
-# 159.464 s on CI, run 45970627096 (over 60 s in 12 of 12 runs)
-[[profile.slow.overrides]]
-filter = "binary_id(ess-conformance::synthesis_suite_bytes_table) & test(=every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs)"
-slow-timeout = { period = "192s", terminate-after = 1 }
