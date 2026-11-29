@@ -140,9 +140,11 @@ Each test seen over 60 s in 14 CI runs of 2026-11-26 and 2026-11-27 (13 successf
 46063361909, the first under these limits, red on one test killed at its override) has an override
 in `.config/nextest.toml` at 1.2 times its longest time there, and so has each test whose longest
 time there was 50 to 60 s (1.2 times it, at most 72 s), since tests that close cross 60 s on some
-runs: 174 under `ci` (the longest `adversary_u22_pass3`'s wide-inputs case, 366 s, 33 of them the
-tests of 50 to 60 s) and 15 under `slow` (`adv_e_u6_byte_identity_probe`, 337 s; 2 of them the
-tests of 50 to 60 s, from the slow job's 12 runs). `ci_lanes.rs` pins both lists (`CI_EXCEPTIONS`,
+runs: 174 under `ci` (33 of them the tests of 50 to 60 s) and 15 under `slow` (2 of them the tests
+of 50 to 60 s, from the slow job's 12 runs) on 2026-11-27. Each test that was made fast left its
+list, and 10 remain under `ci` (the longest `nested_response_wasm`'s, 345 s; one of them a test
+of 50 to 60 s) and 3 under `slow` (`adversary_244b_window_free_bytes`'s, 216 s) as of 2026-11-29.
+`ci_lanes.rs` pins both lists (`CI_EXCEPTIONS`,
 `SLOW_EXCEPTIONS`), so an override may only be dropped or lowered, and refuses any spelling of
 `.config/nextest.toml` but the one its reader understands: the workspace has no TOML parser.
 
@@ -313,6 +315,11 @@ it run again, and a test names the task when its crate is missing.
 `ESS_CONFORMANCE_WASM_HOSTS`, one file per digest of a host crate's sources, `Cargo.lock` and the
 sources of the workspace crates it builds against, which the test binaries write. A change to any
 of them needs the task run again, and a test names the task when its module is missing.
+`ess-cli`'s `generate_ui_tui` reads the desk crate `task ui-tui-desk` builds once, through
+`ESS_UI_TUI_DESK`. The slow-lane walks of `ess-conformance` that read every repository model's
+synthesis read the corpus `task synthesized-corpus` writes once into `target/synthesized-corpus`
+(`test-slow` runs it before the package); a change to the sources of synthesis needs it run again.
+Go tests share Go's own build cache, warmed by `task go-build-cache` before each test step.
 `ess-synth`'s `integer_spellings` runs a Rust harness built once by `task integer-spellings-harness`
 (no test builds with cargo, `no_test_builds.rs`); `task test` and the CI shards set
 `ESS_INTEGER_SPELLINGS_HARNESS` to it, and a bare `cargo test -p ess-synth` needs that task run and
