@@ -97,7 +97,9 @@ path = "junit.xml"
 filter = "binary_id(ess-conformance::adversary_244b_window_free_bytes) & test(=adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a)"
 slow-timeout = { period = "98s", terminate-after = 1 }
 
-# 82.384 s on CI, run 45970627096 (over 60 s in 5 of 12 runs)
+# 82.384 s on CI, run 45970627096 (over 60 s in 5 of 12 runs); kept on 2026-11-29: its one synthesis
+# is the cost (44 to 60 s on the build node, 175,410 guard-directed steps, the same at eight jobs), and
+# none of 23 smaller chains probed is cut short by the step bound
 [[profile.slow.overrides]]
 filter = "binary_id(ess-conformance::adversary_u22_pass1) & test(=a_refusal_the_step_bound_cut_short_names_the_bound)"
 slow-timeout = { period = "99s", terminate-after = 1 }
