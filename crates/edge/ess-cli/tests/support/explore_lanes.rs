@@ -383,18 +383,18 @@ fn package(runner: &Runner, spec: &Path, language: Language) -> (PathBuf, PathBu
     let module = Path::new(&built).join(&name);
     if !module.join("built").is_file() {
         let failed = Path::new(&built).join(format!("{name}.failed"));
-        match fs::read_to_string(&failed) {
-            Ok(log) => panic!(
+        if let Ok(log) = fs::read_to_string(&failed) {
+            panic!(
                 "`task explore-lanes` could not compile {name} ({} in {language:?}):\n{log}",
                 spec.display()
-            ),
-            Err(_) => panic!(
-                "{} holds no package {name} ({} in {language:?}): run `task explore-lanes` \
-                 after building this tree's `ess`",
-                Path::new(&built).display(),
-                spec.display()
-            ),
+            );
         }
+        panic!(
+            "{} holds no package {name} ({} in {language:?}): run `task explore-lanes` \
+             after building this tree's `ess`",
+            Path::new(&built).display(),
+            spec.display()
+        );
     }
     let mut hasher = Sha256::new();
     hasher.update(name.as_bytes());

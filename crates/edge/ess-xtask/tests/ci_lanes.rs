@@ -7882,7 +7882,13 @@ fn the_explorer_packages_are_compiled_before_the_tests_and_reach_every_shard() {
         "`test-packages` does not run `explore-lanes`"
     );
 
-    // `task test` builds them for each build before the `cargo test` that runs it.
+    assert_task_test_builds_the_explorer_packages_first(&taskfile);
+    assert_every_explorer_reader_has_the_generator_the_task_runs(&taskfile);
+    assert_the_archive_jobs_have_the_shards_compilers(&ci);
+}
+
+/// `task test` builds the explorer packages for each build before the `cargo test` that runs it.
+fn assert_task_test_builds_the_explorer_packages_first(taskfile: &Value) {
     let commands: Vec<&Value> = taskfile["tasks"]["test"]["cmds"]
         .as_sequence()
         .into_iter()
@@ -7921,8 +7927,10 @@ fn the_explorer_packages_are_compiled_before_the_tests_and_reach_every_shard() {
         feature_off_lanes < feature_off_tests,
         "`test` does not build the feature-off build's explorer packages before its tests"
     );
+}
 
-    // Every test file that reads a package has the generator, and the task runs it.
+/// Every ess-cli test file that reads an explorer package has the generator, and the task runs it.
+fn assert_every_explorer_reader_has_the_generator_the_task_runs(taskfile: &Value) {
     let task_tests = text(&taskfile["tasks"]["explore-lanes"]["vars"]["TESTS"]);
     let named: BTreeSet<&str> = task_tests
         .split_whitespace()
@@ -7956,15 +7964,17 @@ fn the_explorer_packages_are_compiled_before_the_tests_and_reach_every_shard() {
         "`explore-lanes` runs the generators of other test files than those reading its packages"
     );
     assert!(
-        shell_commands(&taskfile, "explore-lanes")
+        shell_commands(taskfile, "explore-lanes")
             .iter()
             .any(|command| command
                 .contains("--run-ignored only -E 'test(=write_the_explore_lanes)'")),
         "`explore-lanes` does not run the generators"
     );
+}
 
-    // Both archive jobs have the Go and the TypeScript compiler the shards use before the step
-    // that builds the packages.
+/// Both archive jobs have the Go and the TypeScript compiler the shards use before the step that
+/// builds the explorer packages.
+fn assert_the_archive_jobs_have_the_shards_compilers(ci: &Value) {
     let typescript_of = |job: &Value| -> Option<String> {
         job["steps"]
             .as_sequence()
