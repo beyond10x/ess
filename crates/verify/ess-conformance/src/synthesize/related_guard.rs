@@ -3099,6 +3099,125 @@ thread_local! {
     /// How many times a row beside was checked on this thread for whether it leaves the branch
     /// under test to answer an input, rather than answered from memory ([`beside_checks`]).
     static BESIDE_CHECKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// How many strict searches of a run reading several rows on this thread found no row beside,
+    /// and how many of them searched for the rows rather than answered from memory
+    /// ([`strict_beside_refusals`]).
+    static STRICT_REFUSED: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// What `run` returns, how many strict searches of a run reading several rows found no row beside
+/// on this thread while it ran, and how many of them searched for the rows rather than answered
+/// from memory ([`STRICT_REFUSED`], [`BesideRefusals`]).
+pub(super) fn strict_beside_refusals<R>(run: impl FnOnce() -> R) -> (R, (u64, u64)) {
+    let before = STRICT_REFUSED.with(std::cell::Cell::get);
+    let out = run();
+    let after = STRICT_REFUSED.with(std::cell::Cell::get);
+    (out, (after.0 - before.0, after.1 - before.1))
+}
+
+/// The strict searches that found no row beside, and those of them searched, on this thread
+/// ([`STRICT_REFUSED`]).
+pub(super) fn taken_strict_refused() -> (u64, u64) {
+    STRICT_REFUSED.with(std::cell::Cell::get)
+}
+
+/// Adds `more` to the counts of [`STRICT_REFUSED`] on this thread.
+pub(super) fn add_strict_refused(more: (u64, u64)) {
+    STRICT_REFUSED.with(|it| {
+        let (refused, searched) = it.get();
+        it.set((refused + more.0, searched + more.1));
+    });
+}
+
+/// The strict searches of a run reading several rows that found no row beside
+/// ([`drive_several_strict`]), kept for the model remembered innermost: the refusal and how many
+/// searches for a row beside the search cut.
+///
+/// The rows beside are searched before the input is read: [`beside_row`] reads the model, the
+/// command and branch, the row's field and entity, the actors, the witness's distinction and what
+/// the thread holds open, and none of the input, the instance driven, the bound rows or the steps
+/// before. A creator a row-set refusal's arrangement steers toward a row tries hundreds of inputs,
+/// and every run of a mover over a row a stored-row search advances drives the command again with
+/// the row searched being the only difference, while the rows beside are refused for the same
+/// reason every time. A downstream specification spent about a third of its synthesis repeating
+/// those refusals.
+///
+/// Of the rows held for the runs advancing them ([`subject_fact::holding`]), the key names those
+/// of an entity that owns another ([`subject_fact::held_owners_key`]): a search reads a held row
+/// through the owner of a row it arranges, and a refusal that read any other held row is not kept
+/// ([`subject_fact::held_unowning`]).
+#[derive(Default)]
+pub(super) struct BesideRefusals {
+    refused: RefCell<BTreeMap<super::memo_key::Key, (RefusalCause, usize)>>,
+}
+
+/// The key a strict search's refusal is kept under ([`BesideRefusals`]), and the memory it is
+/// kept in; `None` for a command the model does not declare as such (one projected onto fewer
+/// rows, or with references left out), a model not remembered, and a thread on which every
+/// creation is made afresh ([`super::created_memo::unkept`]).
+fn beside_refusals(
+    ir: &EssIr,
+    driver: &super::Driver<'_>,
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+    distinction: Distinction,
+) -> Option<(std::rc::Rc<BesideRefusals>, super::memo_key::Key)> {
+    let declared = ir
+        .commands()
+        .get(&driver.command.name)
+        .is_some_and(|command| std::ptr::eq(command, driver.command));
+    let outcome = driver
+        .command
+        .outcomes
+        .iter()
+        .position(|outcome| std::ptr::eq(outcome, driver.outcome))
+        .filter(|_| declared)?;
+    if super::created_memo::is_unkept() {
+        return None;
+    }
+    let kept = super::made::kept(ir, "strict beside refusals", BesideRefusals::default)?;
+    let key = super::memo_key::of(format_args!(
+        "{}|{outcome}|{:?}|{actors}|{distinction:?}|{}|{:?}|{}|{}|{}|{:?}",
+        driver.command.name,
+        driver.effect,
+        subject_fact::held_owners_key(ir),
+        super::earlier_runs::captured(),
+        crate::witness::under_test_read_key(),
+        open_key(),
+        super::dropped_key(),
+        super::threads::Context::current(),
+        actors = super::memo_key::Actors(actors),
+    ));
+    Some((kept, key))
+}
+
+/// The refusal kept under `memory`'s key ([`beside_refusals`]), the searches for a row beside it
+/// cut counted again.
+fn kept_refusal(
+    memory: Option<&(std::rc::Rc<BesideRefusals>, super::memo_key::Key)>,
+) -> Option<RefusalCause> {
+    let (cause, cut) = memory.and_then(|(kept, key)| kept.refused.borrow().get(key).cloned())?;
+    add_cuts(cut);
+    add_strict_refused((1, 0));
+    Some(cause)
+}
+
+/// `cause`, a strict search's refusal at a row beside, kept under `memory`'s key unless the search
+/// asked for a held row the key does not name. `first` is the cut count and
+/// [`subject_fact::held_unowning`] as the search began.
+fn keep_refusal(
+    memory: Option<(std::rc::Rc<BesideRefusals>, super::memo_key::Key)>,
+    first: (usize, u64),
+    cause: RefusalCause,
+) -> RefusalCause {
+    add_strict_refused((1, 1));
+    if let Some((kept, key)) = memory {
+        if subject_fact::held_unowning() == first.1 {
+            kept.refused
+                .borrow_mut()
+                .insert(key, (cause.clone(), cuts().saturating_sub(first.0)));
+        }
+    }
+    cause
 }
 
 /// What `run` returns, and how many times a row beside was checked on this thread while it ran
@@ -3474,6 +3593,13 @@ fn drive_several_strict(
     let (via, _) = focus(ir, driver.command, driver.outcome).ok_or_else(unarranged)?;
     let projected = projection(driver.command, via.field());
     kept(&projected, driver.outcome)?;
+    // The rows beside are searched before anything the caller chose is read: a refusal there is
+    // the same for every input, row driven and bound row ([`BesideRefusals`]).
+    let memory = beside_refusals(ir, driver, actors, distinction);
+    if let Some(cause) = kept_refusal(memory.as_ref()) {
+        return Err(cause);
+    }
+    let first = (cuts(), subject_fact::held_unowning());
     let mut others = Vec::new();
     let mut left: Vec<&str> = Vec::new();
     for (index, (other, entity)) in rows(driver.command)
@@ -3505,10 +3631,8 @@ fn drive_several_strict(
                 left.push(other.field());
             }
             None => {
-                return Err(beside_refused(
-                    (driver.command, driver.outcome),
-                    (other, entity),
-                ));
+                let cause = beside_refused((driver.command, driver.outcome), (other, entity));
+                return Err(keep_refusal(memory, first, cause));
             }
         }
     }

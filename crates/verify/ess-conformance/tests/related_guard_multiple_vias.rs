@@ -856,8 +856,10 @@ fn a_chosen_value_the_branchs_own_guard_refuses_is_not_sent() {
     all_pass("not-asked", &passed);
 }
 
-/// `(own-scenario arrangements, strict searches, open)` of `CHOSEN`, as measured.
-const CHOSEN_OWN_WORK: (u64, u64, usize) = (123, 123, 1);
+/// `(own-scenario arrangements, strict searches, open)` of `CHOSEN`, as measured. 123 before the
+/// creations synthesis made were kept across scenarios and the syntheses of a caller reading
+/// (`created_rows_kept_across_scenarios_work`).
+const CHOSEN_OWN_WORK: (u64, u64, usize) = (122, 122, 1);
 
 #[test]
 fn the_chosen_values_are_arranged_in_counted_work() {

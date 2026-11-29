@@ -748,13 +748,17 @@ fn count_bound(fields: usize) {
     FIELDS_BOUND.with(|count| count.set(count.get().saturating_add(fields)));
 }
 
-/// The rows bound for one model ([`bound_row`]).
+/// The rows bound for one model ([`bound_row`]), and the inputs [`hinted`] offered for it, kept
+/// with the memory [`super::made`] keeps for the model ([`row_memory`]).
+///
+/// It was one memory per thread, for the model asked last, started again whenever another model
+/// was asked: a caller reading and the readings beside it are models of their own, and synthesis
+/// moves between them. On a downstream specification of 782 scenarios it started again 559 times,
+/// dropping 56,045 bound rows and the inputs of 3,083 branches, and the inputs were made afresh
+/// 28,295 times, each a witness search. Kept with the model's own memory, it lasts as long as that
+/// memory does, parked with it between two syntheses of a reading, and no model reads another's.
 #[derive(Default)]
 struct RowMemory {
-    /// The handle `made` keeps under [`ANCHOR`] for the model remembered innermost, held so its
-    /// address is no other model's while this memory lives: a model rewritten for a caller reading
-    /// may be built at the address of one dropped before it, and its rows bind otherwise.
-    anchor: Option<std::rc::Rc<RowPicks>>,
     /// The rows bound so far, by [`row_key`].
     rows: std::collections::HashMap<u64, Vec<KeptRow>>,
     /// How many rows `rows` holds.
@@ -763,20 +767,12 @@ struct RowMemory {
     hinted: BTreeMap<String, Vec<KeptInputs>>,
 }
 
-impl RowMemory {
-    /// Starts this memory again unless it belongs to the model `anchor` is kept for.
-    fn anchor_on(&mut self, anchor: &std::rc::Rc<RowPicks>) {
-        if !self
-            .anchor
-            .as_ref()
-            .is_some_and(|held| std::rc::Rc::ptr_eq(held, anchor))
-        {
-            *self = Self {
-                anchor: Some(std::rc::Rc::clone(anchor)),
-                ..Self::default()
-            };
-        }
-    }
+/// The [`RowMemory`] of `ir`, kept with what [`super::made`] keeps for it; `None` where `ir` is not
+/// the model remembered innermost.
+fn row_memory(ir: &EssIr) -> Option<std::rc::Rc<std::cell::RefCell<RowMemory>>> {
+    super::made::kept(ir, "bound rows", || {
+        std::cell::RefCell::new(RowMemory::default())
+    })
 }
 
 /// One row [`RowMemory`] keeps: what it was bound from, and the binding.
@@ -807,15 +803,6 @@ impl KeptRow {
     }
 }
 
-thread_local! {
-    /// The rows bound for the model remembered innermost ([`bound_row`]).
-    static ROWS: std::cell::RefCell<RowMemory> = std::cell::RefCell::new(RowMemory::default());
-}
-
-/// The key `made` keeps the handle a [`RowMemory`] is anchored on under. No command's row picks are
-/// kept under it: their keys start with the command's name.
-const ANCHOR: &str = "\u{0}bound rows";
-
 /// At most this many rows are kept for a model; past it the memory starts again.
 const MAX_KEPT_ROWS: usize = 4096;
 
@@ -827,41 +814,37 @@ fn bound_row(
     settled: &BTreeMap<String, super::Determined>,
     unwritten: &BTreeSet<String>,
 ) -> std::rc::Rc<BoundRow> {
-    let Some(anchor) = super::made::row_picks(ir, super::memo_key::of(format_args!("{ANCHOR}")))
-    else {
+    let Some(memory) = row_memory(ir) else {
         return std::rc::Rc::new(BoundRow::new(ir, entity, settled, unwritten));
     };
     let key = row_key(entity, settled, unwritten);
-    let known = ROWS.with(|memory| {
-        let mut memory = memory.borrow_mut();
-        memory.anchor_on(&anchor);
-        memory
-            .rows
-            .get(&key)?
-            .iter()
-            .find(|kept| kept.holds(entity, settled, unwritten))
-            .map(|kept| std::rc::Rc::clone(&kept.row))
-    });
+    let known = memory
+        .borrow()
+        .rows
+        .get(&key)
+        .and_then(|rows| {
+            rows.iter()
+                .find(|kept| kept.holds(entity, settled, unwritten))
+        })
+        .map(|kept| std::rc::Rc::clone(&kept.row));
     if let Some(known) = known {
         return known;
     }
     let row = std::rc::Rc::new(BoundRow::new(ir, entity, settled, unwritten));
-    ROWS.with(|memory| {
-        let mut memory = memory.borrow_mut();
-        if memory.kept >= MAX_KEPT_ROWS {
-            memory.rows.clear();
-            memory.kept = 0;
-        }
-        memory.kept += 1;
-        memory.rows.entry(key).or_default().push(KeptRow {
-            entity: entity.clone(),
-            settled: settled
-                .iter()
-                .map(|(name, determined)| (name.clone(), determined.value.clone()))
-                .collect(),
-            unwritten: unwritten.clone(),
-            row: std::rc::Rc::clone(&row),
-        });
+    let mut memory = memory.borrow_mut();
+    if memory.kept >= MAX_KEPT_ROWS {
+        memory.rows.clear();
+        memory.kept = 0;
+    }
+    memory.kept += 1;
+    memory.rows.entry(key).or_default().push(KeptRow {
+        entity: entity.clone(),
+        settled: settled
+            .iter()
+            .map(|(name, determined)| (name.clone(), determined.value.clone()))
+            .collect(),
+        unwritten: unwritten.clone(),
+        row: std::rc::Rc::clone(&row),
     });
     row
 }
@@ -2710,7 +2693,7 @@ fn selected_key(
                 command.name,
                 held_key(ir),
                 super::earlier_runs::captured(),
-                crate::witness::under_test_key(),
+                crate::witness::under_test_read_key(),
                 super::related_guard::open_key(),
                 super::dropped_key(),
             ))
@@ -4743,23 +4726,14 @@ fn hinted(
             .outcomes
             .iter()
             .any(|outcome| std::ptr::eq(outcome, driver.outcome));
-    let anchor = if declared {
-        super::made::row_picks(ir, super::memo_key::of(format_args!("{ANCHOR}")))
-    } else {
-        None
-    };
-    let Some(anchor) = anchor else {
+    let memory = if declared { row_memory(ir) } else { None };
+    let Some(memory) = memory else {
         return hinted_anew(ir, entity, driver, hints, at);
     };
     let key = format!("{entity}|{}|{}", driver.command.name, driver.outcome.name);
     let copied = crate::witness::copied_under_test(driver.command);
-    let known = ROWS.with(|memory| {
-        let mut memory = memory.borrow_mut();
-        memory.anchor_on(&anchor);
-        memory
-            .hinted
-            .get(&key)?
-            .iter()
+    let known = memory.borrow().hinted.get(&key).and_then(|kept| {
+        kept.iter()
             .find(|(held, distinction, scope, _)| {
                 held.as_slice() == hints && *distinction == at && *scope == copied
             })
@@ -4770,15 +4744,12 @@ fn hinted(
     }
     // No borrow is held while the inputs are made: the witness search below may decide guards.
     let inputs = hinted_anew(ir, entity, driver, hints, at);
-    ROWS.with(|memory| {
-        let mut memory = memory.borrow_mut();
-        memory.anchor_on(&anchor);
-        memory
-            .hinted
-            .entry(key)
-            .or_default()
-            .push((hints.to_vec(), at, copied, inputs.clone()));
-    });
+    memory.borrow_mut().hinted.entry(key).or_default().push((
+        hints.to_vec(),
+        at,
+        copied,
+        inputs.clone(),
+    ));
     inputs
 }
 
@@ -5712,7 +5683,9 @@ fn score(profile: &Profile) -> (usize, usize, usize) {
 }
 
 /// The rows the creating branch can leave ([`make_creations`]), made once per model and context
-/// ([`super::made`]) where the branch is one the model declares.
+/// ([`super::made`]) where the branch is one the model declares. Of the rows held for the runs
+/// advancing them, the context holds only those of an entity the creating command can reach
+/// (`created_memo::reach`), as the key of a created row does.
 fn creations(
     ir: &EssIr,
     entity: &EntityHandle,
@@ -5753,9 +5726,9 @@ fn creations(
             "{entity:?}|{}|{outcome}|{:?}|{actors}|{hints:?}|{distinction:?}|{arranging:?}|{under:?}|{}|{:?}|{}|{}|{}",
             creator.command.name,
             creator.effect,
-            held_key(ir),
+            held_key_within(ir, &super::created_memo::reach(ir, creator.command)),
             super::earlier_runs::captured(),
-            crate::witness::under_test_key(),
+            crate::witness::under_test_read_key(),
             super::related_guard::open_key(),
             super::dropped_key(),
             actors = super::memo_key::Actors(actors),
@@ -6878,12 +6851,61 @@ pub(super) fn held_key_within(ir: &EssIr, within: &BTreeSet<QualifiedName>) -> S
     })
 }
 
+/// The rows of `ir` held on this thread ([`holding`]) of an entity that owns another (`owns`), as
+/// [`held_key`] writes them: the held rows a search reads through the owner of a row it arranges.
+/// [`held_owner`] answers only such a row, and [`held`] is asked through the link a row is filed
+/// under its owner by (beyond10x/ess#553); [`held_unowning`] counts the times it was asked for any
+/// other.
+pub(super) fn held_owners_key(ir: &EssIr) -> String {
+    let owning = owning(ir);
+    HELD.with(|held| {
+        held.borrow()
+            .iter()
+            .filter(|held| std::ptr::eq(held.model, ir) && owning.contains(held.entity.name()))
+            .map(|held| held.digest().to_string())
+            .collect::<Vec<_>>()
+            .join(";")
+    })
+}
+
+/// The entities of `ir` that own another (`owns`). Kept per model.
+fn owning(ir: &EssIr) -> std::rc::Rc<BTreeSet<QualifiedName>> {
+    let make = || {
+        ir.entities()
+            .keys()
+            .flat_map(|name| ir.relations_carried_by(name).into_values())
+            .filter(|carried| carried.relation.kind == ess_domain::entity::RelationKind::Owns)
+            .map(|carried| carried.source.clone())
+            .collect::<BTreeSet<QualifiedName>>()
+    };
+    super::made::kept(ir, "owning entities", make).unwrap_or_else(|| std::rc::Rc::new(make()))
+}
+
+thread_local! {
+    /// How many times [`held`] was asked on this thread for a row of an entity that owns none.
+    static HELD_UNOWNING: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times [`held`] was asked on this thread for a row of an entity that owns none, held
+/// or not: a read [`held_owners_key`] does not name.
+pub(super) fn held_unowning() -> u64 {
+    HELD_UNOWNING.with(std::cell::Cell::get)
+}
+
+/// Adds `more` to the count of [`HELD_UNOWNING`] on this thread.
+pub(super) fn add_held_unowning(more: u64) {
+    HELD_UNOWNING.with(|count| count.set(count.get() + more));
+}
+
 /// The held row of `entity` named `instance` ([`holding`]), as the steps so far leave it.
 pub(super) fn held(
     ir: &EssIr,
     entity: &EntityHandle,
     instance: &super::InstanceName,
 ) -> Option<Arrangement> {
+    if !owning(ir).contains(entity.name()) {
+        HELD_UNOWNING.with(|count| count.set(count.get() + 1));
+    }
     HELD.with(|held| {
         held.borrow()
             .iter()
@@ -7180,7 +7202,7 @@ fn reached_key(
         "{entity:?}|{named:?}|{actors}|{hints:?}|{field}|{arranging:?}|{level:?}|{}|{:?}|{}|{}|{}",
         held_key(ir),
         super::earlier_runs::captured(),
-        crate::witness::under_test_key(),
+        crate::witness::under_test_read_key(),
         super::related_guard::open_key(),
         super::dropped_key(),
         actors = super::memo_key::Actors(actors),

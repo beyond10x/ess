@@ -27,7 +27,15 @@ pub(super) type Shared = Rc<Result<Prepared, RefusalCause>>;
 struct Kept {
     ir: *const EssIr,
     prepared: BTreeMap<String, Entry>,
+    /// Where they are parked when the model is no longer remembered ([`Parked`]).
+    parked: Option<Rc<Parked>>,
 }
+
+/// The preparations kept for a model, parked with the memory [`super::made`] keeps for the model
+/// ([`super::made::kept`]) between two syntheses of it, as `super::created_memo` parks its rows: a
+/// reading of a model whose actors carry attributes is synthesized whole and again for each
+/// command focused on, and each synthesis prepared every branch again under the same keys.
+type Parked = RefCell<Option<BTreeMap<String, Entry>>>;
 
 /// One preparation's result, and how many searches for a row beside it cut.
 struct Entry {
@@ -52,18 +60,31 @@ pub(super) struct Remembered;
 
 impl Drop for Remembered {
     fn drop(&mut self) {
-        KEPT.with(|kept| {
-            kept.borrow_mut().pop();
-        });
+        let top = KEPT.with(|kept| kept.borrow_mut().pop());
+        if let Some(Kept {
+            prepared,
+            parked: Some(parked),
+            ..
+        }) = top
+        {
+            *parked.borrow_mut() = Some(prepared);
+        }
     }
 }
 
-/// Remembers the preparations [`prepare`] makes for `ir` until the returned guard drops.
+/// Remembers the preparations [`prepare`] makes for `ir` until the returned guard drops, starting
+/// from the ones parked with the memory [`super::made`] keeps for `ir` ([`Parked`]).
 pub(super) fn remember(ir: &EssIr) -> Remembered {
+    let parked = super::made::kept(ir, "preparations", || Parked::new(None));
+    let prepared = parked
+        .as_ref()
+        .and_then(|parked| parked.borrow_mut().take())
+        .unwrap_or_default();
     KEPT.with(|kept| {
         kept.borrow_mut().push(Kept {
             ir: std::ptr::from_ref(ir),
-            prepared: BTreeMap::new(),
+            prepared,
+            parked,
         });
     });
     Remembered
@@ -158,7 +179,7 @@ fn key(preparing: &Preparing<'_>, position: usize, context: &Context) -> String 
         std::ptr::from_ref(*arrangement),
         super::subject_fact::held_key(arrangement),
         super::earlier_runs::captured(),
-        crate::witness::under_test_key(),
+        crate::witness::under_test_read_key(),
         super::related_guard::open_key(),
         actors = super::memo_key::Actors(actors),
     )
