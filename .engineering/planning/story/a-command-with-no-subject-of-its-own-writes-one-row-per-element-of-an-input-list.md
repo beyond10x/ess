@@ -13,7 +13,7 @@ relations:
 - informed_by: story:feature-request-459
 - informed_by: story:each-entry-moves-the-rows-its-elements-name
 - informed_by: story:an-each-write-may-take-repeated-identities-in-list-order
-revision: 4
+revision: 6
 ---
 ## Need
 
@@ -37,17 +37,18 @@ Open under BC-D1. An outcome with no subject of its own writes one row per eleme
 
 ## Acceptance
 
-Superseded in part by BC-D1 = B (Timo, 2026-11-29): rows 1 to 6 below were written for option A (the `affects:` entry on a subject-less outcome with BC-D2 A, an element naming a held row updates it). They are re-derived for B before implementation: `creates:` with `each:` as the outcome's own subject, create-only, an element naming a held identity refused (BC-D2 B), BC-D3 A, and the check owed under `## Decisions` done first. The rows are provisional until then and are not an acceptance for B.
+Re-derived for BC-D1 = B, BC-D2 = B and BC-D3 = A on 2026-11-29, from `## Design check (2026-11-29)`. The rows written for option A (the `affects:` entry on a subject-less outcome) are dropped; revision 4 of this story holds them.
 
-Provisional until the check owed under `## Decisions`; for A (the entry on a subject-less outcome) with BC-D2 A (an element naming a held row updates it, as today):
+The form: an outcome with `creates: <E>`, `each: {in: input.<list>, as: <x>}` and `instance: <x>.<member>` (a member holding `E`'s identity type), whose `sets:` may read `<x>.<member>` and `input.`. It compiles to a new list-keyed set subject on the `instances:` pattern: `Outcome.subject` is `None`, and the created rows are the set.
 
-1. Red first, `crates/specify/ess-domain/tests/set_effects.rs`: at the format named under BC-D3 the neutral model with an outcome that declares `emits:` and one `affects:` entry with `each:` and no subject validates; the refusal text "an entry writing one row per element of an input list is admitted beside one subject" no longer appears for it.
-2. Below that format the same document is refused `unsupported_format_version` naming it, at the entry, alone, and a document without such an outcome keeps its IR bytes and digest at every format.
-3. Still refused by name, each with its code and path: a subject-less outcome with an `each:` entry beside `where:` (`conflicting_declaration`, as today), and one without `instance:` or without a declared `distinct:` or `repeated: last_wins` (`missing_declaration`).
-4. Synthesis writes, for the subject-less outcome, the scenario the entry already has (a held row, a new row, an empty list, a decoy, exactly one row per identity, each refusal writes none of the rows) without a subject row, and the interpreter passes it; an interpreter that writes the rows of a refused run, or the first row only, or updates and never creates, fails it.
-5. Entity Runtime lowering and the generated Rust, Go, Web and Clap targets refuse the form by name, as they refuse the entry beside a subject today; `ess verify diff` reports adding or removing the entry on a subject-less outcome as `outcome-set-effect-changed` carrying `each`.
-6. `docs/design/set-effects-over-filtered-instances.md` replaces "a labelled follow-up, not this cut" with the section for the form, and `website/docs/guides/specify/selection-effects.md` gains the example; both read by a test in `set_effects.rs` that names the missing heading or phrase.
-7. Every new test runs in 60 s or less.
+1. Red first, `crates/specify/ess-domain/tests/set_effects.rs`: at the BC-D3 format the neutral model of `## Need` with this outcome (no row to change) validates; the IR carries the list-keyed set subject beside `SetSubject`/`ResolvedSetSubject`, and `Outcome.subject` is `None`. The refusals `ESS-COMMAND-005` ("… and no subject") and `ESS-COMMAND-009` ("creates its subject and declares `affects:`") no longer answer this form.
+2. Below that format the same document is refused `unsupported_format_version` naming it, at the `each:` key, alone; a document without the form keeps its IR bytes and digest at every format.
+3. Refused by name, each with its code and path: `subject.<field>` in a `sets:` or `payload:` source and `when_subject:` on such an outcome (they read one row); `each:` beside `where:`; `instance:` that is not a member of the element or not of `E`'s identity type; `affects:` or `instances:` beside it (one set subject per outcome); a list with no declared `distinct:` over the member, and `repeated: last_wins` (create-only has no last row to keep).
+4. The interpreter creates one row per element in `E`'s initial state with the outcome's `sets:`, publishes the outcome's per-row events once per created row with its identity, and checks each row at rest. An element whose identity is already held refuses the whole run, and the run writes none of the rows ("creation never replaces it"); an empty list writes nothing.
+5. Synthesis writes a new family beside `set_scenario`: new rows, a held identity refused with no row written, an empty list, a decoy row the list does not name left unchanged, and a refused run that writes none. An interpreter that writes only the first row, writes the rows of a refused run, or replaces a held row fails it.
+6. Entity Runtime lowering and the generated Rust, Go, Web and Clap targets refuse the form by name (new arms at the sites of item 9 of the design check); generated docs name it; `ess verify diff` reports adding or removing it as `outcome-set-effect-changed` carrying `each`.
+7. `docs/design/set-effects-over-filtered-instances.md` replaces "a labelled follow-up, not this cut" with the section for the form, `docs/design/language-grids.md` gains its sentence under the effect rows, and `website/docs/guides/specify/selection-effects.md` gains the example; a test in `set_effects.rs` names a missing heading or phrase.
+8. Every new test runs in 60 s or less.
 
 ## Fit review
 
@@ -92,3 +93,28 @@ Owed to the requester of bulk create (2026-11-29, a component written against 0.
 ## Source
 
 A downstream component's request of 2026-11-29 (written against 0.99.9): a file import as one all-or-nothing command with no existing row to change. Refusals and valid forms observed on 0.99.22 and 0.99.9.
+
+## Design check (2026-11-29)
+
+The check owed under `## Decisions` is done (2026-11-29), read-only on `main`; the cited lines were checked again at `7d3c8e4f28`. Its result, quoted with each file and line:
+
+1. Breaks: B as a `Subject{Creates}` breaks the `creates:` identity rule. Its identity is minted by the target and read from one event field (`crates/specify/ess-domain/src/command.rs:1100-1106`, `crates/specify/ess-compiler/src/ir.rs:836`), but under B each identity comes from an element; `take` refuses `(Creates, Supplied)` (`crates/verify/ess-conformance/src/interpret/execute.rs:2284-2287`).
+2. The rule "every outcome has a subject" does not exist: `Outcome.subject` is optional on purpose (`crates/specify/ess-domain/src/command.rs:2617`). `subject_of` allows zero or one subject (`command.rs:8301`, `:8349`). `instances:` already leaves `subject` as `None` and carries a set subject instead (`crates/specify/ess-domain/src/command/set_effects.rs:587`).
+3. So B is not one subject row. It is a set of rows of one entity, like `instances:`. `SetSubject` and `ResolvedSetSubject` need a required filter and allow only moves, updates or deletes (`crates/specify/ess-domain/src/command/set_effects.rs:231-245`, `crates/specify/ess-compiler/src/ir.rs:1066-1078`). B needs a new list-keyed variant, and the refusal "a creation … selects none" changes (`command/set_effects.rs:622`).
+4. Code that assumes one created row: `created`/`touched` are a single `Option` (`crates/verify/ess-conformance/src/interpret/execute.rs:2269-2282`). `emit` publishes the created identity once (`execute.rs:3053-3060`, `:3104`). `at_rest` checks one key (`execute.rs:2376`). Synthesis captures one instance (`crates/verify/ess-conformance/src/synthesize.rs:6268-6282`, `crates/verify/ess-conformance/src/scenario.rs:2653`). `drivers()` reads only `outcome.subject` (`crates/specify/ess-compiler/src/ir.rs:3745-3760`). B needs per-row events and rest checks, which exist today only for `instances:` (`crates/verify/ess-conformance/src/interpret/execute/set_effects.rs:128`).
+5. `subject.<field>` and `when_subject:` read one row (`crates/specify/ess-domain/src/command/set_effects.rs:72`). Under B they read nothing and must be refused. The outcome's `sets:` apply to every row, as they do under `instances:` (`crates/specify/ess-compiler/src/ir.rs:1060-1063`).
+6. Validation. A relaxes one arm (`crates/specify/ess-domain/src/command/set_effects.rs:1160-1171`). B adds a new key form, a new set subject, a held-identity refusal, and per-row events beside `PerRowEvent` (`command/set_effects.rs:249`).
+7. Synthesis. A gives `affects_segment_on` a subject-less path; today it requires a subject and arranges a second one (`crates/verify/ess-conformance/src/synthesize/set_effects.rs:3027-3043`, `:3474-3476`). B needs a new family beside `set_scenario` (`:2211`): new rows, a held identity refused, an empty list, a decoy, and a refused run that writes none (`:4116`). It cannot reuse the held-row and `carry` witness (`:3360`, `:3556`).
+8. Interpreter, and any runtime that mirrors it. A skips `subject()` (`crates/verify/ess-conformance/src/interpret/execute/set_effects.rs:81`, `:450`); `elements()` stays as it is (`:292-312`). B adds a new loop that creates only and refuses atomically on a held identity, the way single `create` does (`crates/verify/ess-conformance/src/interpret/execute.rs:2170-2177`). It also adds per-row events, `at_rest` per row and `Changed`.
+9. Generated targets. A changes nothing: `crates/generate/ess-synth/src/determined.rs:1912-1914` already marks a subject-less `affects:` as owed, and `crates/generate/ess-entity-runtime/src/lib.rs:1802` already refuses it. B needs new arms at `determined.rs:198-203`, `lib.rs:1792`, `crates/generate/ess-gen/src/docs.rs:1555` and `crates/generate/ess-synth/src/plan.rs:722`.
+10. Invariants. A breaks "an `affects:` entry is a secondary effect beside one subject" (`crates/specify/ess-domain/src/command/set_effects.rs:515`). B as a set subject breaks nothing: it follows the `instances:` precedent, and create-only matches `creates:` ("creation never replaces it", `crates/verify/ess-conformance/src/interpret/execute.rs:2175`).
+11. Size: A is smaller, about one validator arm, one synthesis path and one interpreter branch, with no change to the targets. B touches the domain, the IR, synthesis, the interpreter, events, the targets and the docs.
+12. Recommendation: build B as a new set subject (`Outcome.subject` stays `None`, on the `instances:` pattern), not as a `Subject{Creates}` with `each:`; that way it breaks no invariant.
+
+What this settles:
+
+- B is built as a new set subject on the pattern of `instances:`: `Outcome.subject` is `None`, and the created rows are keyed by the list. Built as `Subject{Creates}` with `each:`, it would break the `creates:` identity rule (item 1).
+- `subject.<field>` and `when_subject:` are refused under B; the outcome's `sets:` apply per row (item 5).
+- The consequence line of BC-D1 above ("the rule 'every outcome has its own subject' stays, with no zero-subject case") rests on a rule that does not exist (item 2). Under B the outcome has no single subject; its set subject is the created rows. BC-D1 = B itself is unchanged.
+- host-operator agreed (2026-11-29).
+- The acceptance rows are re-derived for B under `## Acceptance` (2026-11-29).
