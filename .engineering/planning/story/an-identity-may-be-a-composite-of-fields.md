@@ -34,7 +34,7 @@ scope:
   path: docs/design/cross-record-and-stored-field-guards.md
 - confidence: inferred
   path: docs/design/outcome-shapes.md
-revision: 14
+revision: 15
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:39:44Z", actor: "human:timo", revision: 12, decided_on: {"recorded":{"review_outcome":1}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:39:46Z", actor: "human:timo", revision: 13, decided_on: {"recorded":{"review_outcome":1}}}
@@ -162,3 +162,7 @@ identity". Follow-ups:
 ## Source
 
 github:beyond10x/ess#638
+
+## A state scope, 2026-11-29
+
+A tuple held only while a row is in some states (a name held while Live and free once Gone), reported 2026-11-29 on ess 0.99.14, is not part of this story's acceptance: it adds a `while:` scope, a lifecycle check, a third answered branch kind (a move into a listed state), a scoped witness and a diff kind in each of this story's follow-ups. It is `story:a-unique-tuple-may-hold-only-while-a-row-is-in-listed-states`, which depends on this story and follows it. This story's plain tuple is the case of a scope over every state.
