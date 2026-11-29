@@ -578,8 +578,14 @@ within one hour of the reproduction.
    the tag's release run refuses a tree that lists one there (`cargo xtask release unreleased`).
 4. Before the tag, run only the regression test and the touched crates' tests and Clippy: no local
    full gate.
-5. Commit with `b10x-gates bot`, create an annotated tag with `b10x-gates bot -- tag -a`, and push
-   the tag. The tag's release workflow is the gate. No wave. For a patch tag it runs a targeted
+5. Commit with `b10x-gates bot`, push the branch and open its pull request to `main`. The main
+   ruleset needs its required checks on the tagged commit itself, and the tag's release run does
+   not count; a pull request opened only after the release costs a second full CI run (0.91.2: 50
+   extra minutes).
+6. Only when that pull request's head is green on GitHub (`Gate` success), create an annotated tag
+   on it with `b10x-gates bot -- tag -a` and push the tag, so no tag stands without a release:
+   0.99.15, 0.99.16 and 0.99.20 were tagged before their CI was green and have none (2026-11-29).
+   The tag's release workflow gates the release. No wave. For a patch tag it runs a targeted
    gate instead of the 20 test shards: `Hotfix checks` (`task ci-lint` and `task ci-smoke`) and
    `Hotfix tests` (the crates changed since the previous tag and their direct dependents, chosen by
    `.github/scripts/hotfix-scope.sh`), beside the package builds; `Hotfix tests` then runs `task test-slow` on the same crates. A change the script cannot map to
@@ -587,9 +593,6 @@ within one hour of the reproduction.
    `release-notes/` count as prose, and `schemas/ui/ess-ui.schema.yaml` as code of `ess-ui`.
    A change that selects `ess-cli`, `ess-conformance` or `ess-synth` runs the full gate: their
    tests do not fit the targeted job's limit.
-6. In the same minute, push the branch and open its pull request to `main`. The main ruleset needs
-   its required checks on the tagged commit itself, and the tag's release run does not count; a pull
-   request opened only after the release costs a second full CI run (0.91.2: 50 extra minutes).
 7. While a hotfix release runs, start no other release or release-candidate run in this repository.
    The runners are shared; 0.91.2's test shards queued for up to 72 minutes behind the 0.92.0 runs.
 8. The release publishes itself on Gate pass: `publish.yml` publishes the prepared artifact as the

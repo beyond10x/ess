@@ -232,3 +232,83 @@ fn a_timestamp_equated_with_text_that_is_no_instant_is_refused_under_every_opera
         refused(&holds(guard), "not an RFC 3339 instant");
     }
 }
+
+/// A command refusing a list of stamps by a guard written `GUARD`, over the list `stamps` and the
+/// single `at`, both Timestamps.
+const STAMPS: &str = r"
+format: FORMAT
+system: pool
+version: v1
+domain: pool.files
+entities:
+  - name: pool.files.Bundle
+    identity: {name: bundle_id, type: Uuid}
+    fields:
+      - {name: stamps, type: List<Timestamp>}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open]}
+errors:
+  - {name: pool.files.Refused}
+events:
+  - name: pool.files.Opened
+    fields:
+      - {name: bundle_id, type: Uuid}
+commands:
+  - name: pool.files.Open
+    input:
+      - {name: stamps, type: List<Timestamp>}
+      - {name: at, type: Timestamp}
+    outcomes:
+      - name: refused
+        when: GUARD
+        error: pool.files.Refused
+      - name: opened
+        creates: pool.files.Bundle
+        instance: bundle_id
+        emits: [pool.files.Opened]
+        payload:
+          pool.files.Opened: {bundle_id: {generated: true}}
+        sets: {stamps: input.stamps}
+";
+
+fn stamps(format: &str, guard: &str) -> String {
+    STAMPS.replace("FORMAT", format).replace("GUARD", guard)
+}
+
+/// A Timestamp compared with a binder in scope reads the binder, a Timestamp too, under `==`, `!=`
+/// and an ordering: the binder's name is never held to the RFC 3339 form of a text literal. Two
+/// nested binders compare in every format that has quantifiers; a field on the left or the right
+/// of a binder is a bare word from `ess/22`.
+#[test]
+fn a_timestamp_compared_with_a_binder_in_scope_validates() {
+    for op in ["==", "!=", "<"] {
+        let nested = format!(
+            "{{exists: {{in: stamps, as: x, that: {{exists: {{in: stamps, as: y, that: x {op} y}}}}}}}}"
+        );
+        for format in ["ess/21", "ess/22", "ess/37"] {
+            specification(&stamps(format, &nested))
+                .unwrap_or_else(|errors| panic!("{format} `{nested}` validates:\n{errors}"));
+        }
+        for guard in [
+            format!("{{exists: {{in: stamps, as: stamp, that: at {op} stamp}}}}"),
+            format!("{{exists: {{in: stamps, as: stamp, that: stamp {op} at}}}}"),
+        ] {
+            for format in ["ess/22", "ess/37"] {
+                specification(&stamps(format, &guard))
+                    .unwrap_or_else(|errors| panic!("{format} `{guard}` validates:\n{errors}"));
+            }
+        }
+    }
+}
+
+/// A bare word that names no binder in scope and no field is the text it spells, and a Timestamp
+/// compared with it is refused under every operator: the binder of the quantifier is `stamp`, so
+/// `y` is the text "y" (the control model `expression_distinct` wrote before 0.99.21).
+#[test]
+fn a_timestamp_compared_with_a_bare_word_naming_no_binder_is_refused() {
+    for op in ["==", "!=", "<"] {
+        let guard = format!("{{exists: {{in: stamps, as: stamp, that: stamp {op} y}}}}");
+        for format in ["ess/22", "ess/37"] {
+            refused(&stamps(format, &guard), "not an RFC 3339 instant");
+        }
+    }
+}
