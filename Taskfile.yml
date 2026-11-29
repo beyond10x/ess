@@ -173,6 +173,7 @@ tasks:
       ESS_LIBRARY_CRATE_HARNESS: '{{.LIBRARY_CRATE_HARNESS}}'
       ESS_REFUSAL_POLICY_HARNESS: '{{.REFUSAL_POLICY_HARNESS}}'
       ESS_SCHEMA_CONTRACT_NATIVE_CRATES: '{{.SCHEMA_CONTRACT_NATIVE_CRATES}}'
+      ESS_CONFORMANCE_WASM_HOSTS: '{{.CONFORMANCE_WASM_HOSTS}}'
     cmds:
       - task: integer-spellings-harness
       - task: append-set-harness
@@ -188,6 +189,7 @@ tasks:
       - task: refusal-policy-harness
       - task: schema-contract-native-crates
       - task: go-build-cache
+      - task: conformance-wasm-hosts
       # The ten slowest are printed here, before `test-xtask` below writes its own report.
       - |
         set -eu
