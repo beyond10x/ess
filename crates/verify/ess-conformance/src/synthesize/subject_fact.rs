@@ -5737,14 +5737,16 @@ fn creations(
         return make();
     };
     let key = || {
+        let within = super::created_memo::reach(ir, creator.command);
         super::memo_key::of(format_args!(
-            "{entity:?}|{}|{outcome}|{:?}|{actors}|{hints:?}|{distinction:?}|{arranging:?}|{under:?}|{}|{:?}|{}|{}|{}",
+            "{entity:?}|{}|{outcome}|{:?}|{actors}|{hints:?}|{distinction:?}|{}|{under:?}|{}|{:?}|{}|{}|{}",
             creator.command.name,
             creator.effect,
-            held_key_within(ir, &super::created_memo::reach(ir, creator.command)),
+            super::created_memo::Arranging(arranging, &within),
+            held_key_within(ir, &within),
             super::earlier_runs::captured(),
-            crate::witness::under_test_read_key(),
-            super::related_guard::open_key(),
+            crate::witness::under_test_read_key_within(&super::created_memo::senders(ir, creator.command)),
+            super::related_guard::open_key_within(&super::created_memo::senders(ir, creator.command)),
             super::dropped_key(),
             actors = super::memo_key::Actors(actors),
         ))

@@ -1,4 +1,4 @@
-#	models=424	commands=908
+#	models=425	commands=915
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	ir=c87449d062a2da60a227a5a4fe21bf6e78c1108f81fca3463834272ed4c44788:14663
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker.ops.Record	default: recorded
 crates/edge/ess-cli/tests/fixtures/bounded-accessor.yaml	ir=d47970055f083eda582673dfe528f0af87f902defa07339aa014f6c8d50be57f:5099
@@ -245,6 +245,14 @@ crates/ui/ess-ui-check/tests/fixtures/model/system.yaml	ASSEMBLE
 crates/ui/ess-ui-react/tests/fixtures/fixture-command-effect/spec/system.yaml	ASSEMBLE
 crates/ui/ess-ui-test/tests/fixtures/adversary-t3-fixture-command-effect/spec/system.yaml	ASSEMBLE
 crates/ui/ess-ui-test/tests/fixtures/fixture-command-effect/spec/system.yaml	ASSEMBLE
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	ir=58ded0b6efb77e4f2f9734bfb2ee4c73d1ab8304b347caa33d91b2eece75e9f6:47708
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	demo.depot.DefineUnit	input_refusal: not-callers-scope | present_related: no-pool, pool-retired, pool-kind, below-minimum | default: defined
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	demo.depot.Place1	present_related: no-unit | default: placed
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	demo.depot.Place2	present_related: no-unit, no-prev | default: placed
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	demo.depot.Place3	present_related: no-unit, no-prev | default: placed
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	demo.depot.Place4	present_related: no-unit, no-prev | default: placed
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	demo.depot.RegisterPool	default: registered
+crates/verify/ess-conformance/tests/fixtures/a-chain-of-rows-on-units.yaml	demo.depot.RetirePool	held_state: wrong-state | default: retired
 crates/verify/ess-conformance/tests/fixtures/a-creator-chosen-values-beside-several-rows.yaml	ir=bc27d8b18463047338bf3d24eb73805de84aefa8566e8ef1cea9a88ffbf50717:24583
 crates/verify/ess-conformance/tests/fixtures/a-creator-chosen-values-beside-several-rows.yaml	shop.desk.IssueGrant	present_related: no-site, no-desk, elsewhere | default: issued
 crates/verify/ess-conformance/tests/fixtures/a-creator-chosen-values-beside-several-rows.yaml	shop.desk.OpenDesk	present_related: no-site | default: opened

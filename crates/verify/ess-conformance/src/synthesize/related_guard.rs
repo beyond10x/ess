@@ -1651,25 +1651,39 @@ pub(super) fn add_cuts(more: usize) {
 /// run as its own scenario ([`own_opening`]) cuts the same arrangement inside it, so the open ones
 /// are part of the key too.
 pub(super) fn open_key() -> String {
+    open_key_of(|_| true)
+}
+
+/// [`open_key`] of only the searches and setup runs open for a command in `commands`. A
+/// computation that sends no command outside `commands` opens no other search, so these are the
+/// only open ones [`opening`] and [`own_opening`] can cut inside it; one open for another command
+/// decides nothing there.
+pub(super) fn open_key_within(commands: &BTreeSet<QualifiedName>) -> String {
+    open_key_of(|command| commands.contains(command))
+}
+
+/// [`open_key`] of the open searches and setup runs whose command `keeps` takes.
+fn open_key_of(keeps: impl Fn(&QualifiedName) -> bool) -> String {
     let beside = BESIDE_OPEN.with(|open| {
         open.borrow()
             .open
             .iter()
+            .filter(|(_, command, _)| keeps(command))
             .map(|(model, command, field)| format!("{model:p}:{command}:{field}"))
             .collect::<Vec<_>>()
             .join(",")
     });
     OWN_OPEN.with(|open| {
-        let open = open.borrow();
-        if open.is_empty() {
+        let own: Vec<String> = open
+            .borrow()
+            .iter()
+            .filter(|(_, command, _)| keeps(command))
+            .map(|(model, command, outcome)| format!("{model:p}:{command}/{outcome}"))
+            .collect();
+        if own.is_empty() {
             beside
         } else {
-            let own = open
-                .iter()
-                .map(|(model, command, outcome)| format!("{model:p}:{command}/{outcome}"))
-                .collect::<Vec<_>>()
-                .join(",");
-            format!("{beside}|own:{own}")
+            format!("{beside}|own:{}", own.join(","))
         }
     })
 }
