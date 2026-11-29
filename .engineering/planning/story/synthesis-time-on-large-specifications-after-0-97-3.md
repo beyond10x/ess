@@ -49,7 +49,7 @@ scope:
   path: crates/verify/ess-conformance/tests/fixtures/synthesis-suite-bytes-table.tsv
 - confidence: inferred
   path: crates/verify/ess-conformance/tests/stored_rows_decided_once_work.rs
-revision: 28
+revision: 30
 ---
 ## Outcome
 
@@ -271,6 +271,8 @@ step, as `AGENTS.md` asks of a step that got slower.
 
 [0.99.13](https://github.com/beyond10x/ess/releases/tag/0.99.13) is released, published 2026-11-28 14:02 CET by the organization bot with four archives and `SHA256SUMS`. Pull request 853 brings `hotfix/0.99.13` to `main`; it was open when this was written. The figures above are the CHANGELOG's; this story's acceptance (at most twice 0.99.7's 57 ms per scenario, under 4 GB) waits for the adopters' runs on 0.99.13.
 
+0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). It carries two rounds of synthesis speed-ups, and its CHANGELOG states that they keep every suite byte for byte; one measured downstream model went from 87-91 s to 61-62 s. Round 2 is pull request 856.
+
 ## Reports of 2026-11-28 on 0.99.2
 
 Four downstream reports of 2026-11-28, all on 0.99.2, each asked for a run on 0.99.13. Shapes named generically; the specifications are private.
@@ -284,3 +286,7 @@ Four downstream reports of 2026-11-28, all on 0.99.2, each asked for a run on 0.
 4. A control-plane specification (finding W2): 36 outcomes of one command refused by three row-set guards, which 0.99.8's `10c8356d23` (pull request 835) likely fixed, and 33 `ESS-SYNTH-003` refusals of one arrangement.
 
 What each run on 0.99.13 must report: wall time, peak memory, scenario and refusal counts, and the suite hash against 0.99.2. A shape still over this story's acceptance after 0.99.13 gets a neutral reproduction under `.engineering/repro/` and a bisect, as `AGENTS.md` asks.
+
+## Owed lines
+
+Not sent: the release that carries the speed-ups of the two rounds (0.99.18, in release), owed to two downstream sessions that were stopped on 2026-11-28 22:21 CET; the 0.99.18 line owed from 2026-11-29 02:01 CET names level steps in `ess/38` for one downstream's scale-refusal case and the two rounds. Both sessions were allowed to run again on 2026-11-29 06:14 CET.

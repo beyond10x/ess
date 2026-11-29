@@ -14,7 +14,7 @@ relations:
 - informed_by: story:row-queries-quantify-over-a-list-of-references
 - informed_by: story:navigation-reaches-any-depth-in-guards
 - informed_by: story:a-guard-compares-fields-of-two-named-rows
-revision: 3
+revision: 4
 ---
 ## Need
 
@@ -110,3 +110,7 @@ For B, each test runs in 60 s or less:
 5. The generated Rust and Go behaviour evaluate the guard or keep the command an obligation that names it; no target reads it as false.
 
 The probes are the reporter's, on a downstream model that is not copied here.
+
+## Owed lines
+
+Owed to the reporting downstream (2026-11-28 22:21 CET): the id of this story and of its corrected section of 2026-11-29 (a guard over the elements of a list and the rows of an entity, decision LM-D1). Not sent when it was owed; the session was allowed to run again on 2026-11-29 06:14 CET and the line stays owed until it is sent.

@@ -13,7 +13,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:periodic-binding-trigger-contract
 - informed_by: story:system-issued-command-is-awaited-not-driven
-revision: 4
+revision: 8
 ---
 ## Need
 
@@ -88,3 +88,29 @@ A downstream consumer asks (2026-11-28, ess 0.99.14) for authored scenarios that
 - **Refused by design: driving a system-issued command with inputs the author chooses.** The design page decides "Every input of a system-issued command is decided by the system" (`docs/design/system-issued-commands.md`, "Inputs: decided and minted"), and names the alternative it rejected, "authored scenarios only (an author marks steps as awaited)", as insufficient for synthesis, not as a form to add for authors. A caller cannot be the system, so a driven act names a non-system actor and is checked as a grant refusal.
 - **What this story takes.** The `steps:` of `ess/38` (on `main`, unreleased) run after each command a scenario sends, on the interpreted target, with the inputs read from a view row or none (`docs/design/component-steps.md`); they run steps, not chosen inputs. An authored scenario that sends a command and then reads a view therefore already sees the steps' effect on the interpreted target. What is missing, and is acceptance of this story: a documented authored form that states the step's effect (`await_outcome` on the step's command, reached through a step rather than only through a command the scenario sent), and an authored scenario of a time step that states the period it advances.
 - Decision recorded for the requester: the driven form is declined with the awaited idiom; the step form joins D3 of this story. No new story: the findings are covered by this feature.
+
+## Delivery
+
+0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Format `ess/38` carries `components[].steps:` (`{form: level, view, command, actor, every}` and `{form: time, command, actor, every}`), the interpreted target runs them after each command (level steps in rounds until no view answers a row, ended at `STEP_ROUNDS` 64 as an unsupported answer naming the bound and the views), `ess verify diff` reports `component/<name>/step-added`, `step-removed` and `step-changed` from `ess-diff/24`, and synthesis and every generator target refuse a step by name (`step_loop_deferred`). Pull request 842 of the Status above was closed, folded into pull request 850.
+
+## Reported: a level step whose command refuses its row, 2026-11-29
+
+A downstream (2026-11-29, a build of `main` with `ess/38`, a scale-refusal case) has a level step whose command refuses a row it was sent for: the row stays in the view, the step sends the command again each round, and the interpreter stops after 64 rounds (`STEP_ROUNDS`) with an unsupported answer naming the bound and the views. The behaviour is what the Delivery above states and D3 above chose ("until a bound named in the format is reached, which is a named refusal and never a silent stop"). What the report shows is the model's duty: the view a level step reads has to stop answering a row once the command has been sent for it, and nothing says so in the documentation.
+
+Decisions, open, lettered:
+
+- **ST-D1, a row the command refuses.**
+  - A (recommended): documented, no behaviour change: `docs/design/component-steps.md` and the reference say that a level step's view must drop the rows its command refuses, or the run ends at the bound as an unsupported answer; the answer names the view and the command. Costs a page and a test that holds the sentence; fails closed.
+  - B: a defect of the interpreter: a level step sends its command at most once per row per scenario step, and a refused row is not retried within that step. Costs the retry a model may mean (a row refused now and accepted after another row changed); `ess/38` is not published yet, so no pinned consumer reads the key.
+  - C: `validate` refuses a level step whose view cannot be shown to drop the row the command acts on. Costs a prover for views, and refuses models the interpreter would run.
+- Recommended: A. Not architecture; taken on default if unanswered.
+
+Acceptance for A: the reference page names the rule in one sentence; a test in `crates/verify/ess-conformance/tests/` runs a level step whose command refuses its row and holds the answer (the bound, the view, the command), under 60 s.
+
+## Reported: generated code runs no step, 2026-11-29
+
+The same downstream, reading 0.99.17 and `main`: only the interpreter runs steps; synthesis writes no scenario for a step and every generator target refuses it as `step_loop_deferred`, so a model whose components act on their own can be checked in the interpreter and cannot be generated. The Delivery above states that refusal; no story exists for a generated target running a level or a time step (a search of the store on 2026-11-29 found none). The report is the first for it. It is recorded here, the story that owns the steps and their refusal by every target, until a story for generated steps is filed from a downstream that adopts them in a generated target.
+
+## Owed lines
+
+Owed to a requesting downstream (G3 of its report of 2026-11-28, the steps part of authored scenarios for system-issued commands): the release line when `ess/38` steps are published. Not sent: that session was stopped on 2026-11-28 22:21 CET and a message restarts a stopped session. 0.99.18, which carries the steps, is in release and not published when this was written (2026-11-29 06:30 CET).

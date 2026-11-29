@@ -12,7 +12,7 @@ tags:
 relations:
 - serves: vision:O2
 - decomposes: epic:adopter-gaps-domain-language
-revision: 1
+revision: 3
 ---
 ## Outcome
 
@@ -107,6 +107,8 @@ the two options of RR-D1 and RR-D2.
   - B: reuse `conflicting_declaration`. Costs a message that calls a policy breach a declaration conflict.
 - Recommended: A, A, A, A. Not architecture; taken on default if unanswered.
 
+**Requester input, 2026-11-28 21:20 CET.** The requesting downstream answered: RR-D1 = A, the recommended option (a rules document listed in `ess-inputs/3`); RR-D2: the closed catalogue covers its five assertions, so option B (a general assertion language) is not needed. Recorded as requester input, not as a decision of the owner; the story stays a draft until the operator accepts it.
+
 ## Acceptance
 
 Each case runs in 60 s or less.
@@ -136,3 +138,7 @@ Each case runs in 60 s or less.
   `website/docs/reference/diagnostics.md`, `website/docs/guides/specify/layout-and-validation.md`
 - inferred: `docs/design/rules-over-the-resolved-model.md` (new; a construct is a design page before it is code)
 - inferred: `CHANGELOG.md`
+
+## Owed lines
+
+Owed to the requesting downstream (G1 and G2 of its report of 2026-11-28): the release line when the story ships. Not sent: that session was stopped on 2026-11-28 22:21 CET and a message restarts a stopped session. No release carries the story.

@@ -30,7 +30,7 @@ scope:
   path: crates/verify/ess-conformance/tests/fixtures/synthesis-sources.digest
 - confidence: cited
   path: website/docs/reference/entity-runtime-lowering.md
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-23T21:48:30Z", actor: "human:timo", revision: 11}
 - {from: "proposed", to: "active", at: "2026-11-23T21:48:31Z", actor: "human:timo", revision: 12}
@@ -357,3 +357,7 @@ views:
       - {name: open, type: Boolean}
       - {name: note, type: String}
 ```
+
+## Delivery
+
+0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG: Entity Runtime lowering refuses an `instance:` that names a member of a struct input, which `ess/38` admits, as `AmbiguousInstanceBinding`, naming the member and its outcome, also beside a `when_related:` branch; the lowering reference says so.

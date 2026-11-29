@@ -51,7 +51,7 @@ scope:
   path: website/docs/reference/predicates.md
 - confidence: cited
   path: website/docs/reference/spec-versions.md
-revision: 23
+revision: 24
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-23T21:48:25Z", actor: "human:timo", revision: 22}
 - {from: "proposed", to: "active", at: "2026-11-23T21:48:26Z", actor: "human:timo", revision: 23}
@@ -674,3 +674,7 @@ views:
       - {name: crate_id, type: shop.parcel.CrateId}
       - {name: note, type: String}
 ```
+
+## Delivery
+
+0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG: format `ess/38`, `instance:` on `updates:`, `moves:` and `deletes:`, with the `unknown_instance:` and `existing_instance:` branches, may name a member of a struct input, and `affects: [{each: {in: input.batch.lines, as: line}}]` may walk a `List` member; below `ess/38` each is refused as `unsupported_format_version`; synthesis witnesses both, sending the arranged row or a fresh identity inside the struct (beyond10x/ess#640).

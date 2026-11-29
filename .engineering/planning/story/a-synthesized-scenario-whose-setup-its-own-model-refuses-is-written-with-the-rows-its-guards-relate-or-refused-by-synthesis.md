@@ -14,7 +14,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:a-guard-compares-a-link-field-with-an-input
 - informed_by: story:a-setup-runs-refusal-names-the-real-cause-where-its-branch-has-a-scenario-of-its-own
-revision: 13
+revision: 15
 ---
 ## Summary
 
@@ -140,6 +140,8 @@ N93: in 0.99.7, prepared on branch `hotfix/0.99.7` at `e4232da4eb`; not tagged w
 
 0.99.15 is approved and not yet tagged (2026-11-28 16:41 CET): branch `hotfix/0.99.15`, head `4ae5283079`, pull request 855 open; the operator session decided at 16:12 CET to tag that commit after 0.99.14 is published. One of its fixes belongs here: the scenarios lost since 0.99.4. The group 3 fix `39f1b33bc3` made `relink()` in `crates/verify/ess-conformance/src/synthesize/related_guard/stored.rs` refuse every rewrite of a creating act whose guards relate the row its input names to another input, also where a party guard over a row the caller opened (`party_a: {caller: party}`) is decided not to hold for a send from that party. `still_taken()` now evaluates each such branch over what the arranged row holds and the literals the act is sent, and the refusal stays wherever one holds or is undecided. Test `party_guards_of_a_relinked_row`, red on 0.99.14 (1 of 2), green; its shelf pair, which failed on 0.99.2, stays refused. On a public block library 1074 scenarios become 1081: the 7 lost at 0.99.4 are written again, every other scenario is byte-identical, and the library's root suite passes 1136 of 1136 against the interpreter. Not released when this was written.
 
+0.99.15 is tagged and was never published (2026-11-28): tag 0.99.15 on `4ae5283079`, pull request 855; its release gate failed, and 0.99.16 changes the refusal code it reused. 0.99.16 is tagged (2026-11-28 20:17 CET) on `d67f06f31a` and was never published: its release gate (run 46180319574) failed on two tests that pin the synthesis refusal catalogue. 0.99.17 is released (2026-11-29 02:21 CET), https://github.com/beyond10x/ess/releases/tag/0.99.17, five assets, authored by the organization bot, release run 46203395498; it carries every change of 0.99.15 and 0.99.16, the rewrite through a stored reference among them, and the two pins.
+
 ## Left open
 
 The 23 scenarios are refused by synthesis and not arranged; arranging them is not built.
@@ -209,3 +211,7 @@ Reported 2026-11-28 by a downstream control-plane specification, on 0.99.2: one 
 4. 3 outcomes, each an `external:` refusal: "no candidate of the 1 tried satisfies `<outcome>` forced beside a present related row on which no `when_related` branch claims the input: none of" the command's earlier `when_related` branches, each listed with its guard.
 
 Each group names a bound of the arrangement search: the candidates tried (1, 3 or 16), the bounded arrangements left, or the arrangement depth (one level). They fall under this story's "arranging it is not built", and a fix would raise those bounds or choose the candidates by the guards that answer first. The downstream asks for the scenarios, not for a change of its model. No group is reproduced here with a neutral model; the log of the run holds the four texts. A neutral reproduction of each group is owed before a fix is planned.
+
+## Owed lines
+
+Not sent (2026-11-29 02:22 CET), to a downstream session that was stopped: "0.99.17 released: 7 scenarios of one command, lost since 0.99.4, are synthesized again; a step whose guard compares a minted identity with a literal of the suite is refused as ESS-SYNTH-026; a synthesis speed-up (one measured model from 87-91 s to 61-62 s) follows in 0.99.18". The release lines for 0.99.16 and 0.99.17 were owed to the same session from 2026-11-28 22:21 CET. On 2026-11-29 06:14 CET it was allowed to run again and the 0.99.17 line was delivered.

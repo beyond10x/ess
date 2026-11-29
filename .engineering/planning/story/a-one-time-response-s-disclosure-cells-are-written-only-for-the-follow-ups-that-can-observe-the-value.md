@@ -15,7 +15,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:disclosure-scenarios-bind-the-caller
 - informed_by: story:synthesis-time-on-large-specifications-after-0-97-3
-revision: 2
+revision: 3
 ---
 ## Need
 
@@ -67,3 +67,7 @@ A fix is being built on the branch `fix/one-time-response-disclosure-fan-out`, h
 ## Delivery
 
 0.99.14 is tagged (2026-11-28 14:34 CET): tag 0.99.14 on `809bd95abc` (branch `hotfix/0.99.14`), carrying the fix commit `0f37e7206c`: synthesis of a model with `one_time_response` writes disclosure scenarios only for the follow-ups that can observe the value. The rule is the design section "Which follow-ups can observe a value" in `docs/design/one-time-response-values.md`. The tag's release preparation run, https://github.com/beyond10x/ess/actions/runs/46150526169, was in progress at 2026-11-28 16:34 CET and release 0.99.14 did not exist yet. Not released when this was written.
+
+0.99.14 is released (2026-11-28 16:59 CET): the release is public at https://github.com/beyond10x/ess/releases/tag/0.99.14 with five assets, authored by the organization bot; its release run was 46150526169.
+
+0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG names a second fix of this story's family: follow-up cells of a one-time response keep the two caller readings they fall back to across cells, where each cell searched and arranged every row again, so a model with one caller-reading command beside a one-time response, past half an hour, now takes minutes; the suite is unchanged.

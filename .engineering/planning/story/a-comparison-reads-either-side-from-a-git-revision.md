@@ -11,7 +11,7 @@ tags:
 relations:
 - serves: vision:O2
 - decomposes: epic:adopter-gaps-verdicts
-revision: 1
+revision: 3
 ---
 ## Outcome
 
@@ -86,6 +86,8 @@ taken.
   - B: `verify diff` only. Costs a second story the first time `impact` is asked for.
 - Recommended: A, A, A. Not architecture; taken on default if unanswered.
 
+**Requester input, 2026-11-28 21:20 CET.** The requesting downstream answered: RV-D1 = A, the recommended option (`--from-rev` and `--to-rev`). Recorded as requester input, not as a decision of the owner; the story stays a draft until the operator accepts it.
+
 ## Acceptance
 
 Each case runs in 60 s or less and builds no cargo project.
@@ -106,3 +108,7 @@ Each case runs in 60 s or less and builds no cargo project.
 - inferred: `crates/edge/ess-cli/tests/` (a new case file beside the diff tests)
 - cited: `website/docs/reference/cli.md` (`ess verify diff`, `ess verify impact`)
 - inferred: `CHANGELOG.md`
+
+## Owed lines
+
+Owed to the requesting downstream (G4 of its report of 2026-11-28): the release line when the story ships. Not sent: that session was stopped on 2026-11-28 22:21 CET and a message restarts a stopped session. No release carries the story.

@@ -28,7 +28,7 @@ scope:
   path: crates/verify/ess-conformance/tests/adversary_t1_lane3_pass2_near_miss.rs
 - confidence: inferred
   path: crates/verify/ess-conformance/tests/external_narrowed_by_input_relation.rs
-revision: 14
+revision: 15
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:33:51Z", actor: "human:timo", revision: 7, decided_on: {"recorded":{"review_outcome":1}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:33:52Z", actor: "human:timo", revision: 8, decided_on: {"recorded":{"review_outcome":1}}}
@@ -250,3 +250,7 @@ contradicting the guard is written. No format version, no design page to write:
 ## Source
 
 github:beyond10x/ess#727
+
+## Delivery
+
+A reported defect of this family is fixed in 0.99.19, in preparation (2026-11-29 06:12 CET: branch `hotfix/0.99.19`, head `8ad1576dc1`, no tag yet): a forced external branch of a command with a `when_subject:` branch is no longer sent for a row a `when_subject_state:` or `when_state_changes:` branch selects first, so the forced refusal was not answered by the held-state branch in every target (test `external_beside_held_state_and_subject_guard`); where no such row can be arranged the scenario is refused as `ESS-SYNTH-003`.

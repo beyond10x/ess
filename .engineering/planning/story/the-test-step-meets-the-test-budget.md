@@ -36,7 +36,7 @@ scope:
   path: crates/generate/ess-synth/tests/generated_view_queries.rs
 - confidence: cited
   path: crates/verify/ess-conformance/tests
-revision: 28
+revision: 30
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-21T21:10:59Z", actor: "human:timo", revision: 5}
 - {from: "proposed", to: "active", at: "2026-11-21T21:11:00Z", actor: "human:timo", revision: 6}
@@ -496,3 +496,17 @@ is not claimed.
 ## Status
 
 Step 1 is in [PR 846](https://github.com/beyond10x/ess/pull/846) (CI running). Step 2 is open.
+
+## Tests found over the bound, 2026-11-28 and 2026-11-29
+
+Three more budget defects, reported by the release sessions; the logs are not in the tree and no test name is given for the first group.
+
+- Eight runtime-agreement tests in `ess-conformance` ran up to 110 s under parallel load (2026-11-28 23:35 CET, hotfix 0.99.17 gate); none is named in the report.
+- 37 `ess-cli` tests marked slow ran up to 180 s under the `ci` profile (same time), the longest `explore_concurrent` at 180 s. A test the runner-kill unit exempts from the 60 s kill is a defect with its own story, as this story says above.
+- Seven `output_ownership` tests of `ess-cli` (process-cut and io-failure cases, no synthesis in them) were killed at 60 s on the development host, and one ran 103 s without the kill when run alone (2026-11-29 06:12 CET, hotfix 0.99.19 gate, a loaded host); the change under gate did not touch `ess-cli`. The binary needs its own measurement apart from load before a ceiling is set.
+
+Acceptance, added: every test above runs in 60 s or less on a loaded development host, or leaves the test step for the `slow` lane with its reason named; the runtime-agreement tests build their expensive product once (a committed file with a digest, or a fixture built once per run), and the `output_ownership` tests state what each waits for.
+
+## Delivery
+
+0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG, Changed: CI and the local gate kill every test-running step at its limit and fail naming the step and its time (120 s, 60 s for the doc-test steps, or a measured ceiling for the three steps known to be over 120 s) and print the ten slowest tests; the nextest profiles `ci` and `slow` kill a test at 60 s and count it failed, except the tests seen over 50 s on CI, which are listed with their measured times and may only be dropped or lowered.

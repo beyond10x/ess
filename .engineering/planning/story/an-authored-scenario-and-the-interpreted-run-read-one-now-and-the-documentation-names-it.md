@@ -13,7 +13,7 @@ relations:
 - serves: vision:O2
 - decomposes: epic:adopter-gaps-verdicts
 - informed_by: story:a-suite-fixes-the-targets-clock
-revision: 1
+revision: 3
 ---
 ## Outcome
 
@@ -133,3 +133,10 @@ Each case runs in 60 s or less.
 
 - A downstream specification of a product, found while authoring scenarios for a command guarded by `now` (first report; its model is not copied here).
 - A second, public downstream, a library of specification blocks, 2026-11-28, ess 0.99.2: the same contradiction between an authored scenario that validates and the interpreted run.
+
+- The same public downstream, 2026-11-28, ess 0.99.14: the authoring check `ESS-AUTHOR-041` reads `now` from `2026-09-27T00:00:00Z`, and the interpreted runner starts its clock at `2023-11-14T22:13:20Z` (`runner.rs`, `DEFAULT_START_MS`), so no authored scenario for a command guarded by `now` passes both the check and the run. It is the third instant the Problem names, seen from a downstream's own model; acceptance row 5 holds it: the runner's other default start is aligned wherever it reaches an authored scenario.
+- A downstream, 2026-11-29, ess 0.99.14 and 0.99.17: it observed the interpreter reading the real clock for a `now` guard, not the `at:` of the act. Not reproduced here, and the story's own reproduction shows another reading, the fixed instant `2026-09-27T00:00:00Z`, which is neither the real clock nor the act's `at:`. It is a further reading of the same contradiction: an author cannot know which instant `now` is.
+
+## Owed lines
+
+Owed to the downstream that reported the clock contradiction first: the version that carries the fix. Not sent: that session was stopped on 2026-11-28 22:21 CET and a message restarts a stopped session. The story is a draft and no release carries the fix, so there is no version to send; the state of the story went to the session on 2026-11-29 06:14 CET, when it was allowed to run again, with the 0.99.17 line.

@@ -12,7 +12,7 @@ tags:
 relations:
 - serves: vision:O2
 - informed_by: story:an-absent-optional-under-false-and-unknown-is-arranged
-revision: 4
+revision: 5
 ---
 ## Need
 
@@ -77,3 +77,7 @@ A further site of the same Unknown, where the targets disagree (checked read-onl
 - `docs/design/conditional-aggregate-measures.md` (Need: "fails on Unknown"; and "Unknown is never silently false") states the interpreter's rule for a view's filter and its measure conditions.
 
 So over a row whose filter compares an absent `Optional` field, the interpreter refuses the read and a generated server answers the rows without it. The view filter is one more site for this story's decision: decided or named by `validate`, as for the other sites, and where a generated query still meets Unknown it answers as the interpreter does (undetermined), not by hiding the row. The acceptance gains one case: a view filter over an absent `Optional` field, the same verdict from the interpreter and the Rust and Go queries.
+
+## Delivery
+
+0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG: `ess specify validate` names a comparison over an `Optional` stored field that a row may hold absent, in a row-set selector, a related predicate, a `when_subject:` predicate or an `affects:` filter, with no `defined(<field>)` beside it; from `ess/38` it is refused as `missing_declaration`, below it a warning, and the answers and IR bytes do not move.
