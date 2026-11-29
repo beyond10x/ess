@@ -166,7 +166,77 @@ fn args(packages: bool, package: Option<&str>, targets: bool, filter: bool) -> A
         package: package.map(str::to_owned),
         targets,
         filter,
+        without_synthesis: false,
     }
+}
+
+/// A synthesis sweep is a slow-lane test like any other, and `--without-synthesis` leaves it out
+/// of every list, a package holding nothing else included; a sweep marker with no reason is
+/// refused.
+#[test]
+fn without_synthesis_leaves_out_exactly_the_synthesis_sweeps() {
+    let scratch = Scratch::new("slow-lane-synthesis");
+    demo(&scratch);
+    write(
+        scratch.path(),
+        "crates/area/demo/tests/a.rs",
+        "#[test]\n#[ignore = \"slow lane: builds a crate\"]\nfn one() {}\n\
+         #[test]\n#[ignore = \"slow lane: synthesis sweep: seeded chains\"]\nfn sweep() {}\n",
+    );
+    write(
+        scratch.path(),
+        "crates/area/demo/tests/b.rs",
+        "#[test]\n#[ignore = \"slow lane: synthesis sweep: more chains\"]\nfn only_sweep() {}\n",
+    );
+    let sweeps: Vec<(String, bool)> = scan(scratch.path())
+        .unwrap()
+        .into_iter()
+        .map(|m| (m.test, m.synthesis))
+        .collect();
+    assert_eq!(
+        sweeps,
+        [("one", false), ("sweep", true), ("only_sweep", true)]
+            .map(|(test, synthesis)| (test.to_owned(), synthesis))
+    );
+    let all = |packages, package: Option<&str>, targets, filter| {
+        run(scratch.path(), &args(packages, package, targets, filter)).unwrap()
+    };
+    let without = |packages, package: Option<&str>, targets, filter| {
+        let mut args = args(packages, package, targets, filter);
+        args.without_synthesis = true;
+        run(scratch.path(), &args).unwrap()
+    };
+    assert_eq!(
+        all(false, Some("demo-pkg"), false, true),
+        "test(/(^|::)(one|only_sweep|sweep)$/)\n"
+    );
+    assert_eq!(
+        without(false, Some("demo-pkg"), false, true),
+        "test(/(^|::)(one)$/)\n"
+    );
+    assert_eq!(all(false, Some("demo-pkg"), true, false), "a\nb\n");
+    assert_eq!(without(false, Some("demo-pkg"), true, false), "a\n");
+    assert_eq!(without(false, None, false, false), "demo-pkg\ta\tone\n");
+    assert_eq!(all(true, None, false, false), "demo-pkg\n");
+
+    write(
+        scratch.path(),
+        "crates/area/demo/tests/a.rs",
+        "#[test]\n#[ignore = \"slow lane: synthesis sweep: seeded chains\"]\nfn sweep() {}\n",
+    );
+    fs::remove_file(scratch.path().join("crates/area/demo/tests/b.rs")).unwrap();
+    assert_eq!(without(true, None, false, false), "");
+    assert_eq!(all(true, None, false, false), "demo-pkg\n");
+    write(
+        scratch.path(),
+        "crates/area/demo/tests/a.rs",
+        "#[test]\n#[ignore = \"slow lane: synthesis sweep:\"]\nfn sweep() {}\n",
+    );
+    let refusal = scan(scratch.path()).unwrap_err();
+    assert!(
+        refusal.contains("`sweep` carries a `slow lane: synthesis sweep:` marker with no reason"),
+        "{refusal}"
+    );
 }
 
 #[test]
@@ -550,4 +620,38 @@ fn adversary_a_change_to_what_slow_list_runs_on_reaches_the_slow_lane() {
             "a pull request changing only {path} skips the slow lane"
         );
     }
+}
+
+/// The `synthesis` step of `ci.yml`'s `diff` job runs the synthesis sweeps when a file holding one
+/// changed, so its `sweeps` list is exactly the files of this tree that hold a sweep: a sweep in a
+/// file the list misses would be skipped by a pull request that changes it.
+#[test]
+fn the_synthesis_decision_lists_every_file_that_holds_a_synthesis_sweep() {
+    let ci = fs::read_to_string(workspace().join(".github/workflows/ci.yml")).unwrap();
+    let line = ci
+        .lines()
+        .map(str::trim_start)
+        .find(|line| line.starts_with("sweeps=("))
+        .expect("the synthesis step's `sweeps` list");
+    let listed: std::collections::BTreeSet<&str> = line
+        .trim_start_matches("sweeps=(")
+        .trim_end_matches(')')
+        .split_whitespace()
+        .map(|path| path.trim_matches('\''))
+        .collect();
+    let holding: std::collections::BTreeSet<String> = scan(workspace())
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.synthesis)
+        .map(|m| m.file)
+        .collect();
+    assert!(
+        !holding.is_empty(),
+        "no test is marked as a synthesis sweep"
+    );
+    assert_eq!(
+        listed,
+        holding.iter().map(String::as_str).collect(),
+        "the synthesis step's `sweeps` list is not the files that hold a synthesis sweep"
+    );
 }

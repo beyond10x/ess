@@ -296,6 +296,14 @@ run, a `queue/**` head, a merge group and the release gate always run it, so a r
 never counts for a release. The full release gate and a reused qualifying run include the whole
 lane; the targeted gate of a patch tag (§ Hotfix, step 5) runs the slow-lane tests of the crates it
 tests.
+The u22 synthesis sweeps, marked `#[ignore = "slow lane: synthesis sweep: <reason>"]`, cost the
+product's own synthesis over many seeded chains (573-822 s of summed test time, 2026-11-29), more
+than a 120 s step at CI's width holds. A pull request runs them only when its
+`synthesis-sources.digest` stamp differs from the base's or a file that holds a sweep changed: the
+`diff` job's `synthesis` step decides, the `slow` job passes `SYNTHESIS_SWEEPS`, and `task
+test-slow` with `SYNTHESIS_SWEEPS=false` lists the lane with `cargo xtask slow-list
+--without-synthesis`. The runs that never skip the lane, and an error in the step, run them.
+Without them the lane's ess-conformance run took 92.8 s on 2026-11-29 (4 CPUs, 4 test threads).
 `test-browser-product` builds its wasm host once into one shared target and took 1120 s for 30 tests on 2026-10-22 at debuginfo 0 (about 6.8 h before, when each test built its own host on one core). To reproduce the whole gate locally, mind that `task test` alone builds about 45 GiB into
 the tree's `target/` (44.8 GiB measured on 2026-10-07 at 0.56.0), so start it only with that much
 free disk beyond what other work on the machine needs, and watch free space during the step rather

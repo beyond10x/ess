@@ -603,21 +603,21 @@ fn the_first_seeds_of_the_mixed_chains_have_their_scenario_in_the_step() {
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded chains over optional, integer and compared enum inputs"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded chains over optional, integer and compared enum inputs"]
 fn every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario_slice_1(
 ) {
     mixed_sweep(MIXED_SLICES[0].clone());
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded chains over optional, integer and compared enum inputs"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded chains over optional, integer and compared enum inputs"]
 fn every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario_slice_2(
 ) {
     mixed_sweep(MIXED_SLICES[1].clone());
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded chains over optional, integer and compared enum inputs"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded chains over optional, integer and compared enum inputs"]
 fn every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario_slice_3(
 ) {
     mixed_sweep(MIXED_SLICES[2].clone());

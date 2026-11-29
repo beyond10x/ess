@@ -576,35 +576,35 @@ const SEEDED_SLICES: [std::ops::Range<u64>; 5] = [2..7, 7..12, 12..16, 16..20, 2
 const SEEDED_SEEDS: std::ops::Range<u64> = 0..24;
 
 #[test]
-#[ignore = "slow lane: sweeps seeded sixteen-refusal chains"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded sixteen-refusal chains"]
 fn every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_1(
 ) {
     sweep(SEEDED_SLICES[0].clone(), seeded_chain_of_sixteen, false);
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded sixteen-refusal chains"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded sixteen-refusal chains"]
 fn every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_2(
 ) {
     sweep(SEEDED_SLICES[1].clone(), seeded_chain_of_sixteen, false);
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded sixteen-refusal chains"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded sixteen-refusal chains"]
 fn every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_3(
 ) {
     sweep(SEEDED_SLICES[2].clone(), seeded_chain_of_sixteen, false);
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded sixteen-refusal chains"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded sixteen-refusal chains"]
 fn every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_4(
 ) {
     sweep(SEEDED_SLICES[3].clone(), seeded_chain_of_sixteen, false);
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded sixteen-refusal chains"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded sixteen-refusal chains"]
 fn every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_5(
 ) {
     sweep(SEEDED_SLICES[4].clone(), seeded_chain_of_sixteen, false);
@@ -800,49 +800,49 @@ const PLAIN_SLICES: [std::ops::Range<u64>; 8] = [
 const PLAIN_SEEDS: std::ops::Range<u64> = 100..148;
 
 #[test]
-#[ignore = "slow lane: sweeps seeded plain sixteen-refusal chains"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
 fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_1() {
     sweep(PLAIN_SLICES[0].clone(), plain_chain, true);
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded plain sixteen-refusal chains"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
 fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_2() {
     sweep(PLAIN_SLICES[1].clone(), plain_chain, true);
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded plain sixteen-refusal chains"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
 fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_3() {
     sweep(PLAIN_SLICES[2].clone(), plain_chain, true);
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded plain sixteen-refusal chains"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
 fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_4() {
     sweep(PLAIN_SLICES[3].clone(), plain_chain, true);
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded plain sixteen-refusal chains"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
 fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_5() {
     sweep(PLAIN_SLICES[4].clone(), plain_chain, true);
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded plain sixteen-refusal chains"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
 fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_6() {
     sweep(PLAIN_SLICES[5].clone(), plain_chain, true);
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded plain sixteen-refusal chains"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
 fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_7() {
     sweep(PLAIN_SLICES[6].clone(), plain_chain, true);
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded plain sixteen-refusal chains"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
 fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_8() {
     sweep(PLAIN_SLICES[7].clone(), plain_chain, true);
 }

@@ -481,49 +481,49 @@ fn the_first_seeds_of_the_wide_chains_have_their_scenario_in_the_step() {
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded chains over wide shared inputs"]
 fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_1() {
     wide_sweep(WIDE_SLICES[0].clone());
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded chains over wide shared inputs"]
 fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_2() {
     wide_sweep(WIDE_SLICES[1].clone());
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded chains over wide shared inputs"]
 fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_3() {
     wide_sweep(WIDE_SLICES[2].clone());
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded chains over wide shared inputs"]
 fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_4() {
     wide_sweep(WIDE_SLICES[3].clone());
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded chains over wide shared inputs"]
 fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_5() {
     wide_sweep(WIDE_SLICES[4].clone());
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded chains over wide shared inputs"]
 fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_6() {
     wide_sweep(WIDE_SLICES[5].clone());
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded chains over wide shared inputs"]
 fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_7() {
     wide_sweep(WIDE_SLICES[6].clone());
 }
 
 #[test]
-#[ignore = "slow lane: sweeps seeded chains over wide shared inputs"]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded chains over wide shared inputs"]
 fn every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_8() {
     wide_sweep(WIDE_SLICES[7].clone());
 }

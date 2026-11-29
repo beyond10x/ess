@@ -5352,9 +5352,9 @@ fn the_gate_passes_skipped_test_jobs_only_for_a_plan_only_diff() {
     );
 }
 
-/// Runs the deciding job's step `id` (`plan-only` or `slow`) in `checkout` the way Actions does,
-/// and returns the decision it wrote and its log. The step must exit 0 whatever it finds: an
-/// error decides, it never fails the job.
+/// Runs the deciding job's step `id` (`plan-only`, `slow` or `synthesis`) in `checkout` the way
+/// Actions does, and returns the decision it wrote and its log. The step must exit 0 whatever it
+/// finds: an error decides, it never fails the job.
 fn run_plan_only_step(case: &Path, checkout: &Path, id: &str) -> (String, String) {
     let ci = yaml(".github/workflows/ci.yml");
     let step = ci["jobs"][PLAN_ONLY_JOB]["steps"]
@@ -6283,6 +6283,275 @@ fn the_slow_decision_is_every_changed_path_in_the_skippable_list() {
     assert!(
         wrong.is_empty(),
         "the slow step decides wrongly:\n{}",
+        wrong.join("\n")
+    );
+}
+
+fn synthesis_decision_step(ci: &Value) -> &Value {
+    job_steps(&ci["jobs"][PLAN_ONLY_JOB])
+        .into_iter()
+        .find(|step| text(&step["id"]) == "synthesis")
+        .expect("the deciding job has no `synthesis` step")
+}
+
+/// The synthesis decision is made on the same runs as the plan-only one, a pull request of an
+/// ordinary head or a fork, and reaches `task test-slow` as `SYNTHESIS_SWEEPS`, which leaves the
+/// sweeps out only on `false`: a `main` push, the nightly run, a `queue/**` head, a merge group and
+/// a call from `release.yml` leave it empty and run them, and nothing else sets it.
+#[test]
+fn the_synthesis_decision_may_skip_the_sweeps_only_on_a_pull_request_of_an_ordinary_head() {
+    let ci = yaml(".github/workflows/ci.yml");
+    assert_eq!(
+        text(&ci["jobs"][PLAN_ONLY_JOB]["outputs"]["synthesis"]),
+        "${{ steps.synthesis.outputs.synthesis }}",
+        "`{PLAN_ONLY_JOB}` reports a `synthesis` decision its `synthesis` step did not make"
+    );
+    assert_eq!(
+        text(&synthesis_decision_step(&ci)["if"]),
+        PLAN_ONLY_STEP_IF,
+        "the `synthesis` step runs on a run that may not skip"
+    );
+    let wrong: Vec<String> = candidate_runs()
+        .iter()
+        .filter(|&&(event, head_ref, repository, checkout, may)| {
+            plan_only_candidate(&ci, &ci_context(event, head_ref, repository, checkout)) != may
+        })
+        .map(|run| format!("{run:?}"))
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "the synthesis decision may run wrongly on: {wrong:?}"
+    );
+
+    let mut setters = Vec::new();
+    for file in [".github/workflows/ci.yml", ".github/workflows/release.yml"] {
+        let workflow = yaml(file);
+        for (name, job) in workflow["jobs"].as_mapping().into_iter().flatten() {
+            if !job["env"]["SYNTHESIS_SWEEPS"].is_null() {
+                setters.push(format!("{file} {}: job env", text(name)));
+            }
+            for step in job_steps(job) {
+                if !step["env"]["SYNTHESIS_SWEEPS"].is_null() {
+                    setters.push(format!(
+                        "{file} {}: {} = {}",
+                        text(name),
+                        text(&step["name"]),
+                        text(&step["env"]["SYNTHESIS_SWEEPS"])
+                    ));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        setters,
+        ["\
+.github/workflows/ci.yml slow: Slow lane = ${{ needs.diff.outputs.synthesis }}"],
+        "SYNTHESIS_SWEEPS is set somewhere besides the slow lane's step, or not from the decision"
+    );
+
+    let taskfile = yaml("Taskfile.yml");
+    let script: String = taskfile["tasks"]["test-slow"]["cmds"]
+        .as_sequence()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        script.contains(
+            "if [ \"${SYNTHESIS_SWEEPS:-}\" = false ]; then\n  sweeps=--without-synthesis\n"
+        ),
+        "`test-slow` leaves out the sweeps on something besides SYNTHESIS_SWEEPS=false: {script}"
+    );
+    let lists: Vec<&str> = script
+        .lines()
+        .filter(|line| line.contains("cargo xtask slow-list --pack"))
+        .collect();
+    let unfiltered: Vec<&&str> = lists
+        .iter()
+        .filter(|line| !line.contains("$sweeps") && !line.contains("if [ -z"))
+        .collect();
+    assert!(
+        lists.len() == 4 && unfiltered.is_empty(),
+        "a `slow-list` call of `test-slow` that picks the tests ignores the decision: {lists:?}"
+    );
+}
+
+/// The synthesis decision is `false` only when the synthesis sources stamp at the merge commit is
+/// the base's blob and no file holding a sweep changed, read from the merge commit against its
+/// first parent, as plan-only is. A change to a synthesis source moves the stamp in the same
+/// change (`the_synthesis_sources_digest_matches_the_committed_stamp`), so the stamp alone stands
+/// for the sources. Anything the step cannot read runs the sweeps.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn the_synthesis_decision_is_the_stamp_and_the_sweep_files_against_the_base() {
+    const STAMP: &str = "crates/verify/ess-conformance/tests/fixtures/synthesis-sources.digest";
+    const SWEEP: &str = "crates/verify/ess-conformance/tests/adversary_u22_pass1.rs";
+    let case = Scratch::new("synthesis-decision");
+    let origin = case.0.join("origin");
+    fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "--quiet", "--initial-branch=main"]);
+    let write = |path: &str, contents: &str| {
+        let file = origin.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, contents).unwrap();
+    };
+    for (path, contents) in [
+        (STAMP, "first aa\nkeep\nkeep\nkeep\nlast aa\n"),
+        (SWEEP, "sweep"),
+        ("crates/verify/ess-conformance/tests/other.rs", "other"),
+        ("crates/verify/ess-conformance/src/synthesize.rs", "source"),
+        ("docs/x.md", "docs"),
+    ] {
+        write(path, contents);
+    }
+    git(&origin, &["add", "--all"]);
+    git(&origin, &["commit", "--quiet", "--message", "base"]);
+    let base = git(&origin, &["rev-parse", "HEAD"]);
+    // `main` moves on after every branch below left it, its stamp included: a stamp the branch did
+    // not change is the base's at the merge commit.
+    write(STAMP, "first bb\nkeep\nkeep\nkeep\nlast aa\n");
+    write("crates/b.rs", "b");
+    git(&origin, &["add", "--all"]);
+    git(
+        &origin,
+        &["commit", "--quiet", "--message", "main moves on"],
+    );
+
+    let cases: Vec<(&str, PlanChange<'_>, &str)> = vec![
+        (
+            "the stamp moved",
+            Box::new(|| write(STAMP, "first aa\nkeep\nkeep\nkeep\nlast cc\n")),
+            "true",
+        ),
+        (
+            "the stamp moved to main's",
+            Box::new(|| write(STAMP, "first bb\nkeep\nkeep\nkeep\nlast aa\n")),
+            "false",
+        ),
+        (
+            "a file holding a sweep",
+            Box::new(|| write(SWEEP, "changed")),
+            "true",
+        ),
+        (
+            "a file holding a sweep renamed away",
+            Box::new(|| {
+                git(
+                    &origin,
+                    &[
+                        "mv",
+                        SWEEP,
+                        "crates/verify/ess-conformance/tests/renamed.rs",
+                    ],
+                );
+            }),
+            "true",
+        ),
+        (
+            "another conformance test",
+            Box::new(|| write("crates/verify/ess-conformance/tests/other.rs", "changed")),
+            "false",
+        ),
+        (
+            "a synthesis source without its stamp, which the test step refuses",
+            Box::new(|| write("crates/verify/ess-conformance/src/synthesize.rs", "changed")),
+            "false",
+        ),
+        (
+            "docs only",
+            Box::new(|| write("docs/x.md", "changed")),
+            "false",
+        ),
+        ("no change", Box::new(|| {}), "false"),
+    ];
+
+    let mut wrong = Vec::new();
+    for (index, (name, change, expected)) in cases.iter().enumerate() {
+        let branch = format!("case-{index}");
+        git(&origin, &["checkout", "--quiet", "-b", &branch, &base]);
+        change();
+        git(&origin, &["add", "--all"]);
+        git(
+            &origin,
+            &["commit", "--quiet", "--allow-empty", "--message", name],
+        );
+        git(&origin, &["checkout", "--quiet", "--detach", "main"]);
+        git(
+            &origin,
+            &["merge", "--quiet", "--no-ff", "--message", name, &branch],
+        );
+        git(&origin, &["branch", &format!("merge-{index}"), "HEAD"]);
+        let checkout = plan_only_checkout(&case.0, &origin, &format!("merge-{index}"), 2);
+        let (decision, log) = run_plan_only_step(&case.0, &checkout, "synthesis");
+        if decision != *expected {
+            wrong.push(format!("{name}: {decision}, expected {expected}\n{log}"));
+        }
+    }
+
+    // A base without the stamp: a pull request that adds it is compared with nothing.
+    git(&origin, &["checkout", "--quiet", "--detach", &base]);
+    git(&origin, &["rm", "--quiet", STAMP]);
+    git(&origin, &["commit", "--quiet", "--message", "no stamp"]);
+    let stampless = git(&origin, &["rev-parse", "HEAD"]);
+    git(&origin, &["checkout", "--quiet", "-b", "adds-the-stamp"]);
+    write(STAMP, "#\tsources=dd\n");
+    git(&origin, &["add", "--all"]);
+    git(&origin, &["commit", "--quiet", "--message", "adds it"]);
+    git(&origin, &["checkout", "--quiet", "--detach", &stampless]);
+    git(
+        &origin,
+        &[
+            "merge",
+            "--quiet",
+            "--no-ff",
+            "--message",
+            "adds",
+            "adds-the-stamp",
+        ],
+    );
+    git(&origin, &["branch", "merge-stampless", "HEAD"]);
+    // A head without the stamp: a pull request that deletes it.
+    git(
+        &origin,
+        &["checkout", "--quiet", "-b", "deletes-the-stamp", "main"],
+    );
+    git(&origin, &["rm", "--quiet", STAMP]);
+    git(&origin, &["commit", "--quiet", "--message", "deletes it"]);
+    git(&origin, &["checkout", "--quiet", "--detach", "main"]);
+    git(
+        &origin,
+        &[
+            "merge",
+            "--quiet",
+            "--no-ff",
+            "--message",
+            "deletes",
+            "deletes-the-stamp",
+        ],
+    );
+    git(&origin, &["branch", "merge-deleted", "HEAD"]);
+
+    let shallow = plan_only_checkout(&case.0, &origin, "merge-1", 1);
+    let plain = plan_only_checkout(&case.0, &origin, "case-1", 2);
+    let added = plan_only_checkout(&case.0, &origin, "merge-stampless", 2);
+    let deleted = plan_only_checkout(&case.0, &origin, "merge-deleted", 2);
+    let empty = case.0.join("no-repository");
+    fs::create_dir_all(&empty).unwrap();
+    for (name, checkout) in [
+        ("a checkout without the base", shallow),
+        ("a head that is no merge commit", plain),
+        ("a base without the stamp", added),
+        ("a head without the stamp", deleted),
+        ("no repository", empty),
+    ] {
+        let (decision, log) = run_plan_only_step(&case.0, &checkout, "synthesis");
+        if decision != "true" {
+            wrong.push(format!("{name}: {decision}, expected true\n{log}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the synthesis step decides wrongly:\n{}",
         wrong.join("\n")
     );
 }

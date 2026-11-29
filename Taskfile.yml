@@ -740,7 +740,7 @@ tasks:
         -E 'test(=write_the_synthesized_corpus)'
 
   test-slow:
-    desc: Run every test marked for the slow lane under the nextest profile `slow`, one run per package (optional PACKAGES), and print the ten slowest of each.
+    desc: Run every test marked for the slow lane under the nextest profile `slow`, one run per package (optional PACKAGES), and print the ten slowest of each; SYNTHESIS_SWEEPS=false leaves out the synthesis sweeps.
     env:
       ESS_TUTORIAL_NETWORK: "1"
       ESS_SYNTHESIZED_CORPUS: '{{.SYNTHESIZED_CORPUS}}'
@@ -754,17 +754,22 @@ tasks:
           echo 'test-slow: no test is marked #[ignore = "slow lane: ..."]'
           exit 1
         fi
-        for package in $(cargo xtask slow-list --packages); do
+        sweeps=""
+        if [ "${SYNTHESIS_SWEEPS:-}" = false ]; then
+          sweeps=--without-synthesis
+          echo "test-slow: SYNTHESIS_SWEEPS=false: the synthesis sweeps do not run (cargo xtask slow-list --without-synthesis)"
+        fi
+        for package in $(cargo xtask slow-list --packages $sweeps); do
           if [ -n "$wanted" ] && ! echo " $wanted " | grep -q " $package "; then
             continue
           fi
           [ "$package" != ess-conformance ] || task synthesized-corpus
           targets=""
-          for target in $(cargo xtask slow-list --package "$package" --targets); do
+          for target in $(cargo xtask slow-list --package "$package" --targets $sweeps); do
             targets="$targets --test $target"
           done
           rm -f target/nextest/slow/junit.xml
-          cargo nextest run --locked --profile slow --run-ignored only --no-fail-fast --package "$package" $targets -E "$(cargo xtask slow-list --package "$package" --filter)" || status=1
+          cargo nextest run --locked --profile slow --run-ignored only --no-fail-fast --package "$package" $targets -E "$(cargo xtask slow-list --package "$package" --filter $sweeps)" || status=1
           SLOWEST_REPORT=target/nextest/slow/junit.xml task test-slowest
         done
         exit "$status"
