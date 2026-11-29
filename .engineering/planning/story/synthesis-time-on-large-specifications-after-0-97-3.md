@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:synthesis-time-on-large-specifications-after-0-97-3
 kind: story
-status: draft
+status: active
 title: 'Synthesis time on large specifications: 0.97.3 took the largest known one from 2,159 s to 719 s, the way to 300 s is open'
 relations:
 - serves: vision:O2
@@ -49,7 +49,10 @@ scope:
   path: crates/verify/ess-conformance/tests/fixtures/synthesis-suite-bytes-table.tsv
 - confidence: inferred
   path: crates/verify/ess-conformance/tests/stored_rows_decided_once_work.rs
-revision: 35
+revision: 41
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T21:40:06Z", actor: "human:operator", revision: 38}
+- {from: "proposed", to: "active", at: "2026-11-29T21:40:08Z", actor: "human:operator", revision: 39}
 ---
 ## Outcome
 
@@ -234,6 +237,8 @@ The hotfix is delivered as a tag, not yet as a release. 0.99.9 tagged 2026-11-27
 
 [0.99.9](https://github.com/beyond10x/ess/releases/tag/0.99.9) published 2026-11-27 21:28 CET (bot; four archives and `SHA256SUMS`). An adopter measured 223 s on a host at load 20-22 against 343 s on 0.99.8, same suite bytes.
 
+Moved draft, proposed, active on 2026-11-29 22:40 CET by the operator on the decision quoted in the section "A cost ceiling per scenario on a pinned benchmark: accepted, 2026-11-29". Not delivered.
+
 ## A second adopter after 0.99.9, 2026-11-28
 
 A second adopter measured a slowdown from 0.99.2 to 0.99.9 on 2026-11-28, on a specification of
@@ -297,6 +302,8 @@ Not sent: the release that carries the speed-ups of the two rounds (0.99.18, in 
 
 Owed to the reporting downstream of the three subsets (2026-11-29): the id of `story:synthesis-time-does-not-grow-with-each-row-set-refusal-whose-filter-tests-that-a-related-row-does-not-exist`, and the 0.99.23 release when it is published; not sent (session not messaged). The measurement of the three subsets on 0.99.23 is owed back from the downstream.
 
+Owed to the requester of the cost ceiling (2026-11-29): the ids of the benchmark story (every-synthesis-time-and-memory-regression-is-visible-on-the-commit-that-causes-it-and-each-release-records-its-numbers) and of the cache story (ess-verify-conform-synthesize-keeps-a-cache-keyed-by-the-digest-of-its-own-inputs), and the release that carries the gate when it exists. Not sent from the store.
+
 ## Round 2 of the memory and time fixes, 2026-11-29
 
 Round 2, 2026-11-29: the result, and the target is missed. A downstream's subset of its specification took 781 s and 7.4 GiB at `--jobs 4` after 0.99.19's related-row change, and did not finish within 900 s at `--jobs 2`. Two causes in the creation of a row a related-row guard needs were found and fixed on branch `fix/synthesis-blowup` (commit `98ed5f523b`): a created row was kept under a key that held every related-row search open on the thread, though the creation sends no command those searches are for, so each row of a chain created its unit again for every row above it (in a neutral chain of 60 rows the unit's related-row search ran 10,174 times for 95 distinct questions, 200 after); and the guard-directed witness search built the whole command input for each combination of a ladder group, where only the group's own atoms are read.
@@ -326,3 +333,21 @@ All three are over this story's acceptance (about 300 s, under 4 GiB). The 0.99.
 Whether the row-set defect of that story is the cause here is not known. The next measurement is subset C on the release that carries its fix (0.99.23), then A and B. A subset still over its bound after that gets a neutral reproduction under `.engineering/repro/` and a bisect between 0.99.13 and 0.99.21 with the timing as the test, as `AGENTS.md` asks of a step that got slower.
 
 The row-set slowdown of the section "A slowdown from 0.99.8 on an adopter's specification" has a cause this story's profile did not name, and its own story: `story:synthesis-time-does-not-grow-with-each-row-set-refusal-whose-filter-tests-that-a-related-row-does-not-exist` (the creator search of each arranged row asked again for every count vector; its fix is in 0.99.23).
+
+## A cost ceiling per scenario on a pinned benchmark: accepted, 2026-11-29
+
+Operator decision of 2026-11-29 (the operator session, on Timo's order, answering a requester's three proposals; the requester wrote that synthesis cost "keeps coming back" for want of a gate): "take A and C now, before further features". This story is accepted. The cost ceiling below is added to its acceptance, measured on the pinned benchmark of `story:every-synthesis-time-and-memory-regression-is-visible-on-the-commit-that-causes-it-and-each-release-records-its-numbers`, whose release gate (A) is the measurement.
+
+Requester's evidence for the ceiling (adopters' runs on public specifications, 2026-11-29):
+
+- the agent specification's whole system: 85 to 100 s for 909 scenarios on a 0.99.2-era run (about 0.1 s each); 249 s for 1,122 scenarios on a forge run of 0.99.22 at 4 threads (0.22 s each);
+- the same specification's `blocks/` directories on one tree: 175 s on 0.99.19 and 199 s on 0.99.22 (one run each, one host);
+- the organization specification's `blocks/`: 27 s on 0.99.2 and 1,039 s on 0.99.19.
+
+The 0.99.9 section of this story says "No neutral reproduction yet: the specification is private"; the specifications above are public, so a pinned benchmark replaces the private one.
+
+Acceptance added by this decision:
+
+- The release gate of the benchmark story synthesizes the pinned public specifications with `--jobs 4` and records the cost per scenario of each (wall time over scenarios synthesized), host and load named.
+- Ceiling: no pinned specification costs per scenario more than 2 times what 0.99.2 cost on it, and no release costs per scenario or peak memory more than 25 % above the previous release's record. A release over either ceiling does not pass the gate; the cause gets a section here or a defect story, as the row-set regression did.
+- 0.99.2's cost per scenario on each pinned specification is measured once, from its release archive, and committed with the benchmark's record. Where the ceiling is exceeded when the gate first runs, the story's remaining causes (section "Remaining") are worked in the order of the profile until it holds; the earlier acceptance (at most 300 s on the first downstream specification, measured to the end) stays.
