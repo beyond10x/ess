@@ -35,6 +35,9 @@ use ess_domain::system::Source;
 use ess_primitives::node::Node;
 use ess_synth::{synthesize_for, Target};
 
+#[path = "related_guard_served/shared_target.rs"]
+mod shared_target;
+
 const MODEL: &str =
     include_str!("../../../verify/ess-conformance/tests/fixtures/emit-swap-served.yaml");
 const LABEL: &str = "emit-swap-served.yaml";
@@ -96,22 +99,26 @@ fn write_artifacts(synthesis: &ess_synth::Synthesis, root: &Path) {
 
 // ---- the generated services -------------------------------------------------------------------
 
-/// The harness built against the generated Rust server, and against the generated Go server where
-/// this machine has Go.
-struct Built {
-    rust: PathBuf,
-    go: Option<PathBuf>,
-}
-
-fn built() -> &'static Built {
-    static BUILT: std::sync::OnceLock<Built> = std::sync::OnceLock::new();
-    BUILT.get_or_init(|| {
-        let ir = model();
+/// The directory the harnesses are built in and copied to, made once per test process.
+fn services_root() -> &'static Path {
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
         let root = scratch("services");
         let _ = std::fs::remove_dir_all(&root);
-        let kept = root.join("kept");
-        std::fs::create_dir_all(&kept).unwrap();
-        let synthesis = synthesize_for(&ir, Target::Rust).expect("the model synthesizes to Rust");
+        std::fs::create_dir_all(root.join("kept")).unwrap();
+        root
+    })
+}
+
+/// The harness built against the generated Rust server. Its third-party dependencies compile into
+/// the target directory the generated Rust workspaces of this crate's tests share
+/// (`shared_target`), held from cleaning this harness's crates to copying the binary out.
+fn rust_service() -> &'static Path {
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BUILT.get_or_init(|| {
+        let root = services_root();
+        let synthesis =
+            synthesize_for(&model(), Target::Rust).expect("the model synthesizes to Rust");
         write_artifacts(&synthesis, &root.join("demo"));
         let harness = root.join("harness");
         std::fs::create_dir_all(harness.join("src")).unwrap();
@@ -136,70 +143,100 @@ fn built() -> &'static Built {
             harness.join("src/main.rs"),
         )
         .unwrap();
-        let target = root.join("target");
-        let output =
-            Command::new(std::env::var_os("CARGO").expect("Cargo supplies its executable"))
-                .args(["build", "--offline", "--quiet", "--target-dir"])
-                .arg(&target)
+        let cargo = |arguments: &[&str], target: Option<&Path>| {
+            let mut command =
+                Command::new(std::env::var_os("CARGO").expect("Cargo supplies its executable"));
+            command
+                .args(arguments)
+                .arg("--offline")
                 .current_dir(&harness)
                 .env_remove("CARGO_TARGET_DIR")
                 .env_remove("CARGO_ENCODED_RUSTFLAGS")
                 .env_remove("RUSTC_WRAPPER")
                 .env("CARGO_INCREMENTAL", "0")
-                .env("RUSTFLAGS", "-D warnings")
-                .output()
-                .expect("cargo runs");
-        assert!(
-            output.status.success(),
-            "the Rust harness builds: {}",
-            shown(&output)
-        );
-        std::fs::copy(target.join("debug/harness"), kept.join("rust")).unwrap();
-        // The generated service is in the binary; its build tree is not needed again.
-        let _ = std::fs::remove_dir_all(&target);
-        let go = tool("go").then(|| {
-            let synthesis = synthesize_for(&ir, Target::Go).expect("the model synthesizes to Go");
-            let tree = root.join("go-demo");
-            write_artifacts(&synthesis, &tree);
-            let harness = root.join("go-harness");
-            std::fs::create_dir_all(&harness).unwrap();
-            std::fs::write(
-                harness.join("go.mod"),
-                "module emitswapharness\n\ngo 1.21\n\nrequire example.invalid/demo v0.0.0\n\n\
-                 replace example.invalid/demo => ../go-demo\n",
-            )
-            .unwrap();
-            std::fs::copy(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("tests/fixtures/upsert-by-existence-go-harness/main.go"),
-                harness.join("main.go"),
-            )
-            .unwrap();
-            let binary = kept.join("go");
-            let output = go(
-                &harness,
-                &["build", "-o", binary.to_str().unwrap(), "."],
-                &[],
-            );
+                .env("RUSTFLAGS", "-D warnings");
+            if let Some(target) = target {
+                command.arg("--target-dir").arg(target);
+            }
+            let output = command.output().expect("cargo runs");
             assert!(
                 output.status.success(),
-                "the Go harness builds: {}",
+                "cargo {arguments:?} for the Rust harness: {}",
                 shown(&output)
             );
-            binary
-        });
-        Built {
-            rust: kept.join("rust"),
-            go,
+            output
+        };
+        cargo(&["generate-lockfile"], None);
+        let shared = shared_target::SharedTarget::acquire(
+            &std::fs::read_to_string(harness.join("Cargo.lock")).unwrap(),
+        );
+        if shared.has_builds() {
+            // The harness and the generated crates it depends on: other tests' trees name theirs
+            // alike.
+            let metadata = cargo(&["metadata", "--format-version", "1"], None);
+            let metadata: serde_json::Value = serde_json::from_slice(&metadata.stdout).unwrap();
+            let mut clean = vec!["clean"];
+            for package in metadata["packages"].as_array().unwrap() {
+                if package["source"].is_null() {
+                    clean.push("--package");
+                    clean.push(package["name"].as_str().unwrap());
+                }
+            }
+            cargo(&clean, Some(shared.directory()));
         }
+        cargo(&["build", "--quiet"], Some(shared.directory()));
+        let binary = root.join("kept/rust");
+        std::fs::copy(shared.directory().join("debug/harness"), &binary).unwrap();
+        binary
     })
+}
+
+/// The harness built against the generated Go server, where this machine has Go.
+fn go_service() -> Option<&'static Path> {
+    static BUILT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            tool("go").then(|| {
+                let root = services_root();
+                let synthesis =
+                    synthesize_for(&model(), Target::Go).expect("the model synthesizes to Go");
+                let tree = root.join("go-demo");
+                write_artifacts(&synthesis, &tree);
+                let harness = root.join("go-harness");
+                std::fs::create_dir_all(&harness).unwrap();
+                std::fs::write(
+                    harness.join("go.mod"),
+                    "module emitswapharness\n\ngo 1.21\n\nrequire example.invalid/demo v0.0.0\n\n\
+                     replace example.invalid/demo => ../go-demo\n",
+                )
+                .unwrap();
+                std::fs::copy(
+                    Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("tests/fixtures/upsert-by-existence-go-harness/main.go"),
+                    harness.join("main.go"),
+                )
+                .unwrap();
+                let binary = root.join("kept/go");
+                let output = go(
+                    &harness,
+                    &["build", "-o", binary.to_str().unwrap(), "."],
+                    &[],
+                );
+                assert!(
+                    output.status.success(),
+                    "the Go harness builds: {}",
+                    shown(&output)
+                );
+                binary
+            })
+        })
+        .as_deref()
 }
 
 /// Every generated service this machine can build, by name.
 fn services() -> Vec<(&'static str, PathBuf)> {
-    let built = built();
-    let mut found = vec![("rust", built.rust.clone())];
-    found.extend(built.go.clone().map(|binary| ("go", binary)));
+    let mut found = vec![("rust", rust_service().to_owned())];
+    found.extend(go_service().map(|binary| ("go", binary.to_owned())));
     found
 }
 
@@ -555,9 +592,13 @@ fn the_native_runner_kills_every_swap_against_each_generated_service() {
 /// Where a generated runner's package is written for one suite.
 struct Package {
     dir: PathBuf,
+    /// The Go runner's test binary, compiled once and run against every service.
+    test_binary: Option<PathBuf>,
 }
 
-/// The generated Go runner's package for the suite text `suite`, with the served adapter.
+/// The generated Go runner's package for the suite text `suite`, with the served adapter, and its
+/// test binary: the package embeds its suite, so each suite compiles once, and its binary runs
+/// against every service.
 fn go_package(root: &Path, suite: &str) -> Package {
     let parsed = ess_conformance::ConformanceSuite::from_json(suite).expect("an emitted suite");
     let dir = root.to_path_buf();
@@ -576,7 +617,23 @@ fn go_package(root: &Path, suite: &str) -> Package {
         dir.join("essconform/served_test.go"),
     )
     .unwrap();
-    Package { dir }
+    let test_binary = dir.join("essconform.test");
+    let compiled = go(
+        &dir,
+        &[
+            "test",
+            "-c",
+            "-o",
+            test_binary.to_str().unwrap(),
+            "./essconform",
+        ],
+        &[],
+    );
+    assert!(compiled.status.success(), "{}", shown(&compiled));
+    Package {
+        dir,
+        test_binary: Some(test_binary),
+    }
 }
 
 /// The TypeScript runtime's event expectations, each answered as met without looking: a runner
@@ -600,8 +657,22 @@ const TS_DISCARDED: [(&str, &str); 4] = [
     ),
 ];
 
+/// The TypeScript package the emitter writes for the suite text `suite`, by path, without its
+/// `suite.json` and `README.md`: the runtime, which reads `suite.json` beside it when it runs.
+fn typescript_runtime(suite: &str) -> BTreeMap<String, String> {
+    let parsed = ess_conformance::ConformanceSuite::from_json(suite).expect("an emitted suite");
+    ess_conformance::ts::emit(&parsed)
+        .expect("the suite emits to TypeScript")
+        .into_iter()
+        .map(|artifact| (artifact.path, artifact.contents))
+        .filter(|(path, _)| !path.ends_with("suite.json") && !path.ends_with("README.md"))
+        .collect()
+}
+
 /// The generated TypeScript runner's package for the suite text `suite`, compiled, with the served
-/// adapter; with its event expectations discarded where `blind`.
+/// adapter; with its event expectations discarded where `blind`. The runtime does not depend on
+/// the suite, so one package serves every suite: [`with_suite`] writes the next one's
+/// `suite.json`.
 fn typescript_package(root: &Path, suite: &str, blind: bool) -> Package {
     let parsed = ess_conformance::ConformanceSuite::from_json(suite).expect("an emitted suite");
     let _ = std::fs::remove_dir_all(root);
@@ -640,7 +711,22 @@ fn typescript_package(root: &Path, suite: &str, blind: bool) -> Package {
         .output()
         .expect("tsc runs");
     assert!(compiled.status.success(), "{}", shown(&compiled));
-    Package { dir }
+    Package {
+        dir,
+        test_binary: None,
+    }
+}
+
+/// `package`, compiled for `first`, made the package of the suite text `suite`: the emitter writes
+/// the same runtime for both, which this asserts, so only `suite.json` changes.
+fn with_suite<'a>(package: &'a Package, first: &str, suite: &str) -> &'a Package {
+    assert_eq!(
+        typescript_runtime(suite),
+        typescript_runtime(first),
+        "the TypeScript runtime does not depend on the suite it runs"
+    );
+    std::fs::write(package.dir.join("suite.json"), suite).unwrap();
+    package
 }
 
 /// Runs `package` of `runner` over its suite against `binary`, writing report/2 to `report`.
@@ -653,11 +739,15 @@ fn run_package(runner: &str, package: &Package, binary: &Path, report: &Path) ->
         ("ESS_SERVED_ROUTES", routes),
     ];
     let output = if runner == "go" {
-        go(
-            &package.dir,
-            &["test", "./essconform", "-run", "^TestServed$", "-count=1"],
-            &env,
-        )
+        // `go test` runs a package's test binary in the package's directory.
+        let mut command = Command::new(package.test_binary.as_ref().expect("a Go test binary"));
+        command
+            .args(["-test.run", "^TestServed$", "-test.count=1"])
+            .current_dir(package.dir.join("essconform"));
+        for (key, value) in &env {
+            command.env(key, value);
+        }
+        command.output().expect("the Go test binary runs")
     } else {
         let mut command = Command::new("node");
         command
@@ -673,8 +763,9 @@ fn run_package(runner: &str, package: &Package, binary: &Path, report: &Path) ->
 }
 
 /// The emission's suites, each run by `runner` against each of `binaries`, collected: one report
-/// per binary, in their order. Each suite's package is written and compiled once, and run against
-/// every binary, since it does not depend on the service it runs against.
+/// per binary, in their order. Each suite's package is written and compiled once (one TypeScript
+/// package for every suite), and run against every binary, since it does not depend on the
+/// service it runs against.
 fn collected(runner: &str, binaries: &[PathBuf], blind: bool) -> Vec<MutationReport> {
     let (files, texts) = documents();
     let emission = mutate::emit(&files, &texts, SWAP).expect("emits");
@@ -692,25 +783,31 @@ fn collected(runner: &str, binaries: &[PathBuf], blind: bool) -> Vec<MutationRep
             .iter()
             .filter_map(|mutant| mutant.dir.clone()),
     );
+    let first = &emission.files[&format!("{BASELINE_DIR}/{SUITE_FILE}")];
+    let typescript =
+        (runner != "go").then(|| typescript_package(&root.join("typescript"), first, blind));
     for (index, dir) in dirs.iter().enumerate() {
         let suite = &emission.files[&format!("{dir}/{SUITE_FILE}")];
         let at = root.join(format!("suite-{index}"));
-        let package = if runner == "go" {
-            go_package(&at, suite)
+        std::fs::create_dir_all(&at).unwrap();
+        let go_runner;
+        let package = if let Some(package) = &typescript {
+            with_suite(package, first, suite)
         } else {
-            typescript_package(&at, suite, blind)
+            go_runner = go_package(&at, suite);
+            &go_runner
         };
         for (binary, written) in binaries.iter().zip(&mut written) {
             let service = binary.file_name().unwrap().to_string_lossy();
             let report = at.join(format!("report-{service}.json"));
-            let output = run_package(runner, &package, binary, &report);
+            let output = run_package(runner, package, binary, &report);
             let text = std::fs::read_to_string(&report).unwrap();
             let value: serde_json::Value = serde_json::from_str(&text).unwrap();
             println!(
                 "{runner} runner against {service}, {dir}: {} report/2 counts {}",
                 String::from_utf8_lossy(&output.stdout)
                     .lines()
-                    .rfind(|line| ["ok ", "FAIL", "# pass", "# fail"]
+                    .rfind(|line| ["ok ", "PASS", "FAIL", "# pass", "# fail"]
                         .iter()
                         .any(|it| line.starts_with(it)))
                     .unwrap_or_default()
@@ -788,7 +885,7 @@ fn a_typescript_runner_that_discards_event_expectations_fails_the_audit() {
     if !(tool("tsc") && tool("node")) {
         return;
     }
-    let report = collected("typescript", &[built().rust.clone()], true)
+    let report = collected("typescript", &[rust_service().to_owned()], true)
         .pop()
         .expect("one report");
     println!(

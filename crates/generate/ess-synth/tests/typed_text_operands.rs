@@ -36,6 +36,9 @@ use ess_primitives::consistency::ConsistencyToken;
 use ess_primitives::node::Node;
 use ess_synth::{synthesize_for, CapabilityKind, SynthesisDisposition, Target};
 
+#[path = "related_guard_served/shared_target.rs"]
+mod shared_target;
+
 const MODEL: &str =
     include_str!("../../../verify/ess-conformance/tests/fixtures/typed-text-operands.yaml");
 
@@ -170,18 +173,23 @@ fn routes(ir: &EssIr) -> Vec<String> {
     routes
 }
 
-/// Runs cargo offline in `directory`, warnings denied where `strict`.
-fn cargo(directory: &Path, target: &Path, arguments: &[&str], strict: bool) -> (bool, String) {
-    let output = Command::new(std::env::var_os("CARGO").expect("Cargo supplies its executable"))
+/// Runs cargo offline in `directory`, warnings denied, into `target` when one is named.
+fn cargo(directory: &Path, target: Option<&Path>, arguments: &[&str]) -> (bool, String) {
+    let mut command =
+        Command::new(std::env::var_os("CARGO").expect("Cargo supplies its executable"));
+    command
         .args(arguments)
         .arg("--offline")
         .current_dir(directory)
-        .env("CARGO_TARGET_DIR", target)
-        .env("RUSTFLAGS", if strict { "-D warnings" } else { "" })
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env("RUSTFLAGS", "-D warnings")
         .env("CARGO_INCREMENTAL", "0")
-        .env_remove("RUSTC_WRAPPER")
-        .output()
-        .expect("cargo runs");
+        .env_remove("RUSTC_WRAPPER");
+    if let Some(target) = target {
+        command.arg("--target-dir").arg(target);
+    }
+    let output = command.output().expect("cargo runs");
     (
         output.status.success(),
         format!(
@@ -190,6 +198,30 @@ fn cargo(directory: &Path, target: &Path, arguments: &[&str], strict: bool) -> (
             String::from_utf8_lossy(&output.stderr)
         ),
     )
+}
+
+/// Drops from `target` the artifacts of every crate of the workspace at `directory` and of the
+/// path crates it depends on: generated workspaces of other tests name their crates alike, and
+/// Cargo must never take one of theirs as this one's.
+fn clean_own_packages(directory: &Path, target: &Path) {
+    let (listed, metadata) = cargo(directory, None, &["metadata", "--format-version", "1"]);
+    assert!(listed, "{metadata}");
+    let metadata: serde_json::Value = serde_json::from_str(
+        metadata
+            .lines()
+            .find(|line| line.starts_with('{'))
+            .expect("metadata JSON"),
+    )
+    .expect("metadata JSON");
+    let mut arguments = vec!["clean"];
+    for package in metadata["packages"].as_array().expect("packages") {
+        if package["source"].is_null() {
+            arguments.push("--package");
+            arguments.push(package["name"].as_str().expect("a name"));
+        }
+    }
+    let (cleaned, log) = cargo(directory, Some(target), &arguments);
+    assert!(cleaned, "{log}");
 }
 
 /// Where Go is, or `None` when this machine has none — said out loud, never passed silently.
@@ -322,24 +354,41 @@ fn t200_the_generated_rust_system_applies_every_operand_and_each_fault_fails() {
         harness.join("src/main.rs"),
     )
     .expect("the harness copies");
-    let target = scratch.0.join("target");
-    let (built, log) = cargo(
-        &tree,
-        &target,
-        &["check", "--workspace", "--all-targets"],
-        true,
-    );
-    assert!(
-        built,
-        "the generated workspace builds with -D warnings:\n{log}"
-    );
-    let (built, log) = cargo(&harness, &target, &["build"], true);
-    assert!(
-        built,
-        "the harness builds against the generated ports:\n{log}"
-    );
+    // Every build goes into the target directory the generated Rust workspaces with these
+    // third-party packages share (`shared_target`), held from cleaning this test's own crates to
+    // copying out the harness, and every build denies warnings, so no build after the first
+    // compiles a dependency again. A fault build allows warnings in the patched module alone.
+    let (resolved, log) = cargo(&harness, None, &["generate-lockfile"]);
+    assert!(resolved, "the harness resolves offline:\n{log}");
+    let lock = std::fs::read_to_string(harness.join("Cargo.lock")).expect("the lock reads");
+    let binary = scratch.0.join("harness-binary");
+    let build_harness = |label: &str| {
+        let shared = shared_target::SharedTarget::acquire(&lock);
+        if shared.has_builds() {
+            clean_own_packages(&harness, shared.directory());
+        }
+        let (built, log) = cargo(&harness, Some(shared.directory()), &["build"]);
+        assert!(built, "{label}:\n{log}");
+        std::fs::copy(shared.directory().join("debug/harness"), &binary)
+            .expect("the harness copies");
+    };
+    {
+        let shared = shared_target::SharedTarget::acquire(&lock);
+        if shared.has_builds() {
+            clean_own_packages(&tree, shared.directory());
+        }
+        let (built, log) = cargo(
+            &tree,
+            Some(shared.directory()),
+            &["check", "--workspace", "--all-targets"],
+        );
+        assert!(
+            built,
+            "the generated workspace builds with -D warnings:\n{log}"
+        );
+    }
+    build_harness("the harness builds against the generated ports");
     let routes = routes(&ir);
-    let binary = target.join("debug/harness");
     let healthy = verdicts(&ir, &binary, &routes);
     assert_eq!(not_passed(&healthy), Vec::<String>::new());
     eprintln!(
@@ -356,9 +405,15 @@ fn t200_the_generated_rust_system_applies_every_operand_and_each_fault_fails() {
             fault.label,
             fault.from
         );
-        std::fs::write(&behaviour, generated.replace(fault.from, fault.to)).expect("patch");
-        let (built, log) = cargo(&harness, &target, &["build"], false);
-        assert!(built, "{}: the patched system builds:\n{log}", fault.label);
+        std::fs::write(
+            &behaviour,
+            format!(
+                "#![allow(warnings)]\n{}",
+                generated.replace(fault.from, fault.to)
+            ),
+        )
+        .expect("patch");
+        build_harness(&format!("{}: the patched system builds", fault.label));
         caught(fault.label, &healthy, &verdicts(&ir, &binary, &routes));
     }
     std::fs::write(&behaviour, &generated).expect("restore");

@@ -13,6 +13,9 @@ use ess_synth::{
     synthesize_laid_out, OutputLayout, Synthesis, SynthesisFailure, Target, TargetFailureCode,
 };
 
+#[path = "related_guard_served/shared_target.rs"]
+mod shared_target;
+
 const MODEL: &str = r"format: ess/20
 system: renewal
 version: v1
@@ -236,60 +239,75 @@ fn write(synthesis: &Synthesis, directory: &Path) {
     }
 }
 
-/// The one Cargo target directory of this test process, which every Rust build it makes shares:
-/// the third-party dependencies of the generated crates compile once per test, not once per build.
-fn shared_target() -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("external-binding-target-{}", std::process::id()))
-}
-
-/// Builds `directory` into [`shared_target`]. Generated trees reuse package names and relative
-/// layouts, so Cargo would take the last tree's artifacts as fresh for this one; the path packages
-/// the build reaches are cleaned first, which keeps the third-party dependencies.
-fn run_cargo(directory: &Path) -> Output {
+/// Builds `directory` into the target directory the generated Rust workspaces of this crate's tests
+/// share (`shared_target`), and copies the binary `binary` names, when one does and the build
+/// succeeds, to its path. Generated trees reuse package names and relative layouts, so Cargo would
+/// take another tree's artifacts as fresh for this one; the path packages the build reaches are
+/// cleaned first, which keeps the third-party dependencies, and the directory is held from the
+/// clean to the copy.
+fn run_cargo(directory: &Path, binary: Option<(&str, &Path)>) -> Output {
     let cargo = std::env::var_os("CARGO").expect("cargo executable");
-    let target = shared_target();
-    let metadata = Command::new(&cargo)
-        .args(["metadata", "--offline", "--format-version", "1"])
+    let locked = Command::new(&cargo)
+        .args(["generate-lockfile", "--offline"])
         .current_dir(directory)
         .output()
-        .expect("cargo metadata runs");
+        .expect("cargo generate-lockfile runs");
     assert!(
-        metadata.status.success(),
+        locked.status.success(),
         "{}",
-        String::from_utf8_lossy(&metadata.stderr)
+        String::from_utf8_lossy(&locked.stderr)
     );
-    let metadata: serde_json::Value =
-        serde_json::from_slice(&metadata.stdout).expect("metadata JSON");
-    let mut clean = Command::new(&cargo);
-    clean
-        .args(["clean", "--offline", "--target-dir"])
-        .arg(&target)
-        .current_dir(directory);
-    for package in metadata["packages"].as_array().expect("packages") {
-        if package["source"].is_null() {
-            clean
-                .arg("--package")
-                .arg(package["name"].as_str().expect("a name"));
+    let shared = shared_target::SharedTarget::acquire(
+        &std::fs::read_to_string(directory.join("Cargo.lock")).expect("the lock reads"),
+    );
+    let target = shared.directory();
+    if shared.has_builds() {
+        let metadata = Command::new(&cargo)
+            .args(["metadata", "--offline", "--format-version", "1"])
+            .current_dir(directory)
+            .output()
+            .expect("cargo metadata runs");
+        assert!(
+            metadata.status.success(),
+            "{}",
+            String::from_utf8_lossy(&metadata.stderr)
+        );
+        let metadata: serde_json::Value =
+            serde_json::from_slice(&metadata.stdout).expect("metadata JSON");
+        let mut clean = Command::new(&cargo);
+        clean
+            .args(["clean", "--offline", "--target-dir"])
+            .arg(target)
+            .current_dir(directory);
+        for package in metadata["packages"].as_array().expect("packages") {
+            if package["source"].is_null() {
+                clean
+                    .arg("--package")
+                    .arg(package["name"].as_str().expect("a name"));
+            }
         }
+        let cleaned = clean.output().expect("cargo clean runs");
+        assert!(
+            cleaned.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cleaned.stderr)
+        );
     }
-    let cleaned = clean.output().expect("cargo clean runs");
-    assert!(
-        cleaned.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cleaned.stderr)
-    );
-    Command::new(cargo)
+    let output = Command::new(cargo)
         .args(["build", "--offline", "--quiet", "--target-dir"])
         .arg(target)
         .current_dir(directory)
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTC_WRAPPER")
         .env("RUSTFLAGS", "-D warnings")
-        .env("CARGO_BUILD_JOBS", "1")
         .env("CARGO_INCREMENTAL", "0")
         .output()
-        .expect("cargo runs")
+        .expect("cargo runs");
+    if let (true, Some((name, into))) = (output.status.success(), binary) {
+        std::fs::copy(target.join("debug").join(name), into).expect("the binary copies");
+    }
+    output
 }
 
 fn rust_case(layout: OutputLayout, label: &str, cases: &[&str]) {
@@ -344,8 +362,8 @@ fn rust_case_with_source(
         "[package]\nname = \"external-binding-harness\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[dependencies]\n{deps}\n[workspace]\n"
     )).expect("manifest");
     std::fs::write(harness.join("src/main.rs"), source).expect("harness");
-    let target = shared_target();
-    let compiled = run_cargo(&harness);
+    let binary = root.join("external-binding-harness");
+    let compiled = run_cargo(&harness, Some(("external-binding-harness", &binary)));
     std::fs::write(root.join("compile.stderr"), &compiled.stderr).expect("retain compile output");
     assert!(
         compiled.status.success(),
@@ -360,7 +378,7 @@ fn rust_case_with_source(
         .expect("command route");
     for mode in ["direct", "http"] {
         for case in cases {
-            let output = Command::new(target.join("debug/external-binding-harness"))
+            let output = Command::new(&binary)
                 .args([mode, case, route.method.as_str(), &route.path])
                 .output()
                 .expect("harness runs");
@@ -768,7 +786,7 @@ fn collision_alias_and_input_local_contracts_compile_in_both_targets() {
         let directory = root.join(label).join("generated");
         write(&generated, &directory);
         let built = if target == Target::Rust {
-            run_cargo(&directory)
+            run_cargo(&directory, None)
         } else {
             go_build(&directory, &["./..."])
         };
@@ -812,7 +830,7 @@ fn no_use_and_owed_only_models_compile_without_an_external_port() {
             let directory = root.join(format!("{label}-{suffix}"));
             write(&generated, &directory);
             let built = if target == Target::Rust {
-                run_cargo(&directory)
+                run_cargo(&directory, None)
             } else {
                 go_build(&directory, &["./..."])
             };
@@ -838,7 +856,7 @@ fn legacy_names_only_contexts_require_explicit_migration() {
     std::fs::create_dir_all(harness.join("src")).expect("mkdir");
     std::fs::write(harness.join("Cargo.toml"), "[package]\nname=\"legacy-context\"\nversion=\"0.0.0\"\nedition=\"2021\"\n[dependencies]\nrenewal={path=\"../renewal\"}\n[workspace]\n").expect("manifest");
     std::fs::write(harness.join("src/main.rs"), "pub struct Old;\nimpl renewal::behaviour::Context for Old {\nfn external(&mut self, _: &'static str, _: &'static str) -> bool { false }\n}\nfn main() {}\n").expect("legacy harness");
-    let built = run_cargo(&harness);
+    let built = run_cargo(&harness, None);
     std::fs::write(root.join("legacy-rust.stderr"), &built.stderr)
         .expect("retain expected failure");
     let stderr = String::from_utf8_lossy(&built.stderr);
@@ -1005,8 +1023,11 @@ fn run_collision_harness(directory: &Path, target: Target, layout: OutputLayout)
         };
         std::fs::write(harness.join("Cargo.toml"), format!("[package]\nname=\"collision-harness\"\nversion=\"0.0.0\"\nedition=\"2021\"\n[dependencies]\n{dependency}\n[workspace]\n")).expect("manifest");
         std::fs::write(harness.join("src/main.rs"), source).expect("harness");
-        let build = shared_target();
-        (run_cargo(&harness), build.join("debug/collision-harness"))
+        let binary = harness.join("collision-harness-binary");
+        (
+            run_cargo(&harness, Some(("collision-harness", &binary))),
+            binary,
+        )
     } else {
         std::fs::write(harness.join("go.mod"), "module collisionharness\n\ngo 1.21\nrequire example.invalid/renewal v0.0.0\nreplace example.invalid/renewal => ../generated\n").expect("manifest");
         std::fs::write(harness.join("main.go"), COLLISION_GO).expect("harness");
