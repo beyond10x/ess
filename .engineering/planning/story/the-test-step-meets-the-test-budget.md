@@ -36,7 +36,7 @@ scope:
   path: crates/generate/ess-synth/tests/generated_view_queries.rs
 - confidence: cited
   path: crates/verify/ess-conformance/tests
-revision: 30
+revision: 31
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-21T21:10:59Z", actor: "human:timo", revision: 5}
 - {from: "proposed", to: "active", at: "2026-11-21T21:11:00Z", actor: "human:timo", revision: 6}
@@ -506,6 +506,10 @@ Three more budget defects, reported by the release sessions; the logs are not in
 - Seven `output_ownership` tests of `ess-cli` (process-cut and io-failure cases, no synthesis in them) were killed at 60 s on the development host, and one ran 103 s without the kill when run alone (2026-11-29 06:12 CET, hotfix 0.99.19 gate, a loaded host); the change under gate did not touch `ess-cli`. The binary needs its own measurement apart from load before a ceiling is set.
 
 Acceptance, added: every test above runs in 60 s or less on a loaded development host, or leaves the test step for the `slow` lane with its reason named; the runtime-agreement tests build their expensive product once (a committed file with a digest, or a fixture built once per run), and the `output_ownership` tests state what each waits for.
+
+`explore_concurrent` of `ess-cli`, per-test limits above the bound (reported 2026-11-29, one more budget defect): four tests of that binary carry per-test limits of 195 s and 223 s in the runner configuration, and they pass alone in 131 s. Each is over the 60 s bound by 2 times or more, and the limits are a raised timeout, which `AGENTS.md` (§ "Tests stay fast") says is not a fix. The measured time alone, with no load, is the cause to find: a product built or synthesized inside each of the four tests, or one process per test, against the shared fixture the rule asks for.
+
+Acceptance, added: the four tests run in 60 s or less each, with the override entries for them removed from the runner configuration, or they leave the test step for the `slow` lane with their reason named; the tests of the binary read one product built once per run (a committed file with a digest, or a fixture built once), and their cost before and after is recorded here.
 
 ## Delivery
 
