@@ -6,10 +6,20 @@
 //! `fixtures/adversary-244b-base-digests.tsv` was written by this same file run with
 //! `ADV244B_WRITE=<path>` in an export of `3b1684d1a` (`git archive`), built in its own target
 //! directory.
+//!
+//! The models are compared in eight slow-lane slices dealt round by walk position, and the one
+//! model whose synthesis alone takes about a minute (`UNAFFORDABLE`) in the test of every model,
+//! which also checks that every pinned model is still found. A slice reads the synthesis of each
+//! file as written from the synthesized corpus (`tests/support_corpus`, written once per run by
+//! `task synthesized-corpus`), and of a relabelled file that compiles to the same IR too; it
+//! synthesizes the rest itself.
 
 // Style lints only, so the probe stays byte for byte what wrote the base digests.
 #![allow(clippy::needless_pass_by_value, clippy::format_collect)]
 
+mod support_corpus;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -57,7 +67,17 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn line(documents: Vec<(Source, RawSpecFile)>, sources: &SourceMap) -> String {
+/// The suite and refusal digests of a synthesis, as [`line`] writes them.
+type Made = (String, String);
+
+/// The digests of one model: its IR, its suite and refusals, and its mutants. `known` answers the
+/// suite and refusal digests of a synthesis already made of the IR whose canonical JSON it is
+/// given, or `None`, and then the model is synthesized here.
+fn line(
+    documents: Vec<(Source, RawSpecFile)>,
+    sources: &SourceMap,
+    known: &dyn Fn(&str) -> Option<Made>,
+) -> String {
     let spec = match Specification::assemble(documents.clone()) {
         Ok(spec) => spec,
         Err(errors) => return format!("ASSEMBLE {}", digest(&errors.to_string())),
@@ -66,39 +86,107 @@ fn line(documents: Vec<(Source, RawSpecFile)>, sources: &SourceMap) -> String {
         Ok(ir) => ir,
         Err(error) => return format!("COMPILE {}", digest(&format!("{error:?}"))),
     };
-    let synthesis = ess_conformance::synthesize::synthesize(&ir);
-    let refusals: Vec<String> = synthesis.refusals.iter().map(ToString::to_string).collect();
-    let suite = synthesis
-        .suite
-        .to_canonical_json()
-        .unwrap_or_else(|error| format!("SUITE-ERROR {error:?}"));
+    let canonical = ir.to_canonical_json();
+    let (suite, refusals) = known(&canonical).unwrap_or_else(|| {
+        let synthesis = ess_conformance::synthesize::synthesize(&ir);
+        let refusals: Vec<String> = synthesis.refusals.iter().map(ToString::to_string).collect();
+        let suite = synthesis
+            .suite
+            .to_canonical_json()
+            .unwrap_or_else(|error| format!("SUITE-ERROR {error:?}"));
+        (digest(&suite), digest(&refusals.join("\n")))
+    });
     let mutants: Vec<String> = mutate::mutants(&documents, MutantClass::ALL)
         .iter()
         .map(|mutant| format!("{}\t{}", mutant.id, mutant.change))
         .collect();
     format!(
-        "ir={} suite={} refusals={} mutants={}",
-        digest(&ir.to_canonical_json()),
-        digest(&suite),
-        digest(&refusals.join("\n")),
+        "ir={} suite={suite} refusals={refusals} mutants={}",
+        digest(&canonical),
         digest(&mutants.join("\n"))
     )
 }
 
-fn single(label: &str, text: &str) -> String {
-    match RawSpecFile::parse(text) {
-        Ok(raw) => {
-            let mut sources = SourceMap::new();
-            sources.insert(label.to_owned(), text.to_owned());
-            line(vec![(Source::new(label.to_owned()), raw)], &sources)
-        }
-        Err(error) => format!("PARSE {}", digest(&error.to_string())),
+/// The documents and sources of `text` read alone under `label`, or its parse error.
+fn alone(label: &str, text: &str) -> Result<(Vec<(Source, RawSpecFile)>, SourceMap), String> {
+    let raw = RawSpecFile::parse(text).map_err(|error| error.to_string())?;
+    let mut sources = SourceMap::new();
+    sources.insert(label.to_owned(), text.to_owned());
+    Ok((vec![(Source::new(label.to_owned()), raw)], sources))
+}
+
+/// The digests of `text` read alone under `label`; `known` as for [`line`].
+fn single(label: &str, text: &str, known: &dyn Fn(&str) -> Option<Made>) -> String {
+    match alone(label, text) {
+        Ok((documents, sources)) => line(documents, &sources, known),
+        Err(error) => format!("PARSE {}", digest(&error)),
     }
 }
 
-/// Every model this tree holds: each ESS source file alone, as written and relabelled `ess/22`,
-/// and each `examples/<name>` directory as one system.
-fn digests(root: &Path) -> Vec<(String, String)> {
+/// The suite and refusal digests of a synthesized corpus entry (`tests/support_corpus`), in the
+/// form [`line`] writes them: the suite digest is the first ten bytes of the SHA-256 the entry's
+/// line holds, and the refusals are the entry's, each as it prints. `None` for a model the corpus
+/// did not synthesize.
+fn made_by_corpus(entry: &support_corpus::Entry) -> Option<Made> {
+    if entry.stage != "SYNTHESIZED" {
+        return None;
+    }
+    let field = entry
+        .line
+        .split('\t')
+        .find_map(|field| field.strip_prefix("suite="))
+        .expect("a synthesized entry's line holds its suite");
+    let (_, whole) = field.split_once(' ').expect("a count, then a digest");
+    let (hex, length) = whole.split_once(':').expect("a digest, then a length");
+    let refusals: Vec<&str> = entry
+        .refusals
+        .iter()
+        .map(|refusal| refusal.text.as_str())
+        .collect();
+    Some((
+        format!("{}:{length}", &hex[..20]),
+        digest(&refusals.join("\n")),
+    ))
+}
+
+/// What the digests of one model are made from.
+enum Work {
+    /// One ESS source file alone: the label it is read under, its text, and for a file relabelled
+    /// `ess/22` its text as written.
+    Single(String, String, Option<String>),
+    /// One `examples/<name>` directory as one system: its documents and sources, or the parse
+    /// error of one of its files.
+    System(Vec<(Source, RawSpecFile)>, SourceMap, Option<String>),
+}
+
+/// The digests of one model. The synthesized corpus holds the synthesis of every file as written
+/// (`corpus`, by label), so a file as written is not synthesized again, nor a relabelled file that
+/// compiles to the same IR as written: synthesis reads nothing but the IR.
+fn value(work: Work, corpus: &BTreeMap<String, support_corpus::Entry>) -> String {
+    match work {
+        Work::Single(label, text, written) => {
+            let known = corpus.get(&label).and_then(made_by_corpus);
+            // A relabelled file: the IR of the file as written, where it compiles.
+            let as_written = written.map(|written| {
+                let (documents, sources) = alone(&label, &written).ok()?;
+                let spec = Specification::assemble(documents).ok()?;
+                Some(compile(&spec, &sources).ok()?.to_canonical_json())
+            });
+            let reuse = |ir: &str| match &as_written {
+                None => known.clone(),
+                Some(Some(written)) if written == ir => known.clone(),
+                Some(_) => None,
+            };
+            single(&label, &text, &reuse)
+        }
+        Work::System(_, _, Some(error)) => format!("PARSE {}", digest(&error)),
+        Work::System(documents, sources, None) => line(documents, &sources, &|_| None),
+    }
+}
+
+/// Every model this tree holds, by label, unmade: each ESS source file alone, as written and
+/// relabelled `ess/22`, and each `examples/<name>` directory as one system.
+fn models(root: &Path) -> Vec<(String, Work)> {
     let mut files = Vec::new();
     walk(root, &mut files);
     files.sort();
@@ -111,7 +199,6 @@ fn digests(root: &Path) -> Vec<(String, String)> {
             continue;
         }
         let label = path.strip_prefix(root).unwrap().display().to_string();
-        found.push((label.clone(), single(&label, &text)));
         let relabelled: String = text
             .lines()
             .map(|line| {
@@ -123,8 +210,13 @@ fn digests(root: &Path) -> Vec<(String, String)> {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        if relabelled.trim_end() != text.trim_end() {
-            found.push((format!("{label}@ess22"), single(&label, &relabelled)));
+        let differs = relabelled.trim_end() != text.trim_end();
+        found.push((label.clone(), Work::Single(label.clone(), text.clone(), None)));
+        if differs {
+            found.push((
+                format!("{label}@ess22"),
+                Work::Single(label, relabelled, Some(text)),
+            ));
         }
     }
     let examples = root.join("examples");
@@ -159,14 +251,50 @@ fn digests(root: &Path) -> Vec<(String, String)> {
                 continue;
             }
             let name = dir.strip_prefix(root).unwrap().display().to_string();
-            let value = match parse_error {
-                Some(error) => format!("PARSE {}", digest(&error)),
-                None => line(documents, &sources),
-            };
-            found.push((format!("examples-dir:{name}"), value));
+            found.push((
+                format!("examples-dir:{name}"),
+                Work::System(documents, sources, parse_error),
+            ));
         }
     }
     found
+}
+
+/// The digests of every model of [`models`] that `keep` takes, by label, in walk order. With
+/// `corpus`, the synthesis of each file as written is read from the synthesized corpus
+/// (`ESS_SYNTHESIZED_CORPUS`, or made here where it is unset), not made again.
+fn digests(
+    root: &Path,
+    keep: &dyn Fn(usize, &str) -> bool,
+    corpus: bool,
+) -> Vec<(String, String)> {
+    let kept: Vec<(String, Work)> = models(root)
+        .into_iter()
+        .enumerate()
+        .filter(|(at, (label, _))| keep(*at, label))
+        .map(|(_, model)| model)
+        .collect();
+    let written: BTreeSet<&str> = kept
+        .iter()
+        .filter_map(|(_, work)| match work {
+            Work::Single(label, _, _) => Some(label.as_str()),
+            Work::System(..) => None,
+        })
+        .collect();
+    let corpus: BTreeMap<String, support_corpus::Entry> = if corpus {
+        support_corpus::entries(&|label| written.contains(label))
+            .into_iter()
+            .map(|entry| (entry.label.clone(), entry))
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
+    kept.into_iter()
+        .map(|(label, work)| {
+            let value = value(work, &corpus);
+            (label, value)
+        })
+        .collect()
 }
 
 const BASE: &str = include_str!("fixtures/adversary-244b-base-digests.tsv");
@@ -830,12 +958,49 @@ const INTENDED: &[(&str, &str)] = &[
     ),
 ];
 
-#[ignore = "slow lane: byte identity of every window-free model against a pinned base, over 180 s at load 83"]
+/// The models no slice below makes: synthesis of `conditional-measures-generated.yaml` alone takes
+/// 55 to 60 s in a debug build on the build node (2026-11-29, at one job as at sixteen), so the test
+/// of every model makes it, beside its checks of the whole table, and the slices make the rest.
+const UNAFFORDABLE: &[&str] = support_corpus::UNAFFORDABLE;
+
+/// How many slices the models other than [`UNAFFORDABLE`] are dealt into. The walk over every
+/// model took 132 to 180 s in one test, over the 60 s a test may take (the organization rule
+/// `Tests stay fast`), so each slice is a test of its own.
+const SLICES: usize = 8;
+
+/// Whether the model at walk position `at`, labelled `label`, is in slice `slice` (from 1): the
+/// models but [`UNAFFORDABLE`] dealt round by walk position, so a model added is taken by a slice
+/// without a list, and a file's relabelled twin, which costs the same, lands in the next slice.
+fn in_slice(slice: usize, at: usize, label: &str) -> bool {
+    !UNAFFORDABLE.contains(&label) && at % SLICES == slice - 1
+}
+
+/// Compares the pinned line of every model of `here` with its digests, admitting an intended move
+/// at its exact digests only; returns how many it compared.
+fn compare(here: &[(String, String)]) -> usize {
+    let mut moved = Vec::new();
+    let mut compared = 0usize;
+    for pinned in BASE.lines().filter(|line| !line.is_empty()) {
+        let (label, base) = pinned.split_once('\t').expect("label, then digests");
+        let Some((_, value)) = here.iter().find(|(name, _)| name == label) else {
+            continue;
+        };
+        compared += 1;
+        if value != base && !INTENDED.contains(&(label, value.as_str())) {
+            moved.push(format!("{label}\n  base {base}\n  here {value}"));
+        }
+    }
+    assert_eq!(moved, Vec::<String>::new(), "bytes moved against 3b1684d1a");
+    compared
+}
+
+/// Every pinned model is still found, every intended move names a pinned model, and the models no
+/// slice makes keep their bytes; a slice below compares each other model.
+#[ignore = "slow lane: synthesizes conditional-measures-generated, 55 to 60 s in a debug build"]
 #[test]
 fn adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a() {
-    let here = digests(&root());
     if let Ok(path) = std::env::var("ADV244B_WRITE") {
-        let text: String = here
+        let text: String = digests(&root(), &|_, _| true, false)
             .iter()
             .map(|(label, value)| format!("{label}\t{value}\n"))
             .collect();
@@ -849,32 +1014,108 @@ fn adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a() {
             "intended move {label} names no pinned model"
         );
     }
-    let mut moved = Vec::new();
-    let mut compared = 0usize;
+    let labels: Vec<String> = models(&root())
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect();
+    let mut gone = Vec::new();
+    let mut pinned = 0usize;
     let mut compiled = 0usize;
-    for pinned in BASE.lines().filter(|line| !line.is_empty()) {
-        let (label, base) = pinned.split_once('\t').expect("label, then digests");
-        compared += 1;
+    for line in BASE.lines().filter(|line| !line.is_empty()) {
+        let (label, base) = line.split_once('\t').expect("label, then digests");
+        pinned += 1;
         if base.starts_with("ir=") {
             compiled += 1;
         }
-        match here.iter().find(|(name, _)| name == label) {
-            Some((_, value)) if value == base => {}
-            Some((_, value)) if INTENDED.contains(&(label, value.as_str())) => {}
-            Some((_, value)) => moved.push(format!("{label}\n  base {base}\n  here {value}")),
-            None => moved.push(format!("{label}: no longer found")),
+        if !labels.iter().any(|name| name == label) {
+            gone.push(format!("{label}: no longer found"));
         }
     }
-    let new: Vec<&String> = here
+    let new: Vec<&String> = labels
         .iter()
-        .map(|(label, _)| label)
         .filter(|label| {
             !BASE
                 .lines()
                 .any(|line| line.split('\t').next() == Some(label.as_str()))
         })
         .collect();
-    eprintln!("compared {compared} (compiled {compiled}); only here: {new:?}");
-    assert!(compared > 200, "{compared}");
-    assert_eq!(moved, Vec::<String>::new(), "bytes moved against 3b1684d1a");
+    eprintln!("pinned {pinned} (compiled {compiled}); only here: {new:?}");
+    assert!(pinned > 200, "{pinned}");
+    assert_eq!(gone, Vec::<String>::new(), "bytes moved against 3b1684d1a");
+    let here = digests(&root(), &|_, label| UNAFFORDABLE.contains(&label), false);
+    assert_eq!(here.len(), UNAFFORDABLE.len(), "every unaffordable model is found");
+    assert_eq!(compare(&here), UNAFFORDABLE.len(), "every unaffordable model is pinned");
+}
+
+/// The models of slice `slice` keep their bytes against the pinned base.
+fn slice(slice: usize) {
+    let here = digests(&root(), &|at, label| in_slice(slice, at, label), true);
+    let compared = compare(&here);
+    eprintln!("slice {slice}: {} models, {compared} pinned", here.len());
+    assert!(compared > 0, "slice {slice} compares no pinned model");
+}
+
+/// The slices and the test of every model take each model exactly once.
+#[test]
+fn adversary_244b_the_slices_take_every_model_once() {
+    let labels: Vec<String> = models(&root())
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect();
+    for (at, label) in labels.iter().enumerate() {
+        let takers = (1..=SLICES)
+            .filter(|slice| in_slice(*slice, at, label))
+            .count()
+            + usize::from(UNAFFORDABLE.contains(&label.as_str()));
+        assert_eq!(takers, 1, "{label} is taken {takers} times");
+    }
+    assert!(labels.len() > 200, "{}", labels.len());
+}
+
+#[ignore = "slow lane: an eighth of the window-free models against a pinned base"]
+#[test]
+fn adversary_244b_window_free_models_keep_their_bytes_slice_1() {
+    slice(1);
+}
+
+#[ignore = "slow lane: an eighth of the window-free models against a pinned base"]
+#[test]
+fn adversary_244b_window_free_models_keep_their_bytes_slice_2() {
+    slice(2);
+}
+
+#[ignore = "slow lane: an eighth of the window-free models against a pinned base"]
+#[test]
+fn adversary_244b_window_free_models_keep_their_bytes_slice_3() {
+    slice(3);
+}
+
+#[ignore = "slow lane: an eighth of the window-free models against a pinned base"]
+#[test]
+fn adversary_244b_window_free_models_keep_their_bytes_slice_4() {
+    slice(4);
+}
+
+#[ignore = "slow lane: an eighth of the window-free models against a pinned base"]
+#[test]
+fn adversary_244b_window_free_models_keep_their_bytes_slice_5() {
+    slice(5);
+}
+
+#[ignore = "slow lane: an eighth of the window-free models against a pinned base"]
+#[test]
+fn adversary_244b_window_free_models_keep_their_bytes_slice_6() {
+    slice(6);
+}
+
+#[ignore = "slow lane: an eighth of the window-free models against a pinned base"]
+#[test]
+fn adversary_244b_window_free_models_keep_their_bytes_slice_7() {
+    slice(7);
+}
+
+#[ignore = "slow lane: an eighth of the window-free models against a pinned base"]
+#[test]
+fn adversary_244b_window_free_models_keep_their_bytes_slice_8() {
+    slice(8);
 }

@@ -6,7 +6,7 @@
 firefox = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = "binary_id(ess-cli::coverage_browser) | binary_id(ess-cli::coverage_writer_adversary_pass1) | binary_id(ess-cli::coverage_writer_adversary_pass2) | binary_id(ess-cli::browser_startup_slow_serve_boundary) | binary_id(ess-cli::browser_startup_refusal_boundary) | binary_id(ess-cli::replay_fidelity_browser) | binary_id(ess-cli::one_time_browser) | binary_id(ess-cli::browser_product_adversary) | binary_id(ess-cli::browser_response_conformance) | binary_id(ess-cli::captured_identities_browser)"
+filter = "binary_id(ess-cli::coverage_browser) | binary_id(ess-cli::coverage_writer_adversary_pass1) | binary_id(ess-cli::coverage_writer_adversary_pass2) | binary_id(ess-cli::browser_startup_slow_serve_boundary) | binary_id(ess-cli::browser_startup_refusal_boundary) | binary_id(ess-cli::replay_fidelity_browser) | binary_id(ess-cli::one_time_browser) | binary_id(ess-cli::browser_product_adversary) | binary_id(ess-cli::browser_response_conformance) | binary_id(ess-cli::captured_identities_browser) | binary_id(ess-conformance::adversary_w3_389_s2_pass1)"
 test-group = "firefox"
 threads-required = "num-test-threads"
 
@@ -29,11 +29,6 @@ final-status-level = "slow"
 
 [profile.ci.junit]
 path = "junit.xml"
-
-# 74.953 s on CI, run 45800459549 (over 60 s in 1 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_w3_389_s2_pass1) & test(=adversary_player_and_rust_agree_a_1025_source_manifest_is_a_resource_limit)"
-slow-timeout = { period = "90s", terminate-after = 1 }
 
 # 94.565 s on CI, run 45955734414 (over 60 s in 14 of 14 runs); lowered on 2026-11-29: Go's cache
 # warmed before the step, each runner package built once; 40-46 s on a 4-thread node run of every
@@ -94,17 +89,15 @@ final-status-level = "slow"
 [profile.slow.junit]
 path = "junit.xml"
 
-# 179.742 s on CI, run 45901071526 (over 60 s in 12 of 12 runs)
+# 179.742 s on CI, run 45901071526 (over 60 s in 12 of 12 runs); lowered on 2026-11-29: the other
+# models are compared in eight slices reading the synthesized corpus, and this test synthesizes only
+# conditional-measures-generated, 45 % of the walk on the build node (52.6 to 83.0 s there), so
+# 1.2 times 45 % of its CI time
 [[profile.slow.overrides]]
 filter = "binary_id(ess-conformance::adversary_244b_window_free_bytes) & test(=adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a)"
-slow-timeout = { period = "216s", terminate-after = 1 }
+slow-timeout = { period = "98s", terminate-after = 1 }
 
 # 82.384 s on CI, run 45970627096 (over 60 s in 5 of 12 runs)
 [[profile.slow.overrides]]
 filter = "binary_id(ess-conformance::adversary_u22_pass1) & test(=a_refusal_the_step_bound_cut_short_names_the_bound)"
 slow-timeout = { period = "99s", terminate-after = 1 }
-
-# 159.464 s on CI, run 45970627096 (over 60 s in 12 of 12 runs)
-[[profile.slow.overrides]]
-filter = "binary_id(ess-conformance::synthesis_suite_bytes_table) & test(=every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs)"
-slow-timeout = { period = "192s", terminate-after = 1 }
