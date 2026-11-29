@@ -310,11 +310,12 @@ binaries `task schema-contract-native-crates` builds once per serde_json number 
 `ESS_SCHEMA_CONTRACT_NATIVE_CRATES`, one directory per digest of a generated crate's sources,
 which the test binaries write; a change to the generator, a fixture or a case of those tests needs
 it run again, and a test names the task when its crate is missing.
-`ess-conformance`'s WebAssembly tests (the `*wasm*` tests of `adversary_287_pass1` and
-`aggregate_group_selection`) drive the modules `task conformance-wasm-hosts` builds once, through
-`ESS_CONFORMANCE_WASM_HOSTS`, one file per digest of a host crate's sources, `Cargo.lock` and the
-sources of the workspace crates it builds against, which the test binaries write. A change to any
-of them needs the task run again, and a test names the task when its module is missing.
+The WebAssembly tests (the `*wasm*` tests of `ess-conformance`'s `adversary_287_pass1` and
+`aggregate_group_selection`, and `ess-synth`'s `nested_response_wasm` and `one_time_wasm`) drive
+the modules `task conformance-wasm-hosts` builds once, through `ESS_CONFORMANCE_WASM_HOSTS`, one
+file per digest of a host crate's sources, `Cargo.lock` and the sources of the workspace crates it
+builds against, which the test binaries write. A change to any of them needs the task run again,
+and a test names the task when its module is missing.
 `ess-cli`'s `generate_ui_tui` reads the desk crate `task ui-tui-desk` builds once, through
 `ESS_UI_TUI_DESK`. The slow-lane walks of `ess-conformance` that read every repository model's
 synthesis read the corpus `task synthesized-corpus` writes once into `target/synthesized-corpus`

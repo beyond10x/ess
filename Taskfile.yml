@@ -667,11 +667,13 @@ tasks:
   # the compiler's output, which its tests print.
   conformance-wasm-hosts:
     desc: >-
-      Build the WebAssembly hosts ess-conformance's wasm tests drive, under CONFORMANCE_WASM_HOSTS
-      (no test builds with cargo, no_test_builds.rs).
+      Build the WebAssembly hosts the wasm tests of ess-conformance and ess-synth drive, under
+      CONFORMANCE_WASM_HOSTS (no test builds with cargo, no_test_builds.rs).
     vars:
       WORK: target/conformance-wasm-hosts
-      TESTS: --test adversary_287_pass1 --test aggregate_group_selection
+      TESTS: >-
+        --test adversary_287_pass1 --test aggregate_group_selection --test nested_response_wasm
+        --test one_time_wasm
     env:
       ESS_CONFORMANCE_WASM_SOURCES: '{{.ROOT_DIR}}/{{.WORK}}/sources'
     cmds:

@@ -1,7 +1,7 @@
-//! A WebAssembly host a test of this package drives, built once, before the tests, by `task
-//! conformance-wasm-hosts` (the organization rule `Tests stay fast`; `no_test_builds.rs`). No test
-//! builds one: each build compiled `ess-conformance` and its dependencies for
-//! `wasm32-unknown-unknown`, which held each of these tests for minutes.
+//! A WebAssembly host a test of this package or of `ess-synth` drives, built once, before the
+//! tests, by `task conformance-wasm-hosts` (the organization rule `Tests stay fast`;
+//! `no_test_builds.rs`). No test builds one: each build compiled `ess-conformance` and its
+//! dependencies for `wasm32-unknown-unknown`, which held each of these tests for minutes.
 //!
 //! A test binary's ignored test `write_the_wasm_host_source` writes the crate under
 //! `ESS_CONFORMANCE_WASM_SOURCES/<digest>/`. The task builds every crate written there and puts
@@ -90,15 +90,17 @@ pub struct WasmHost {
 }
 
 impl WasmHost {
-    /// The `cdylib` crate `name` whose `src/lib.rs` is `source`, depending on this package and the
-    /// specification crates by path.
+    /// The `cdylib` crate `name` whose `src/lib.rs` is `source`, depending on `ess-conformance` and
+    /// the specification crates by path. The path is the same from every crate under
+    /// `crates/<area>/`, so a test of `ess-synth` names the same crate as one of this package.
     pub fn new(name: &'static str, source: &str) -> Self {
-        let conformance = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let conformance =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../verify/ess-conformance");
         let mut manifest = format!(
             "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n[lib]\ncrate-type = [\"cdylib\"]\n[dependencies]\nserde_json = {{version = \"1\", features = [\"arbitrary_precision\"]}}\n"
         );
         for (dependency, path) in [
-            ("ess-conformance", conformance.to_owned()),
+            ("ess-conformance", conformance.clone()),
             (
                 "ess-primitives",
                 conformance.join("../../specify/ess-primitives"),
@@ -126,6 +128,16 @@ impl WasmHost {
                 ),
             ]),
         }
+    }
+
+    /// The same crate with one more line under `[dependencies]`, resolved against the workspace's
+    /// `Cargo.lock` like the others.
+    #[must_use]
+    pub fn with_dependency(mut self, line: &str) -> Self {
+        let manifest = self.files.get_mut("Cargo.toml").unwrap();
+        manifest.push_str(line);
+        manifest.push('\n');
+        self
     }
 
     /// The SHA-256 of every file, path and bytes, as lowercase hex: the name the module goes under.
