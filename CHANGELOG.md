@@ -6,6 +6,17 @@
 
 - `ess verify conform synthesize` answers a creator search the row-set count search asked before under the same arguments from memory, and stops trying count vectors that give rows to a selector another refusal of the branch needs empty once one has failed: a command with several row-set refusals whose filters test that a related row does not exist took time that grew with each such refusal (twice as long per refusal), and every suite keeps its bytes.
 
+## [0.99.22] — 2026-11-29
+
+### Fixed
+
+- `ess verify conform synthesize` arranges a branch over the stored fields of a row whose creating command reads a related row and compares it with two or more of its input fields (`when_related: {via: input.grant_id, predicate: {any: [kind != input.kind, scope != input.scope]}}`). Every input chosen toward the branch was sent against a related row arranged for the plain witness, which held other values, and was dropped, so only the plain row was offered: a refusal when a stored field is defined and differs from the input (`when_subject: {predicate: {all: [defined(ref_id), ref_id != input.ref_id]}}`) behind a refusal over another stored field was refused with `ESS-SYNTH-003`, "no candidate … satisfies … over the rows 1 bounded arrangements left". The related row is searched toward the values the chosen input holds, as a creation the existence family sends was.
+- `ess verify conform synthesize` sends the further row an accepting branch is witnessed on, where the command also reads a related row through an Optional input (`when_related: {via: input.delegation, exists: false}`), with that reference left out. It was sent naming a row no step created, so a target answered the `exists: false` branch and failed a scenario that expects the accepting one. Where the reference is required, no further row is sent.
+
+A pinned suite of a model with such a command gains those scenarios when it is synthesized anew; every other suite keeps its bytes.
+
+Language: 0 general, 0 one-to-one, 0 part (general share 0%; cumulative 17%).
+
 ## [0.99.21] — 2026-11-29
 
 ### Fixed
