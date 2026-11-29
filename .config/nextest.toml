@@ -35,57 +35,6 @@ path = "junit.xml"
 filter = "binary_id(ess-conformance::adversary_w3_389_s2_pass1) & test(=adversary_player_and_rust_agree_a_1025_source_manifest_is_a_resource_limit)"
 slow-timeout = { period = "90s", terminate-after = 1 }
 
-# 94.565 s on CI, run 45955734414 (over 60 s in 14 of 14 runs); lowered on 2026-11-29: Go's cache
-# warmed before the step, each runner package built once; 40-46 s on a 4-thread node run of every
-# test of its binary at once
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::adversary_related_guard_behaviour_pass1) & test(=adv319_generated_go_answers_every_sequence_as_the_interpreter)"
-slow-timeout = { period = "90s", terminate-after = 1 }
-
-# 60.167 s on CI, run 45819511304 (over 60 s in 1 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::adversary_related_guard_behaviour_pass1) & test(=adv319_generated_rust_answers_every_sequence_as_the_interpreter)"
-slow-timeout = { period = "73s", terminate-after = 1 }
-
-# 69.791 s on CI, run 45901071526 (over 60 s in 5 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::emit_swap_served) & test(=a_typescript_runner_that_discards_event_expectations_fails_the_audit)"
-slow-timeout = { period = "84s", terminate-after = 1 }
-
-# 180.826 s on CI, run 45879426222 (over 60 s in 14 of 14 runs); lowered on 2026-11-29: Go's cache
-# warmed before the step, each runner package built once; 40-46 s on a 4-thread node run of every
-# test of its binary at once
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::emit_swap_served) & test(=the_generated_runners_kill_every_swap_against_each_generated_service_as_the_native_one_does)"
-slow-timeout = { period = "90s", terminate-after = 1 }
-
-# 231.575 s on CI, run 45996485809 (over 60 s in 14 of 14 runs); lowered on 2026-11-29: one cold
-# Rust build per test since (one per layout and model before), and Go's cache warmed before the step
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::external_request_binding) & test(=no_use_and_owed_only_models_compile_without_an_external_port)"
-slow-timeout = { period = "72s", terminate-after = 1 }
-
-# 292.986 s on CI, run 45879426222 (over 60 s in 14 of 14 runs); lowered on 2026-11-29: one cold
-# Rust build per test since (one per layout and model before), and Go's cache warmed before the step
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::external_request_binding) & test(=served_code_alias_preserves_direct_and_http_request_binding)"
-slow-timeout = { period = "72s", terminate-after = 1 }
-
-# 286.783 s on CI, run 45819511304 (over 60 s in 14 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::nested_response_wasm) & test(=actual_wasm_observes_independent_response_event_and_generated_sibling)"
-slow-timeout = { period = "345s", terminate-after = 1 }
-
-# 283.220 s on CI, run 45819511304 (over 60 s in 14 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::one_time_wasm) & test(=shared_disclosure_controls_execute_inside_wasm_through_browser_bridge)"
-slow-timeout = { period = "340s", terminate-after = 1 }
-
-# 52.196 s on CI at most, under 60 s in all 14 runs; held at 1.2 times it, at most 72 s
-[[profile.ci.overrides]]
-filter = "binary_id(ess-synth::typed_text_operands) & test(=t200_the_generated_rust_system_applies_every_operand_and_each_fault_fails)"
-slow-timeout = { period = "63s", terminate-after = 1 }
-
 # The slow lane is held to the same 60 s, with its own exceptions from 12 runs of its job.
 [profile.slow]
 slow-timeout = { period = "60s", terminate-after = 1 }

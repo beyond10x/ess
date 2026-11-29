@@ -6890,22 +6890,37 @@ fn the_step_limit_kills_a_step_over_it_and_names_the_step_and_its_time() {
         "the failure does not name the step and its time: {stderr}"
     );
 
-    let (code, stdout, stderr, _) = run_test_step("5", &["sh", "-c", "exit 3"]);
+    let (code, stdout, stderr, elapsed) = run_test_step("5", &["sh", "-c", "exit 3"]);
     assert_eq!(
         code,
         Some(3),
         "a failing command's status is lost: {stderr}"
     );
-    assert!(
-        stdout.contains("test step demo ran 0 s of its 5 s"),
-        "{stdout}"
-    );
+    assert_reports_its_time(&stdout, elapsed);
 
-    let (code, stdout, _, _) = run_test_step("5", &["true"]);
+    let (code, stdout, _, elapsed) = run_test_step("5", &["true"]);
     assert_eq!(code, Some(0));
+    assert_reports_its_time(&stdout, elapsed);
+}
+
+/// The step prints `test step demo ran <n> s of its 5 s`, `<n>` the difference of two whole-second
+/// clock readings taken inside the measured run. A command of a few milliseconds that starts just
+/// before a second turns over reads 1 s, not 0 s (`ci_lanes`, 2026-11-29: 579 of 580 green on one
+/// run), so `<n>` is held to at most the whole seconds the run took, rounded up: never the limit,
+/// never a time the run did not take.
+fn assert_reports_its_time(stdout: &str, elapsed: f64) {
+    let took: u32 = stdout
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("test step demo ran ")?
+                .strip_suffix(" s of its 5 s")
+        })
+        .unwrap_or_else(|| panic!("the step does not name its time and limit: {stdout}"))
+        .parse()
+        .unwrap_or_else(|error| panic!("the step's time is not whole seconds ({error}): {stdout}"));
     assert!(
-        stdout.contains("test step demo ran 0 s of its 5 s"),
-        "{stdout}"
+        f64::from(took) <= elapsed.ceil(),
+        "the step reports {took} s for a run of {elapsed} s: {stdout}"
     );
 }
 
@@ -6992,15 +7007,6 @@ fn no_workflow_job_runs_tests_outside_a_task_unless_it_is_named_here() {
 /// be dropped or its seconds lowered.
 const CI_EXCEPTIONS: &str = "\
 ess-conformance::adversary_w3_389_s2_pass1 adversary_player_and_rust_agree_a_1025_source_manifest_is_a_resource_limit 90
-ess-synth::adversary_related_guard_behaviour_pass1 adv319_generated_go_answers_every_sequence_as_the_interpreter 90
-ess-synth::adversary_related_guard_behaviour_pass1 adv319_generated_rust_answers_every_sequence_as_the_interpreter 73
-ess-synth::emit_swap_served a_typescript_runner_that_discards_event_expectations_fails_the_audit 84
-ess-synth::emit_swap_served the_generated_runners_kill_every_swap_against_each_generated_service_as_the_native_one_does 90
-ess-synth::external_request_binding no_use_and_owed_only_models_compile_without_an_external_port 72
-ess-synth::external_request_binding served_code_alias_preserves_direct_and_http_request_binding 72
-ess-synth::nested_response_wasm actual_wasm_observes_independent_response_event_and_generated_sibling 345
-ess-synth::one_time_wasm shared_disclosure_controls_execute_inside_wasm_through_browser_bridge 340
-ess-synth::typed_text_operands t200_the_generated_rust_system_applies_every_operand_and_each_fault_fails 63
 ";
 
 /// The tests the nextest profile `slow` gives more than 60 s, in the form of [`CI_EXCEPTIONS`].
