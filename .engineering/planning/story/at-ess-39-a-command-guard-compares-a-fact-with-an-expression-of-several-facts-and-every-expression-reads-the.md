@@ -10,7 +10,7 @@ tags:
 relations:
 - serves: vision:O2
 - depends_on: story:the-specification-format-ess-38-is-open-as-the-newest-reads-and-compiles-every-specification-exactly-as-ess
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-24T03:51:58Z", actor: "human:timo", revision: 5}
 - {from: "proposed", to: "active", at: "2026-11-24T03:51:59Z", actor: "human:timo", revision: 6}
@@ -226,3 +226,5 @@ lists, `g14-keyed-list-compare`) only by sharing the guard positions; it does no
 Reported on 0.99.18 and 0.99.19 (a downstream's sweep, 2026-11-29): a guard that compares an input Timestamp with `now` plus a stored Integer field (`input.<stamp> != now + <seconds field>`) validates and means something else. The operand `now + <field>` is not read as an offset of the clock, because an offset takes its magnitude from a literal and a field name gives none, so it is kept as text; synthesis then sends that text as a Timestamp input. The same text is accepted under `==` and `!=` when it is any non-instant (`input.<stamp> != banana` validates). Cause: `Checker::text_literal` in `crates/specify/ess-domain/src/expression.rs` refused text that is no RFC 3339 instant only under an ordering operator, and `current_time_literal` answers false for `!=` with an unreadable `now …`.
 
 Delivered, as the refusal: a Timestamp compared by any operator with text that is no RFC 3339 instant is refused as `type_mismatch` (`ESS-COMMAND-002`); test `a_timestamp_equated_with_text_that_is_no_instant_is_refused_under_every_operator` in `crates/specify/ess-domain/tests/text_operand_misreads.rs`, red before; no committed model changed validity. Branch `fix/unmapped-sweep`, commit `36775bfe59`. The read of `now + <field>` is the construct this story designs (an expression of several facts) and is not built. Release: 0.99.20 was tagged on `19dc74ffc2` and never published (see the text-operator story: its own control model was red, the refusal was right); 0.99.21 carries the refusal, pull request 860, in preparation and not tagged when this was written (2026-11-29 12:48 CET).
+
+0.99.21 is released (2026-11-29 16:36 CET) and carries the refusal of a Timestamp compared with text that is no instant: https://github.com/beyond10x/ess/releases/tag/0.99.21, four archives and `SHA256SUMS`, authored by the organization bot (pull request 860). 0.99.20, which shipped it first, was tagged on `19dc74ffc2` and never published (see `story:a-text-operator-reads-a-binder-or-a-field-as-its-operand`); a release of that tag is owed, as a backfill run of `release.yml` after 0.99.23 is published, with a note that it is superseded by 0.99.21. Not done when this was written.

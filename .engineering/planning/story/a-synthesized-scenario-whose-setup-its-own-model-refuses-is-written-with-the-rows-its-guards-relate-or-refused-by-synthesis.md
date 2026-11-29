@@ -14,7 +14,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:a-guard-compares-a-link-field-with-an-input
 - informed_by: story:a-setup-runs-refusal-names-the-real-cause-where-its-branch-has-a-scenario-of-its-own
-revision: 16
+revision: 17
 ---
 ## Summary
 
@@ -141,6 +141,17 @@ N93: in 0.99.7, prepared on branch `hotfix/0.99.7` at `e4232da4eb`; not tagged w
 0.99.15 is approved and not yet tagged (2026-11-28 16:41 CET): branch `hotfix/0.99.15`, head `4ae5283079`, pull request 855 open; the operator session decided at 16:12 CET to tag that commit after 0.99.14 is published. One of its fixes belongs here: the scenarios lost since 0.99.4. The group 3 fix `39f1b33bc3` made `relink()` in `crates/verify/ess-conformance/src/synthesize/related_guard/stored.rs` refuse every rewrite of a creating act whose guards relate the row its input names to another input, also where a party guard over a row the caller opened (`party_a: {caller: party}`) is decided not to hold for a send from that party. `still_taken()` now evaluates each such branch over what the arranged row holds and the literals the act is sent, and the refusal stays wherever one holds or is undecided. Test `party_guards_of_a_relinked_row`, red on 0.99.14 (1 of 2), green; its shelf pair, which failed on 0.99.2, stays refused. On a public block library 1074 scenarios become 1081: the 7 lost at 0.99.4 are written again, every other scenario is byte-identical, and the library's root suite passes 1136 of 1136 against the interpreter. Not released when this was written.
 
 0.99.15 is tagged and was never published (2026-11-28): tag 0.99.15 on `4ae5283079`, pull request 855; its release gate failed, and 0.99.16 changes the refusal code it reused. 0.99.16 is tagged (2026-11-28 20:17 CET) on `d67f06f31a` and was never published: its release gate (run 46180319574) failed on two tests that pin the synthesis refusal catalogue. 0.99.17 is released (2026-11-29 02:21 CET), https://github.com/beyond10x/ess/releases/tag/0.99.17, five assets, authored by the organization bot, release run 46203395498; it carries every change of 0.99.15 and 0.99.16, the rewrite through a stored reference among them, and the two pins.
+
+0.99.21 is released (2026-11-29 16:36 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.21 with four archives and `SHA256SUMS`, authored by the organization bot (pull request 860; the publish succeeded on its second attempt). It carries the two fixes of "Reported again on 0.99.18 and 0.99.19" (the copied field under a related-row guard, and a related row's field compared with an input) that 0.99.20 shipped and never published: tag 0.99.20 is on `19dc74ffc2` (pull request 859), its release run was cancelled when a test of its own found a model of its own red (see `story:a-text-operator-reads-a-binder-or-a-field-as-its-operand`), and its pull request was closed in favour of 0.99.21.
+
+0.99.22 is released (2026-11-29 19:45 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.22 with four archives and `SHA256SUMS`, authored by the organization bot (publish run 46296278454); tag 0.99.22 is on `b3f9730520` (pull request 861, merged into `main` as `7d3c8e4f28`). Two fixes of this story's family:
+
+- a refusal that holds when a stored field of a row is defined and differs from an input, on a row whose creating command reads a related row and compares it with two or more of its input fields, is arranged and its scenario written (it was refused `ESS-SYNTH-003`, "no candidate of the 3 tried satisfies `<Entity>` stored ..., over the rows 3 bounded arrangements left", on 0.99.19 and on 0.99.21); the creation falls back to the guard-directed drive the related-row guard uses, as the existence branches do;
+- the further row an accepting branch is witnessed on is sent with an Optional input's reference left out where a command also reads a related row through that input (it was sent naming a row no step created, and a target answered the `exists: false` branch); where the reference is required, no further row is sent.
+
+The red test is a neutral model in `ess-conformance` (a subject row created with a stored field from its input, a second command that refuses first when the field is defined and differs from the input), extended with an Optional reference; both were red before. One downstream model went from 1,075 scenarios with 498 refusals to 1,076 with 497, every scenario passing the interpreted target. The first push of the tag's branch moved two committed suites through a refactor of the fix and the slow lane went red on the pull request; it was a regression of the refactor, fixed in code, and no table was re-pinned.
+
+A release of the tags 0.99.15, 0.99.16 and 0.99.20, which have none, is owed: backfill runs of `release.yml` one at a time after 0.99.23 is published, each release then carrying a note that it is superseded (0.99.20 by 0.99.21; 0.99.15 and 0.99.16 by 0.99.17, the next published). The check "every version tag has a release" is red on the tag runs of 0.99.18 and 0.99.21 until they exist. Not done when this was written.
 
 ## Left open
 

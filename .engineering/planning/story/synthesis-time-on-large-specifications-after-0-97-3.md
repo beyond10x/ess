@@ -49,7 +49,7 @@ scope:
   path: crates/verify/ess-conformance/tests/fixtures/synthesis-suite-bytes-table.tsv
 - confidence: inferred
   path: crates/verify/ess-conformance/tests/stored_rows_decided_once_work.rs
-revision: 32
+revision: 33
 ---
 ## Outcome
 
@@ -274,6 +274,8 @@ step, as `AGENTS.md` asks of a step that got slower.
 0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). It carries two rounds of synthesis speed-ups, and its CHANGELOG states that they keep every suite byte for byte; one measured downstream model went from 87-91 s to 61-62 s. Round 2 is pull request 856.
 
 0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.
+
+0.99.21 is released (2026-11-29 16:36 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.21 with four archives and `SHA256SUMS`, authored by the organization bot (pull request 860; the publish run succeeded on its second attempt). It carries the two fixes of "Round 2 of the memory and time fixes": a created row is kept inside a related-row search for every search open around it that the creation cannot meet, and each combination of the guard-directed witness search is decided on the search's base input. Every suite keeps its bytes. The story's acceptance is not met by it: see "A downstream's three subsets on 0.99.21".
 
 ## Reports of 2026-11-28 on 0.99.2
 

@@ -30,7 +30,7 @@ scope:
   path: crates/verify/ess-conformance/tests/fixtures/a-guard-over-a-minted-identity.yaml
 - confidence: cited
   path: crates/verify/ess-conformance/tests/fixtures/synthesis-suite-bytes-table.tsv
-revision: 16
+revision: 17
 ---
 ## Outcome
 
@@ -135,3 +135,5 @@ On two downstream suites, 0.99.14 against the 0.99.15 build: 526 scenarios with 
 0.99.19 is in preparation (2026-11-29 06:12 CET): branch `hotfix/0.99.19`, head `8ad1576dc1`, no tag and no pull request yet, the tag after 0.99.18 is published. It checks a step needing an `exists: false` or `existing_instance:` branch of a command guarded by a related row against the input refusals, in a document from `ess/27`, so a step sending a minted identity where an input refusal compares it with a caller attribute is refused as `ESS-SYNTH-026` like its siblings (test `minted_caller_before_an_absent_row`). The gate was green but for seven `output_ownership` tests of `ess-cli`, killed at 60 s on the development host; the change does not touch `ess-cli`.
 
 0.99.19 is released (2026-11-29 10:05 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.19 with four archives and `SHA256SUMS`, authored by the organization bot; tag 0.99.19 on `44c48178a9`, and pull request 858 (hotfix 0.99.19, four synthesis defects) merged as `606d0f6a06`. It carries this story's change: a step needing an `exists: false` or `existing_instance:` branch of a command guarded by a related row is checked against the input refusals in a document from `ess/27`, and a step sending a minted identity where an input refusal compares it with a caller attribute is refused as `ESS-SYNTH-026` (test `minted_caller_before_an_absent_row`). The line above that says it is in preparation states what was true before this one.
+
+A release of tag 0.99.15 and of tag 0.99.16, which have none, is owed (2026-11-29): a backfill run of `release.yml` for each, one at a time after 0.99.23 is published, and a note on each release that it is superseded by 0.99.17, the next published. Not done when this was written. This story's line above says why each was never published.
