@@ -13,7 +13,7 @@ relations:
 - serves: vision:O2
 - derived_from: story:the-test-step-meets-the-test-budget
 - informed_by: story:the-ess-synth-tests-nested-response-wasm-one-time-wasm-and-emit-swap-served-run-within-60-s-because-each-builds-its-wasm-host-or-served-service-once-per-run-not-inside-the-test
-revision: 1
+revision: 2
 ---
 ## Need
 
@@ -64,3 +64,13 @@ The Go harness and the Rust harness of `http_binding_rust` are built once per te
 - `crates/generate/ess-synth/tests/http_binding_rust*` and its harness helpers
 - `.config/nextest.toml`
 - `Taskfile.yml`, if a setup task is added
+
+## Built on the integration branch (2026-11-28)
+
+Built for `http_binding_rust` and for the `schema-contract` native adapter crates on the branch `integration/2026-11-28-2` (pull request 852, open and not merged when this was written):
+
+- `980288255a` (2026-11-28): each `go::` test of `http_binding_rust` built a Rust and a Go server inside the test, 66-109 s per test on CI, held by 64 overrides of the `ci` profile; pull requests 848 and 849 had such tests killed at 77-84 s. `task http-binding-servers` now builds each of 39 servers (18 Rust, 18 Go, 3 vetted Go modules) once, under the SHA-256 of its sources; a test synthesizes its sources again and runs the program built from exactly those bytes, and a missing one fails naming the task.
+- `d6ecdddacd` (2026-11-28): eleven tests in seven `schema-contract` binaries ran `cargo test` on a generated adapter crate inside the test, mostly twice (without and with `serde_json/arbitrary_precision`); the package's test step took 131 s on the build node, and two tests were killed at 60 s and 72 s on CI (pull request 848). `task schema-contract-native-crates` builds each of 13 crates once per number mode, keyed by the SHA-256 of its sources.
+- `c87367f490` (2026-11-28): the shards restore the execute bit of those prebuilt executables, which the artifact upload drops (eight of twenty shards failed with "Permission denied" in run 46127150288 before it); `ci_lanes.rs` holds the step.
+
+The `schema-contract` crates are the same shape as this story's harnesses and are carried here rather than in a second story. The story is delivered when pull request 852 merges.

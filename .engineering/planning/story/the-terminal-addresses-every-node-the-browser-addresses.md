@@ -26,7 +26,7 @@ scope:
   path: crates/ui/ess-ui-tui/src/view.rs
 - confidence: inferred
   path: website/docs/reference/ess-ui-test.md
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:48:16Z", actor: "human:timo", revision: 5, decided_on: {"recorded":{"review_outcome":1}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:48:17Z", actor: "human:timo", revision: 6, decided_on: {"recorded":{"review_outcome":1}}}
@@ -200,6 +200,8 @@ React project addresses, or the terminal does not offer a key for an action no t
 ## Delivery
 
 D111 (the collection nested in a record's `item`) is built as option (a) in commit `614a86ff4d` on the branch `issues/part-2-2026-11-24`, merged with `main` 0.99.2 as `f93dcf8514`; pull request 830 is open. The terminal draws the first named collection in a section record's `item` with a cursor, row actions and row regions at the paths the React target uses (`.../sections/<s>/item/<name>/rows/<key>`), `ess ui test` expects its rows, selects and acts there in both renderers, and the parity rule stops refusing those steps. The commit also refuses `mark`, `move` and `page` on those rows in both renderers, with one reason (`parity::item_rows`): a second collection in the same `item`, a record in an overlay, a tab's collection and a node's collection stay refused as before. Tests: ess-ui-test `nested` `a_collection_in_a_records_item_is_driven_in_both_renderers` (red at the old refusal, green after), ess-ui-react `live_composites` `a_collection_in_a_records_item_draws_its_rows_at_the_items_path`. No pin moved.
+
+A regression of item 19, fixed in 0.99.12. The headless screen that grows until no row is cut (commit `a2ede00c12`, pull request for beyond10x/ess#722, shipped in 0.99.8) is the first bad commit: past 273 columns the test backend placed cells by positions that wrap past 65,535 cells, so lower lines were drawn over upper ones and a test failed with "section X is not drawn" or read another section's text. A downstream saw its `ess ui test` run go from 25 of 25 passing on 0.99.7 to 2 of 25 on 0.99.8 and 0.99.9. The fix reads the screen from the frame it was drawn into (tag 0.99.12 on `9c4562c258`, branch `hotfix/0.99.12`). [0.99.12](https://github.com/beyond10x/ess/releases/tag/0.99.12) is released, published 2026-11-28 09:28 CET by the organization bot with four archives and `SHA256SUMS`. Pull request 851 brings `hotfix/0.99.12` to `main`; it was open when this was written.
 
 ## A collection nested in a widget's body (downstream report, finding G3)
 

@@ -13,7 +13,7 @@ tags:
 relations:
 - serves: vision:O2
 - decomposes: epic:adopter-gaps-wire-and-answers
-revision: 3
+revision: 4
 ---
 ## Need
 
@@ -52,3 +52,7 @@ Same refusal for `limit:` with `format: ess/30` on 0.68.0.
 
 Not a 0.68.0 regression: identical refusals on 0.67.0 and 0.68.0. Commit `082e59982` in `0.67.0..52bd110dd` touches `view.rs`
 (a view `source:` list refused by name) and adds no cap. Gap. Does not block 0.68.0.
+
+## Reports
+
+A downstream, 2026-11-29, ess 0.99.17: it wanted a view that answers one row, the first by an order. A view has no `limit:` key (an unknown field is refused); the only way to one row is `paging: {page, size}` (`ess/16`) with the caller sending `size: 1`, which leaves the cap to the caller, and a view ordered by a computed field (`{expr: …}` from `ess/27`, with `order_by:`) validates and ranks its rows but has no cap either. This is the story's need again, from a "best row" view rather than a page cap: the limit belongs to the view's declaration. Second adopter for the story's own list: any "latest" or "best" view.

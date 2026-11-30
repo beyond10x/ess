@@ -34,7 +34,7 @@ scope:
   path: docs/design/language-grids.md
 - confidence: cited
   path: website/docs/reference/predicates.md
-revision: 8
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:42:07Z", actor: "human:timo", revision: 6, decided_on: {"recorded":{"review_outcome":3}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:42:08Z", actor: "human:timo", revision: 7, decided_on: {"recorded":{"review_outcome":3}}}
@@ -144,3 +144,30 @@ does not, and the repair is the existing `{fact: …}` operand.
 ## Source
 
 github:beyond10x/ess#759
+
+## Delivery
+
+Reported again on 0.99.18 and 0.99.19 (a downstream's sweep for constructs that validate and mean something else, 2026-11-29): `starts_with: p`, where `p` is the binder of an enclosing `exists` or `forall`, validates and is read as the one-letter text `p`; `ess specify inspect` shows `"starts_with": "p"`. This is the trap in this story's Need. Cause: `Checker::text_match` and `Checker::fold_match` in `crates/specify/ess-domain/src/expression.rs` took the operand as text without looking at the binders in scope.
+
+Delivered, as the refusal only: a binder in scope as the operand of `starts_with`, `ends_with`, `contains`, `equals_ignore_case` or `in_ignore_case` is refused as `type_mismatch` (`ESS-COMMAND-002`) by `binder_literal`; test `a_binder_as_the_operand_of_a_text_operator_is_refused_not_read_as_its_name` in `crates/specify/ess-domain/tests/text_operand_misreads.rs`, red before. Branch `fix/unmapped-sweep`, commit `36775bfe59`. The commit does not say whether the refusal is held back below `ess/37`; this story's second acceptance bullet keeps the old meaning there with a warning, so the two are to be read against each other before the story is closed. The read itself, `{contains: {fact: t}}` and the other operators, is not built and stays this story's work.
+
+Release: that commit ships as 0.99.20, tagged on `19dc74ffc2` (pull request 859) and never published: the test shards found `expression_distinct` red in a control model of that test, the release run was cancelled, and the tag stays with no release, as 0.99.15 and 0.99.16. The red test was the test's own model: it compared a Timestamp with the bare word `y`, which names no binder (the binder was `stamp`), so the refusal that 0.99.20 added was right and validation is unchanged. Release 0.99.21 carries the fix of this story together with 0.99.20's other fixes: pull request 860, branch `fix/synthesis-blowup` at `b700252505`, in preparation and not tagged when this was written (2026-11-29 12:48 CET); the tag is created only when that pull request's Gate is green.
+
+0.99.21 is released (2026-11-29 16:36 CET) and carries this story's fix: https://github.com/beyond10x/ess/releases/tag/0.99.21, four archives and `SHA256SUMS`, authored by the organization bot (pull request 860). 0.99.20, which shipped it first, was tagged on `19dc74ffc2` and never published (its release run was cancelled on a red test whose own model was wrong, so the refusal was right and validation is unchanged); a release of that tag is owed, as a backfill run of `release.yml` after 0.99.23 is published, with a note that it is superseded by 0.99.21. Not done when this was written.
+
+## Found again: a bare operand in a related predicate
+
+Found again on 2026-11-30 while reproducing a downstream report (a guard that reads the scope of an
+identity), on ess 0.99.22 and a release build of the 0.99.25 integration (`76975dfdaf4`), the same
+on both. In a `when_related: {via: input.plan_id, predicate: …}` predicate whose left side is an
+input, `{not: {input.unit_id: {starts_with: plan_id}}}` validates (`plan_id` is the related row's
+identity and an input), and so does `{starts_with: step}` (`step` an input only). The same operand
+naming a declared stored field of the related row, `{starts_with: steps}`, is refused
+`ESS-COMMAND-002` ("reads `steps` as the text literal "steps", not the field `steps`: a string
+operator compares with a literal only"), and in `when:` `{unit_id: {starts_with: plan_id}}` is
+refused the same way. So inside a related predicate the refusal of a literal that names a field
+reads the related row's stored fields only, not its identity and not the input. Both validating
+forms mean the text they spell.
+
+Owed with this story's refusal: inside a `when_related:` predicate, a bare text operand that spells
+the related row's identity or an input field is refused as one spelling a stored field is.

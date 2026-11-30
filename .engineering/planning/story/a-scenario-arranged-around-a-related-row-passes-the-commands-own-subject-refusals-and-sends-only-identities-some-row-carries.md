@@ -13,7 +13,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:an-unknown-instance-scenario-is-sent-an-identity-no-row-carries-where-a-related-guard-reads-the-addressed-row
 - informed_by: story:an-identity-guard-below-unknown-instance-is-decided-on-the-row-sent
-revision: 3
+revision: 4
 ---
 ## Need
 
@@ -121,3 +121,9 @@ three groups of the work; the third is not yet understood.
 - inferred: crates/verify/ess-conformance/src/synthesize.rs
 - inferred: crates/verify/ess-conformance/tests/related_guard.rs
 - inferred: CHANGELOG.md
+
+## Delivery
+
+D1 to D4 are fixed in 0.99.11: tag 0.99.11 on `0696529d2b` (branch `hotfix/0.99.11`), CI green at that head with pull request 849. On the first reported specification 913 scenarios run with 0 failures, on the second 92 with 0 failures; 5 scenarios are now refused by synthesis with their reason; no committed pin moved. [0.99.11](https://github.com/beyond10x/ess/releases/tag/0.99.11) is released, published 2026-11-28 07:07 CET by the organization bot with four archives and `SHA256SUMS`. Pull request 849 brought it to `main` on 2026-11-28 12:57 CET (merge `3dc2eabde1`).
+
+A further report from the first downstream on 0.99.2 (2026-11-28, finding F1): a related branch whose scenario did not negate a subject refusal before it. It has the shape of D1 and D3; a run on 0.99.11 was asked of the reporter and had not answered when this was written.

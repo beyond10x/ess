@@ -10,7 +10,7 @@ tags:
 relations:
 - serves: vision:O2
 - depends_on: story:at-ess-38-instance-and-each-in-name-a-member-of-a-struct-input-and-the-documents-list-every-addressing
-revision: 1
+revision: 2
 ---
 ## Need
 
@@ -183,3 +183,32 @@ predicate) and `P2A-D6` (format).
 ## Source
 
 A downstream application, 2026-11-24, report item 11 (its G3).
+
+## Second report: a lifecycle declared as data
+
+A second downstream report (2026-11-30, ess 0.99.22) needs this reading for a lifecycle a scope
+declares as data (`specification:a-lifecycle-a-record-declares-as-data-is-checked-by-guards-over-its-declaration`).
+A command moves a member along a transition the declaration lists and takes the state it leaves
+as input; it cannot check that state against the member's stored position, because the identity
+read of the declaration does not read `subject.`, and its row-set form (which does) leaves every
+branch of the command without a scenario
+(`story:every-branch-of-a-command-with-a-row-set-guard-beside-an-identity-read-of-the-input-is-witnessed`).
+In this story's spelling:
+
+```yaml
+- name: not-a-declared-move
+  when_related:
+    via: input.plan_id
+    predicate:
+      not:
+        exists:
+          in: transitions
+          as: t
+          that: {all: [t.from == subject.step, t.to == input.to]}
+  error: demo.UndeclaredTransition
+```
+
+The member's position is `Optional` (absent until it enters a declared state), so the second
+adopter also needs the predicate's reading of an absent `subject.` field stated (unknown, as a
+row-set selector reads it, or a `defined(subject.step)` conjunct), and synthesis to arrange a
+member with the field absent and one with it written.

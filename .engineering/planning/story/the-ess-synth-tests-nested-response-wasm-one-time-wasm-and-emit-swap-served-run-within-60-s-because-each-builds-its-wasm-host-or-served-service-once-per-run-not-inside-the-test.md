@@ -14,7 +14,7 @@ relations:
 - derived_from: story:the-test-step-meets-the-test-budget
 - informed_by: story:tests-that-build-into-one-shared-scratch-directory-collide-when-each-test-runs-in-its-own-process-one-fixture-is-built-once-per-run-keyed-by-its-sources
 - informed_by: story:tests-that-run-over-60-s-on-main-without-a-branch-of-the-week-run-within-60-s-or-move-to-the-slow-lane
-revision: 1
+revision: 2
 ---
 ## Need
 
@@ -66,3 +66,7 @@ Each of the three tests runs within 60 s in the test step, and the three targets
 ## Scope
 
 Cited: `crates/generate/ess-synth/tests/nested_response_wasm.rs`, `crates/generate/ess-synth/tests/one_time_wasm.rs`, `crates/generate/ess-synth/tests/emit_swap_served.rs`, `.config/nextest.toml`.
+
+## Measured again, 2026-11-30
+
+Measured again (2026-11-30, build node, on a branch whose change does not touch these tests): `nested_response_wasm` 106 s and `one_time_wasm` 105 s, both over the 60 s bound. They still build their wasm host in the test body; the budget's umbrella story records the day's other tests over the bound (`story:the-test-step-meets-the-test-budget`).

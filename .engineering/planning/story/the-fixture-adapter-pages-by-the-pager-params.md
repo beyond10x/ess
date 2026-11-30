@@ -25,7 +25,7 @@ scope:
   path: crates/ui/ess-ui-react/templates/runtime/data.ts.tmpl
 - confidence: inferred
   path: crates/ui/ess-ui-react/tests/adversary_w086_u3_pass1.rs
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:47:21Z", actor: "human:timo", revision: 7, decided_on: {"recorded":{"review_outcome":1}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:47:23Z", actor: "human:timo", revision: 8, decided_on: {"recorded":{"review_outcome":1}}}
@@ -88,3 +88,8 @@ field or the spec) is a choice.
 
 Waved under epic:zero-open-issues-2026-11 (accepted 2026-11-10).
 
+## Found again (2026-11-28)
+
+Found again while hotfix 0.99.12 was built (2026-11-28). The browser fixture adapter still slices a server-paged read by the param names `size` and `page`, not by the params its `pager` names: `crates/ui/ess-ui-react/templates/runtime/data.ts.tmpl:287-289` at tag 0.99.13 (`Number(request.params.size ?? 25)`, `Number(request.params.page ?? 1)`). A pager that names other params (for example `at`) lists every row on every page in the browser preview.
+
+0.99.12 aligned the terminal with the browser's default of 25 rows for a pager without a size (`story:the-terminal-pages-a-server-read-through-its-pager-state`, Delivery). That did not touch this defect: the Need and Acceptance above still hold as written.

@@ -14,7 +14,7 @@ tags:
 relations:
 - serves: vision:O2
 - informed_by: epic:ess-ui-renderer-neutral-ui
-revision: 2
+revision: 6
 ---
 ## Need
 
@@ -91,3 +91,43 @@ The same need on an action, from a consumer's document on ess 0.94.0: an action'
 cannot depend on whether another read returned rows. No reproduction of our own for the action;
 the expression forms are the ones the Need section lists, so the spelling this draft asks for
 ("this read has a row") is asked for an action's `visible` too.
+
+## Reported again (2026-11-28)
+
+A downstream that described an existing operator UI in `ess-ui/1` on 0.99.2 (received 2026-11-28) lists under `unmapped` a section that hides itself while its read has no row: a panel of open alerts that is not drawn at all when there are none. It is this draft's need, for a section's own read.
+
+Fact, on `main` at `3dc2eabde1` and since 0.99.2: `section.<name>.row` reads the first row of another section that reads, "absent while the section loads and when it is empty" (`website/docs/reference/ess-ui.md`, Expressions), so `visible: section.<other>.row` hides a section while another one is empty. A section's own `visible` cannot use its own row the same way without a rule for the read of a section that is not drawn, which is the second point under "What a design has to settle" above. The fit review owed above answers it for a section's own read too.
+
+## Requested again: an empty section left out, and a fit review for a section's own read (2026-11-30)
+
+A downstream porting an operator console to `ess-ui/1`, which it renders with its own hand-built renderer (request of 2026-11-30, 19 items), asks in item 12 to leave out an empty section: a section whose read answers no rows is not drawn at all. The requester's acceptance: `ess ui check` accepts a document that uses it, and the reference page shows it. This section answers the fit review owed above for a section's own read; the overlay and another read's rows stay open under "What a design has to settle".
+
+Facts, 0.99.22, a neutral list page:
+
+- `states: {empty: hide}`: `error document_loads pages/items/sections/list/states: invalid type: string "hide", expected struct EmptyState`. `states.loading` takes `skeleton`, `spinner` or `none` (`crates/ui/ess-ui/src/model.rs:1114-1140`); `states.empty` takes a record with a `message` only (`model.rs:1160-1168`).
+- `visible: section.list.row` written on the section `list` itself: `0 error(s), 2 warning(s)` (fixture warnings), exit 0. A node that is not shown "applies no event and reads its view again when it is shown" (reference, Composite), so such a section, once hidden, never reads the row that would show it. The check accepts a form no renderer can honour.
+- `visible: section.list.row` on another section checks with `0 error(s)` and hides that section while `list` is empty, as recorded on 2026-11-28 above.
+
+Fit review, for a section's own read (read-only, `origin/main` at `7d3c8e4f28`, 0.99.22):
+
+1. **Need.** A panel that exists only while it has rows. No spelling proposed.
+2. **Class.** *Gap*, and a missing refusal for `visible` over its own row.
+3. **Already expressible?** Only for another section's read (above); not for its own.
+4. **Fit.** The empty state is where a section already says what it draws with no rows, and `none` is the value `loading` already takes for "draw nothing". The section stays mounted, keeps reading and applying live events, so it is drawn as soon as a row arrives; that is the rule `visible` cannot give. Siblings: a nested composite with its own read takes `states` only through its section, so it is not covered; a shared frame whose sections are all left out draws no frame.
+5. **Second adopter.** A dashboard whose failed-jobs panel is absent while nothing failed.
+6. **Cost.** One value of `states.empty` in `ess-ui/1`, additive; an older `ess` refuses it by name. One new refusal (`visible` over the section's own row, under `section_row`).
+7. **Considered.** (a) Change nothing: an empty message is drawn. (b) `states: {empty: none}` (recommended). (c) `visible` over its own row with a rule that a hidden section keeps reading: it changes what `visible: false` means for every node.
+
+- **ES-D1, spelling.** A: `states: {empty: none}`; while the read answers no rows the section is left out, frame and heading too, and it is drawn on the first row (recommended). B: (c) above. Cost: every hidden node would read.
+- **ES-D2, the missing refusal.** A: `ess ui check` refuses `visible` that reads its own section's row, under `section_row`, at the section's path (recommended). B: leave it accepted.
+- Recommended: A, A. Not architecture and not a security boundary; taken on default if unanswered.
+
+Acceptance added by this request: `ess ui check` accepts `states: {empty: none}`; with no fixture rows both renderers draw nothing for the section, and a played event that adds a row draws it; `visible: section.<own name>.row` is refused under `section_row`; the reference shows `empty: none`.
+
+## Schedule
+
+After 0.99.25 (operator, 2026-11-30); rank from the adopter's order 13, 6, 1, 16, 19: rank 15 (item 12).
+
+## Owed lines
+
+2026-11-30: the id is owed to the requester (item 12). Not sent from the store.

@@ -12,7 +12,7 @@ relations:
 - serves: vision:O2
 - derived_from: story:the-test-step-meets-the-test-budget
 - informed_by: story:the-ess-xtask-unit-tests-build-through-the-host-compile-cache-and-run-within-the-120-second-step
-revision: 1
+revision: 2
 ---
 ## Summary
 
@@ -48,3 +48,7 @@ Whether the time is compile or run is not known; the first step is to split the 
 
 - `Taskfile.yml` (`ci-lint`), `.github/workflows/ci.yml` only if a step is split,
   `crates/edge/ess-xtask/tests/ci_lanes.rs`.
+
+## Measured again (2026-11-28)
+
+Measured again on 2026-11-28: `task ci-lint` took 152 s in the gate of the `hotfix/0.99.12` merge and 142 s in the gate of the first integration pull request of that day (850). Both are over the 120 s step budget; the story stays open. What the step compiles was not split out in either log, so acceptance 2 (compile and run as separate commands) is still the first step.

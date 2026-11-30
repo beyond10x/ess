@@ -38,7 +38,7 @@ scope:
   path: website/docs/reference/spec-versions.md
 - confidence: cited
   path: website/docs/start/first-specification.md
-revision: 17
+revision: 20
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-23T21:48:19Z", actor: "human:timo", revision: 16}
 - {from: "proposed", to: "active", at: "2026-11-23T21:48:21Z", actor: "human:timo", revision: 17}
@@ -137,7 +137,7 @@ Each test is timed by the implementor; each is expected under 2 s (one small mod
 read); none may run over 60 s; each target's step stays within 120 s.
 
 1. `crates/specify/ess-domain/tests/format_history.rs`, new
-   `ess_38_is_the_newest_and_unreleased_and_ess_37_keeps_its_released_row`:
+   `ess_38_is_the_newest_and_released_in_0_99_18_and_ess_37_keeps_its_released_row`:
    `SUPPORTED_FORMATS.last() == Some(&38)`; the last `FORMAT_HISTORY` row has `major == 38`,
    `release == None`; the row of 37 has `release == Some("0.93.0")`, `stricter` empty and `added ==
    ["The next format, open with no construct of its own: a specification declaring it reads and compiles exactly as at the format before it, and the constructs of one release are added to it, each refused as `unsupported_format_version` naming `ess/37` below it."]`
@@ -157,7 +157,7 @@ read); none may run over 60 s; each target's step stays within 120 s.
    ValidationCode}`. Red today: does not compile (`addresses_members`, `below_ess_38` and
    `FormatVersion::V38` are not defined); say so in the report.
 3. `crates/edge/ess-cli/tests/epic_formats_open.rs`, new
-   `ess_38_is_listed_unreleased_as_the_newest_and_reads_as_ess_37`, shaped as
+   `ess_38_is_listed_as_released_in_0_99_18_and_the_newest_and_reads_as_ess_37`, shaped as
    `ess_37_is_listed_as_added_in_0_93_0_and_reads_as_ess_36` (48-83): the `ess/38` row of `ess
    specify formats --format json` has `release` `null` and `newest` `true`; `ledger_at(..,
    "older", "ess/37")` and `(.., "newer", "ess/38")` both validate, and the compiled JSON of the
@@ -310,3 +310,9 @@ None (D48 decided the format).
 ## Changelog
 
 None (D5).
+
+## Delivery
+
+Format `ess/38` is in release 0.99.18 (checked 2026-11-29 06:31 CET): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published. The `FORMAT_HISTORY` row of `ess/38` carries release `0.99.18`, and the two tests this story names changed with it in that commit: `ess_38_is_the_newest_and_released_in_0_99_18_and_ess_37_keeps_its_released_row` (`crates/specify/ess-domain/tests/format_history.rs`, asserts `(major, release) == (38, Some("0.99.18"))`) and `ess_38_is_listed_as_released_in_0_99_18_and_the_newest_and_reads_as_ess_37` (`crates/edge/ess-cli/tests/epic_formats_open.rs`, asserts the `release` of the `ess/38` row is `"0.99.18"`). The names above in this body are the renamed ones; where the story says the row is unreleased with `release == None` or `null`, that is the state of the format when the story was built, before the release preparation.
+
+0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.

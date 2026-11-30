@@ -26,7 +26,7 @@ scope:
   path: crates/generate/ess-synth/tests/one_time_response.rs
 - confidence: inferred
   path: docs/design/one-time-response-values.md
-revision: 8
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-27T09:01:54Z", actor: "human:operator", revision: 6}
 - {from: "proposed", to: "active", at: "2026-11-27T09:01:55Z", actor: "human:operator", revision: 7}
@@ -198,3 +198,9 @@ CHANGELOG: checked 2026-11-27 on `main` (`e29c029fab`), sections 0.99.3 to 0.99.
 ## Status
 
 Merged to `main` 2026-11-27 21:10 CET in [PR 844](https://github.com/beyond10x/ess/pull/844) (`fd6049733d`); not released.
+
+## Delivery
+
+0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG: `ess generate synthesize --target rust` emits a workspace with a command whose outcome declares `one_time_response:`, where it refused the workspace naming `commands.<command>.outcomes.<outcome>.one_time_response`; the command's behaviour stays the implementation obligation it was, its stub returns `UnmetObligation` and never the value, and the plan, for every target, carries the duty in that obligation's contract. The Go, web and command-line targets still refuse it.
+
+0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.

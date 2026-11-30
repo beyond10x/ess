@@ -11,7 +11,7 @@ tags:
 relations:
 - serves: vision:O2
 - informed_by: epic:ess-ui-renderer-neutral-ui
-revision: 1
+revision: 5
 ---
 ## Outcome
 
@@ -115,3 +115,32 @@ Would add to `ess-ui/1`: `navigate` on a column or record `Field`, the shape of 
 ## Source
 
 A downstream page generator, report of 2026-11-25, requirement 3.
+
+## Reported again (2026-11-28)
+
+A downstream that described an existing operator UI in `ess-ui/1` on 0.99.2 (received 2026-11-28) lists under `unmapped` a link from a cell to another page with a parameter read from the row: the same need as this story's Outcome, from a second adopter. It changes no decision; CL-D1 A and CL-D2 A cover it.
+
+## An outside address read from another field of the row (2026-11-30)
+
+A downstream porting an operator console to `ess-ui/1`, which it renders with its own hand-built renderer (request of 2026-11-30, 19 items), asks in item 15 for a column that links to another field's URL: the cell shows its own value (a name) and opens the outside address another field of the row holds. The requester's acceptance: `ess ui check` accepts a document that uses it, and the reference page shows it.
+
+Facts, 0.99.22, a neutral collection:
+
+- `{field: url, as: link}` checks with `0 error(s)`: the cell's own value is the address and the link text.
+- `{field: title, href: row.url}`: `error document_loads pages/items/sections/list/columns/title: unknown field `href`, expected one of `field`, `name`, `label`, `as`, `unit`, `scale`, `choice`, `sortable`, `visible`, `binds`, `label_from`, `labels`, `tone`, `tone_by`, `suggests`, `note`, `help``.
+- The `link` primitive takes exactly one of `to` (a page) and `href` (an outside address, an `expr`; reference, link).
+
+This story's `navigate` (CL-D1) opens a page of the document; an outside address is the same cell with the other target, so it belongs here:
+
+- **CL-D3, an outside address read from the row.** A: a column or record field takes `href: <expr>` as the `link` primitive spells it, exactly one of `href` and `navigate`; the cell shows its own value as the link text and opens the address the expression reads (`row.<field>`); the address passes the rule of `story:one-rule-decides-which-external-addresses-a-document-may-name-and-ess-ui-check-and-both-renderers-apply-it`, and a row whose address is absent draws plain text, as CL-D2 A has it (recommended). B: `as: link` with `link_from: <field>`. Cost: a second word for an address the format already spells `href`. C: change nothing; the address column stays beside the name.
+- Recommended: A. Not architecture and not a security boundary; taken on default if unanswered.
+
+Acceptance added by this request: `ess ui check` accepts `{field: title, href: row.url}`, and with `--model` refuses `row.url` on a view without `url` at the field's path; both renderers draw the title as a link to the row's address; a field with both `href` and `navigate` is refused at its path; the reference shows `href` on a field.
+
+## Schedule
+
+After 0.99.25 (operator, 2026-11-30); rank from the adopter's order 13, 6, 1, 16, 19: rank 17 (item 15).
+
+## Owed lines
+
+2026-11-30: the id is owed to the requester (item 15). Not sent from the store.

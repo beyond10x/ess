@@ -35,7 +35,7 @@ scope:
   path: schemas/ui/ess-ui.schema.yaml
 - confidence: inferred
   path: website/docs/reference/ess-ui.md
-revision: 9
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:38:34Z", actor: "human:timo", revision: 7, decided_on: {"recorded":{"review_outcome":1}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:38:35Z", actor: "human:timo", revision: 8, decided_on: {"recorded":{"review_outcome":1}}}
@@ -126,3 +126,7 @@ version; `docs/design/ui-style-tokens.md` gains the icon vocabulary before code.
 ## Source
 
 `github:beyond10x/ess#723`
+
+## More built-in icons: nine names (2026-11-30)
+
+Extension of the closed list (2026-11-30): a downstream porting an operator console asks for more built-in icons, and its list of names, owed since 2026-11-28, is received. Nine names to add, each with its generic meaning: `lifebuoy` (help with a failing item), `inbox` (items waiting), `help` (open questions), `flag` (decisions), `list` (a catalogue), `users` (people or agents), `layers` (a shared queue), `key` (accounts and logins), `cpu` (compute or models). The names `archive`, `arrow_right`, `arrow_up`, `check`, `close`, `delete`, `pause`, `play`, `refresh` and `search` it also uses are in the list already. The names are added once, for every sibling that names an icon (primitive, navigation section, navigation entry, action); the decision is NC-D5 of `story:a-navigation-entry-shows-an-icon-and-a-count-of-a-views-rows-and-the-shell-shows-counts-on-every-page`, whose section "The owed list is received (2026-11-30)" holds the nine names.

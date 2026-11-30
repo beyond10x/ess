@@ -16,7 +16,7 @@ refs:
 relations:
 - serves: vision:O2
 - informed_by: epic:language-consistency-after-adoption
-revision: 2
+revision: 3
 ---
 ## Outcome
 
@@ -74,3 +74,7 @@ predicate position reads has no row for `instances:`/`affects:` filters (doc gap
 covers this yet; it belongs beside `story:row-queries-navigate-a-reference` (filters position).
 
 Finding 5: a row-set refusal (`entity: Wire, where: from_port == input.from_port, exists: true`) beside identity-addressed `when_related` guards on the same command is still `ESS-COMMAND-009` ("one command reads one kind of related row in this cut", `crates/specify/ess-domain/src/command/row_set.rs:295-330`) on 0.60.0, 0.62.0 and the integration build. Reproduction: `.engineering/repro/identity-beside-row-set/system.yaml`. Lifted by wave 4 item 4 of `docs/design/generic-language-features.md:553-561` (https://github.com/beyond10x/ess/issues/473); `story:every-guard-combination-validates-under-the-rule` excludes it by name. The child story that lifts it should name this reproduction in its acceptance.
+
+## Downstream report 2026-11-29: ordering by a count of related rows
+
+A downstream, 2026-11-29, ess 0.99.17: a view cannot be ordered by how many related rows each of its rows has. `count(…)` is unparsable in a view field's `expr:`, and a view field `{related: …}` takes only `via` and `field`; the stored counter that stands in for it is written by a command and kept right by the model, which the specification cannot check (the effect that would keep it right in one outcome is `story:an-affects-entry-s-sets-may-lower-or-raise-a-counter-of-each-row-it-selects-and-may-compute-a-value-from-that-row`). The epic has no child story for a count of related rows as a view value or an order key; the nearest draft is `story:an-ordered-selection-may-be-counted-as-a-value-with-rows-before-this-one-and-its-head-may-be-the-subject-of-a`, which counts the rows of an ordered selection inside a command. The report is the first for a view; it goes to a child story when one is drafted.

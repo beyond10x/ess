@@ -11,7 +11,7 @@ tags:
 relations:
 - decomposes: epic:downstream-reported-gaps
 - serves: vision:O2
-revision: 5
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-10-22T23:39:59Z", actor: "human:timo", revision: 2, correlation: "ess-0690"}
 - {from: "proposed", to: "active", at: "2026-10-22T23:39:59Z", actor: "human:timo", revision: 3, correlation: "ess-0690"}
@@ -50,3 +50,11 @@ Not the cause of `story:seeded-state-reaches-related-rows`: that chain needs a r
 - The refused-selection scenario `loom.run.SelectAction/outcome/selection-exists` is synthesized for the specification above and executes: it arranges an `ActionCatalogue` row whose `entries` contain the action of the input sent twice, and its `case_revision` matches that input.
 - A conformance scenario in this repository holds a minimal specification of the same shape (existence outcome beside a `when_related` list-membership guard over a field the related creator sets from its input) to that synthesis.
 - Where no creator can set the list field from its input, the refusal still names the guard it cannot pass.
+
+## Delivery
+
+A reported defect of the same family, 2026-11-29, ess 0.99.2 and 0.99.17 (a downstream, public, hardening pass at `7e9c076`; reproduced on `main` at `71903756b0` too): synthesis writes six scenarios for a command whose guard tests a list of identities on a related row against an input, and the interpreted run fails the one for the branch that refuses a request not in the list. The arrangement creates the related row with a list holding a fresh identity, and the call sends another identity, which the list does not hold, so the branch that answers "not listed" answers where the scenario expects the other branch. The nearest story, this one, is implemented and covers a list of values, not the identities of a guarded row.
+
+The fix is reported as part of release 0.99.19, in preparation: branch `hotfix/0.99.19`, head `8ad1576dc1`, ready 2026-11-29 06:12 CET, not tagged and not published when this was written. Its CHANGELOG section lists three synthesis fixes (a field written `{generated: true, present: true}` read by a view filter; a step needing an `exists: false` branch an input refusal answers first, `ESS-SYNTH-026`; a forced external branch beside a held-state branch) and names none for a list of identities, so the match of this report to one of the three is the coordinator's statement, not read from the CHANGELOG.
+
+0.99.19 is released (2026-11-29 10:05 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.19 with four archives and `SHA256SUMS`, authored by the organization bot; tag 0.99.19 on `44c48178a9`, and pull request 858 (hotfix 0.99.19, four synthesis defects) merged as `606d0f6a06`. The released CHANGELOG section lists four fixes, not the three the line above counts, and the fourth is this story's: a guard over one related row that reads an input naming a second related row (`when_related: {via: input.<first>, predicate: {forall: {in: <list>, as: t, that: t != input.<second>}}}` beside `when_related: {via: input.<second>, exists: false}`) is decided on the identity the second row is sent under, where the first row was arranged for an identity chosen before it. The line above that says it is in preparation, and its remark that the CHANGELOG names no fix for a list of identities, state what was known before the release.

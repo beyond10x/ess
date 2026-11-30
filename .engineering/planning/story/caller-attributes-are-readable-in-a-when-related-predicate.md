@@ -38,7 +38,7 @@ scope:
   path: docs/design/language-grids.md
 - confidence: inferred
   path: website/docs/guides/specify/values-and-views.md
-revision: 14
+revision: 18
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:43:08Z", actor: "human:timo", revision: 11, decided_on: {"recorded":{"review_outcome":1}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:43:09Z", actor: "human:timo", revision: 12, decided_on: {"recorded":{"review_outcome":1}}}
@@ -179,3 +179,43 @@ equal to the caller's attribute, and the related predicate compares its row with
 states the same rule and validates. Its cost is a value on the wire that the server knows: a client
 has to send its own id, and a client that sends another id gets the input guard's refusal. It is
 the form we would use until this story ships; the input goes when it does.
+
+## A further consumer, 2026-11-29: a grant row keyed by the caller
+
+A further downstream, public (a library of reusable specification blocks; probes on 0.99.14, confirmed again on the released 0.99.19 on 2026-11-29): the guard "only the instances this caller is granted" cannot be written. In the shape of a model: entity `Thing {thing_id, organization_id, label}`, entity `Grant {grant_id, thing_id, member_id}`, actor `MemberActor` with attributes `organization_id` and `member_id`, command `Relabel` taking `thing_id`, refusing `NotGranted` when no `Grant` row has `thing_id == input.thing_id` and `member_id == caller.member_id`:
+
+```yaml
+      - name: not-granted
+        when_related:
+          entity: probe.acl.Grant
+          where:
+            all:
+              - thing_id == input.thing_id
+              - member_id == caller.member_id
+          exists: false
+        error: probe.acl.NotGranted
+```
+
+```text
+. was refused:
+  - [unobservable_fact] command.probe.acl.Relabel.outcomes.not-granted.when_related: `caller.member_id` reads `caller`, which is not a declared observable root
+  - error[ESS-COMMAND-003]: `caller.member_id` reads `caller`, which is not a declared observable root
+```
+
+The same refusal at `ess/37` and at `ess/38` (the newest format of 0.99.19). The sibling form validates: `when_subject: {predicate: organization_id != caller.organization_id}` on the same command ("own organization only"), the one position that reads the caller today. The two on one command are the other story's refusal (`story:when-subject-beside-a-row-set-validates-under-the-g2-format`), so the full rule, own organization and a grant of the caller, needs this story and that one.
+
+Already planned: this story, in its Acceptance ("`caller.account_id` in a row-set `where:` and `forall:`, in each element of `when_related: {all: [...]}`"). The row-set `where:` here is that position with two conjuncts, one reading the input and one the caller. The story is active and not built; 0.99.19 refuses it, so nothing changes in its order. The reporter's shape is added to the story's cases:
+
+- `a_grant_row_keyed_by_the_input_and_the_caller_answers_a_refusal_for_a_caller_it_does_not_name`: the `not-granted` branch above validates at the new format; the interpreter refuses `NotGranted` for a caller whose `member_id` no `Grant` row of the input's `thing_id` carries and admits it for one that does.
+
+## Owed lines
+
+Owed to the requesting downstream (report of 2026-11-29): the id of this story is owed to the requester; not sent (session not messaged). The release line follows when the story ships; no release carries it.
+
+## Schedule
+
+Scheduled for release **0.99.25** (2026-11-30, the operator on the owner's word relayed by the operator session, 00:18 CET), with the two other caller-attribute stories: `story:caller-attributes-are-readable-in-a-when-related-predicate` (validate and compile), `story:a-caller-read-in-a-row-reading-guard-is-witnessed-by-two-callers` (synthesis) and `story:generated-targets-answer-a-caller-read-in-a-row-reading-guard` (generated servers), built in that order, one commit each.
+
+The adopter need: delegated session control. Who may stop or restart a session is checked against the caller's attribute on a related row, so the adopter's specification waits on a caller read inside a row-reading guard. On 2026-11-29 (23:56 CET) the operator first placed these stories at the head of the first feature wave after 0.99.25; on 2026-11-30 (00:18 CET) the adopter's project was put first and they moved into 0.99.25 itself, ahead of `story:an-input-keeps-missing-and-null-apart` (now 0.99.26).
+
+Implementation started 2026-11-30 on branch `feat/caller-row-guards`. A release number is a target, not a promise: if 0.99.25 ships without this story, this section is changed with the reason.

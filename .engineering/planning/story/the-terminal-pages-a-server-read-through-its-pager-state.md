@@ -21,7 +21,7 @@ scope:
   path: crates/ui/ess-ui-tui/src/data.rs
 - confidence: inferred
   path: crates/ui/ess-ui-tui/src/view.rs
-revision: 6
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:48:30Z", actor: "human:timo", revision: 5, decided_on: {"recorded":{"review_outcome":1}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:48:32Z", actor: "human:timo", revision: 6, decided_on: {"recorded":{"review_outcome":1}}}
@@ -120,3 +120,13 @@ fix, a server pager driven through the states it names.
 ## Source
 
 github:beyond10x/ess#722
+
+## Delivery
+
+The 0.99.8 section of `CHANGELOG.md` lists this story's outcome (beyond10x/ess#722): the terminal pages a server-paged collection through the states its `pager` binds.
+
+A gap of that delivery, fixed in 0.99.12: a collection whose read has `paging: server` and a `pager` naming no `size` param, or a `size` param whose state holds nothing, was drawn by the terminal with every fixture row while its footer counted pages of 10, so the sections below could fall off the headless screen. `ess ui test` now answers such a read with pages of 25 rows and counts its pages at 25, the size the generated React project's fixture adapter answers with (tag 0.99.12 on `9c4562c258`, branch `hotfix/0.99.12`). [0.99.12](https://github.com/beyond10x/ess/releases/tag/0.99.12) is released, published 2026-11-28 09:28 CET by the organization bot with four archives and `SHA256SUMS`. Pull request 851 brings `hotfix/0.99.12` to `main`; it was open when this was written.
+
+## Owed lines
+
+Owed to a downstream that asked about `ess ui test` (2026-11-28 09:28 CET, not reachable then, stopped from 22:21 CET): the 0.99.12 release line, that `ess ui test` finds every section where a row is wide or a server read names no page size. Not sent: a message restarts a stopped session.

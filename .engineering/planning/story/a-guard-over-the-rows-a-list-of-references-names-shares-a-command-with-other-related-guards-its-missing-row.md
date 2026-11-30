@@ -11,7 +11,7 @@ relations:
 - serves: vision:O2
 - depends_on: story:at-ess-38-a-when-related-via-an-all-element-and-a-missing-payload-source-name-a-member-of-a-struct-input-a
 - depends_on: story:the-specification-format-ess-38-is-open-as-the-newest-reads-and-compiles-every-specification-exactly-as-ess
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-24T03:52:02Z", actor: "human:timo", revision: 5}
 - {from: "proposed", to: "active", at: "2026-11-24T03:52:02Z", actor: "human:timo", revision: 6}
@@ -177,3 +177,13 @@ related guard kind and a second list. `P2A-D6` (format) is decided: A, `ess/38` 
 ## Source
 
 A downstream application, 2026-11-24, report item 10 (its G1).
+
+## Reported again (2026-11-28, a second downstream)
+
+A second downstream, public, reported on 2026-11-28 (ess 0.99.2, a library of specification blocks) the shape this story's Need describes, from a second adopter. A command has two refusals: one over the rows a list input names (`unknown-x`, answered for the missing ones, `{missing: input.x_ids}`) and one over the row a scalar input names, `when_related: {via: input.y_id, exists: false}`. Validation refuses the command:
+
+```text
+ESS-COMMAND-004 conflicting_declaration: a command guarding on a list of references reads no other related row in this cut
+```
+
+This is the reproduction under Need (a list guard beside an identity-addressed `when_related:`), reached from a model that is not the first adopter's, so it widens no decision: `P2A-D4` A (beside every related guard kind and a second list) and `P2A-D6` A (`ess/38`) cover it, and the downstream is waiting on the same Acceptance. The refusal text on main is unchanged at the time of writing (`crates/specify/ess-domain/src/command/related_list.rs`); the downstream keeps the two guards on separate commands, or leaves the list refusal out, until this lands.
