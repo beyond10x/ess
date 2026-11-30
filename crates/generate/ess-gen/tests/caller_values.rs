@@ -299,3 +299,166 @@ fn the_openapi_operation_lists_a_caller_read_in_every_position() {
         );
     }
 }
+
+/// beyond10x/ess#636 at `ess/39`: a refusal of a related row that belongs to another caller's
+/// account, `when_related: {via: input.parent_id, predicate: account_id != caller.account_id}`.
+const ROW_GUARDS: &str =
+    include_str!("../../../verify/ess-conformance/tests/fixtures/caller-row-guards.yaml");
+
+fn row_guards() -> EssIr {
+    let raw = RawSpecFile::parse(ROW_GUARDS).unwrap();
+    let spec = Specification::assemble([(Source::new("caller-row-guards.yaml"), raw)])
+        .unwrap_or_else(|errors| panic!("{errors}"));
+    compile(&spec, &SourceMap::new()).unwrap()
+}
+
+/// The `paths:` entry of the operation whose path ends in `/commands/<name>`.
+fn operation<'a>(openapi: &'a str, name: &str) -> &'a str {
+    let start = openapi
+        .find(&format!("/commands/{name}:"))
+        .unwrap_or_else(|| panic!("no operation for {name}: {openapi}"));
+    let operation = &openapi[start..];
+    let end = operation[1..]
+        .find("\n  /")
+        .map_or(operation.len(), |at| at + 1);
+    &operation[..end]
+}
+
+#[test]
+fn a_related_row_of_another_callers_account_is_refused_forbidden_and_names_the_attribute() {
+    let ir = row_guards();
+    let bind = &ir.commands()[&"example.g.Bind".parse().unwrap()];
+    let statuses: Vec<(String, &str)> = bind
+        .outcomes
+        .iter()
+        .map(|outcome| (outcome.name.to_string(), ess_gen::http::status(outcome)))
+        .collect();
+    assert_eq!(statuses[1], ("elsewhere".to_owned(), "403"), "{statuses:?}");
+    assert_ne!(statuses[0].1, "403", "{statuses:?}");
+    assert_eq!(ess_gen::http::caller_attributes(&ir, bind), ["account_id"]);
+    let openapi = artifact(&ir, "openapi");
+    let operation = operation(&openapi, "Bind");
+    assert!(
+        operation.contains("x-ess-caller:\n      - account_id"),
+        "{operation}"
+    );
+    assert!(operation.contains("'403':"), "{operation}");
+}
+
+/// [`ROW_GUARDS`] with each `(from, to)` replaced, each `from` found exactly once, and `bound`
+/// writing a literal account: the guard is then the only caller read of `Bind`.
+fn row_guards_with(edits: &[(&str, &str)]) -> EssIr {
+    let text = edits
+        .iter()
+        .chain([&(
+            "account_id: {caller: account_id}}\n        emits: [example.g.Bound]",
+            "account_id: \"unbound\"}\n        emits: [example.g.Bound]",
+        )])
+        .fold(ROW_GUARDS.to_owned(), |text, (from, to)| {
+            assert_eq!(text.matches(from).count(), 1, "{from}");
+            text.replacen(from, to, 1)
+        });
+    let raw = RawSpecFile::parse(&text).unwrap();
+    let spec = Specification::assemble([(Source::new("caller-row-guards.yaml"), raw)])
+        .unwrap_or_else(|errors| panic!("{errors}"));
+    compile(&spec, &SourceMap::new()).unwrap()
+}
+
+/// `name`'s operation lists `account_id` under `x-ess-caller`, read by the guard alone.
+fn lists_the_guards_read(ir: &EssIr, name: &str) {
+    let command = &ir.commands()[&format!("example.g.{name}").parse().unwrap()];
+    assert_eq!(
+        ess_gen::http::caller_attributes(ir, command),
+        ["account_id"]
+    );
+    let openapi = artifact(ir, "openapi");
+    let operation = operation(&openapi, name);
+    assert!(
+        operation.contains("x-ess-caller:\n      - account_id"),
+        "{operation}"
+    );
+}
+
+#[test]
+fn a_caller_read_in_a_related_row_predicate_alone_is_listed() {
+    let ir = row_guards_with(&[]);
+    lists_the_guards_read(&ir, "Bind");
+    assert!(operation(&artifact(&ir, "openapi"), "Bind").contains("'403':"));
+}
+
+#[test]
+fn a_caller_read_in_a_row_set_guard_is_listed_and_refused_forbidden() {
+    let ir = row_guards_with(&[(
+        "        when_related: {via: input.parent_id, predicate: account_id != caller.account_id}\n",
+        "        when_related: {entity: example.g.Parent, where: {all: [parent_id == input.parent_id, account_id == caller.account_id]}, exists: false}\n",
+    )]);
+    lists_the_guards_read(&ir, "Bind");
+    let bind = &ir.commands()[&"example.g.Bind".parse().unwrap()];
+    assert_eq!(ess_gen::http::status(&bind.outcomes[1]), "403");
+}
+
+#[test]
+fn a_caller_read_in_a_set_effects_where_is_listed() {
+    let ir = row_guards_with(&[
+        (
+            "    may: [example.g.Open, example.g.Bind]",
+            "    may: [example.g.Open, example.g.Bind, example.g.Rename]",
+        ),
+        (
+            "\nerrors:\n",
+            "\n  - name: example.g.Rename
+    input: [{name: moved_to, type: String}]
+    outcomes:
+      - name: renamed
+        updates: example.g.Parent
+        instances: {where: account_id == caller.account_id}
+        sets: {account_id: input.moved_to}
+        emits: [example.g.Renamed]
+        payload:
+          example.g.Renamed: {moved_to: input.moved_to}
+errors:\n",
+        ),
+        (
+            "events:\n",
+            "events:\n  - name: example.g.Renamed\n    fields:\n      - {name: moved_to, type: String}\n",
+        ),
+        (
+            "      commands: [example.g.Open, example.g.Bind]\n    publishes:\n      events: [example.g.Opened, example.g.Bound]",
+            "      commands: [example.g.Open, example.g.Bind, example.g.Rename]\n    publishes:\n      events: [example.g.Opened, example.g.Bound, example.g.Renamed]",
+        ),
+    ]);
+    lists_the_guards_read(&ir, "Rename");
+}
+
+const VIEW_ROWS: &str =
+    include_str!("../../../verify/ess-conformance/tests/fixtures/caller-view-rows.yaml");
+
+/// The `paths:` entry of the view route whose path ends in `/views/<name>`.
+fn view_route<'a>(openapi: &'a str, name: &str) -> &'a str {
+    let start = openapi
+        .find(&format!("/views/{name}:"))
+        .unwrap_or_else(|| panic!("no route for {name}: {openapi}"));
+    let route = &openapi[start..];
+    let end = route[1..].find("\n  /").map_or(route.len(), |at| at + 1);
+    &route[..end]
+}
+
+#[test]
+fn a_view_selecting_rows_by_a_caller_attribute_lists_it_and_takes_no_parameter_for_it() {
+    let raw = RawSpecFile::parse(VIEW_ROWS).unwrap();
+    let spec = Specification::assemble([(Source::new("caller-view-rows.yaml"), raw)])
+        .unwrap_or_else(|errors| panic!("{errors}"));
+    let ir = compile(&spec, &SourceMap::new()).unwrap();
+    let view = &ir.views()[&"example.v.MyNotes".parse().unwrap()];
+    assert_eq!(
+        ess_gen::http::view_caller_attributes(&ir, view),
+        ["account_id"]
+    );
+    let openapi = artifact(&ir, "openapi");
+    let route = view_route(&openapi, "MyNotes");
+    assert!(
+        route.contains("x-ess-caller:\n      - account_id"),
+        "{route}"
+    );
+    assert!(!route.contains("name: account_id"), "{route}");
+}

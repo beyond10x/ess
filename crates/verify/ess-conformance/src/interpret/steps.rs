@@ -129,11 +129,13 @@ impl Interpreted {
                         &scenario.store,
                         &SemanticViewRequest {
                             view: ViewRef::new(view.name().clone()),
+                            caller: None,
                             params: BTreeMap::new(),
                             consistency: QueryConsistency::Current,
                             correlation: correlation.clone(),
                             deadline: Deadline::at(Timestamp::from_epoch_millis(0)),
                         },
+                        None,
                         None,
                     )?
                     .rows
@@ -366,6 +368,7 @@ views:
         target
             .query_view(SemanticViewRequest {
                 view: ViewRef::new(view.parse().unwrap()),
+                caller: None,
                 params: BTreeMap::new(),
                 consistency: QueryConsistency::Current,
                 correlation: correlation(),

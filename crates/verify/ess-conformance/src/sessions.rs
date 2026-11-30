@@ -396,6 +396,7 @@ impl<T: Interleaved, V: ConformanceTarget> Recording<'_, T, V> {
         let identity = self.ir.entity(&spec.source).identity.name.clone();
         let request = SemanticViewRequest {
             view: ViewRef::new(name),
+            caller: None,
             params: BTreeMap::new(),
             consistency,
             correlation: correlation(self.operations.len() + 1),

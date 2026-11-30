@@ -160,7 +160,7 @@ fn w1_syn1_the_denied_read_names_no_actor_of_another_domain() {
         .steps
         .iter()
         .filter_map(|step| match step {
-            ScenarioStep::ReadAs { actor } => Some(actor.as_ref().map(ToString::to_string)),
+            ScenarioStep::ReadAs { actor, .. } => Some(actor.as_ref().map(ToString::to_string)),
             _ => None,
         })
         .collect();

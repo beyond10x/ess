@@ -104,6 +104,7 @@ fn rows(target: &Interpreted) -> Vec<ViewRow> {
     target
         .query_view(SemanticViewRequest {
             view: "calls.history.CallHistory".parse().unwrap(),
+            caller: None,
             params: BTreeMap::new(),
             consistency: QueryConsistency::Current,
             correlation: context().correlation,

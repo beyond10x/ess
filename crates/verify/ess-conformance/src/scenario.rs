@@ -293,8 +293,9 @@ impl ConformanceSuite {
     /// (beyond10x/ess#542), and to suite/54 when a scenario reads a view through a reference of its
     /// source (beyond10x/ess#564), to suite/56 when a one-time read cell names its reader
     /// (beyond10x/ess#614), to suite/58 when an exact observer carries a `Decimal`, and to suite/60
-    /// when a fixture prelude names a row the deployment provides, and to suite/62 when a response
-    /// observation names a member by its path. Each pair
+    /// when a fixture prelude names a row the deployment provides, to suite/62 when a response
+    /// observation names a member by its path, and to suite/66 when a view is read as a caller
+    /// (ess/39). Each pair
     /// is cumulative over every major below it, so nothing
     /// may lower it.
     fn raise_for_counted_claims(&mut self) {
@@ -307,7 +308,8 @@ impl ConformanceSuite {
     /// it and the selection starts below 44.
     fn counted_claims_floor(&self) -> Option<u32> {
         FEATURE_SCANS.with(|count| count.set(count.get() + 1));
-        crate::member_paths::ordinary_floor(self)
+        crate::view_caller::ordinary_floor(self)
+            .or_else(|| crate::member_paths::ordinary_floor(self))
             .or_else(|| crate::entity_fixtures::ordinary_floor(self))
             .or_else(|| crate::exact_decimal::ordinary_floor(self))
             .or_else(|| crate::one_time_reader::ordinary_floor(self))
@@ -2564,6 +2566,11 @@ pub enum ScenarioStep {
         /// The actor later reads are sent as; `null` for no actor. Always written.
         #[serde(default)]
         actor: Option<ActorRef>,
+        /// The attributes of the caller later reads are sent as (suite/66,
+        /// [`crate::view_caller`]): written where a view read after it selects rows by a caller
+        /// attribute (`filter: account_id == caller.account_id`, ess/39), and empty otherwise.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        caller: BTreeMap<String, Node>,
     },
     /// Require that the immediately preceding command returned without an error.
     ExpectNoError,

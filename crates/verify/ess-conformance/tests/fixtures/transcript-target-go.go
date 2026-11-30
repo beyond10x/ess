@@ -237,6 +237,10 @@ func (b *transcriptTarget) QueryView(r ViewRequest) (ViewResult, error) {
 	if r.Anonymous {
 		request["anonymous"] = true
 	}
+	// A read sent as a caller (suite/66) was recorded with it, and only then.
+	if len(r.Caller) > 0 {
+		request["caller"] = r.Caller
+	}
 	entry, err := b.next("query_view", r.View, request)
 	if err != nil {
 		return ViewResult{}, err

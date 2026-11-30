@@ -53,7 +53,7 @@ use crate::types::{NamedType, TypeBody, TypeRef, TypeRegistry};
 /// Specification format major versions this build implements.
 pub const SUPPORTED_FORMATS: &[u32] = &[
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-    27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
+    27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
 ];
 
 /// What one specification format admits that the format before it did not.
@@ -406,6 +406,14 @@ pub const FORMAT_HISTORY: &[FormatHistoryEntry] = &[
         ],
         stricter: &[],
     },
+    FormatHistoryEntry {
+        major: 39,
+        release: None,
+        added: &[
+            "Every guard that reads rows reads the caller as `when_subject:` does: a `when_related:` predicate, each element of its `all:`, a row set's `where:` and `forall:`, and the `where:` of an `instances:` or `affects:` set effect compare `caller.<attribute>` with `==` or `!=` against a field, `when_related: {via: input.parent_id, predicate: account_id != caller.account_id}`. An attribute that an actor whose `may` names the command does not declare is refused as `conflicting_declaration`, or `undeclared_reference` where no such actor declares it, the hint naming the actor; an ordering or a literal against it is `unobservable_fact`. A refusal guarded so is decided by the caller and answered `403`. A view's `filter:` compares `caller.<attribute>` the same way, alone or under `all:` and `any:`, `filter: account_id == caller.account_id`: every actor whose `may` names the view declares the attribute, a view no actor may read is refused as `undeclared_reference`, and its route takes no parameter for the attribute. Below `ess/39` each is refused as `unsupported_format_version` naming `ess/39`; a model without such a read keeps its IR bytes (beyond10x/ess#636).",
+        ],
+        stricter: &[],
+    },
 ];
 
 // `FORMAT_HISTORY` and `SUPPORTED_FORMATS` name the same majors in the same order, and every row
@@ -563,6 +571,11 @@ impl FormatVersion {
     /// (`story:via-and-instance-may-name-a-member-of-a-struct-input`, beyond10x/ess#640); `ess/37`,
     /// released in 0.93.0 with no construct, keeps its meaning.
     pub const V38: Self = Self(38);
+    /// The caller in every guard that reads rows: a `when_related:` predicate, its `all:`
+    /// elements, a row set's `where:` and `forall:`, and a set effect's `where:` compare
+    /// `caller.<attribute>` with a field, as `when_subject:` does from `ess/16`
+    /// (`story:caller-attributes-are-readable-in-a-when-related-predicate`, beyond10x/ess#636).
+    pub const V39: Self = Self(39);
 
     /// How a format version is written.
     pub const PREFIX: &'static str = "ess/";

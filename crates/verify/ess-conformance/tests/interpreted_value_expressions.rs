@@ -100,6 +100,7 @@ fn rows(target: &Interpreted) -> Vec<ViewRow> {
     target
         .query_view(SemanticViewRequest {
             view: "demo.values.Rows".parse().unwrap(),
+            caller: None,
             params: BTreeMap::new(),
             consistency: QueryConsistency::Current,
             correlation: correlation(),
@@ -441,6 +442,7 @@ fn nested_increment_reads_its_full_pre_outcome_path() {
         let row = &target
             .query_view(SemanticViewRequest {
                 view: "demo.nested.Counters".parse().unwrap(),
+                caller: None,
                 params: BTreeMap::new(),
                 consistency: QueryConsistency::Current,
                 correlation: correlation(),
@@ -550,6 +552,19 @@ fn deeper_and_same_leaf_nested_increments_are_independent_and_optional_absence_i
             .unwrap();
         (target, id.clone())
     };
+    let counters = |target: &Interpreted| {
+        target
+            .query_view(SemanticViewRequest {
+                view: "demo.shapes.Counters".parse().unwrap(),
+                caller: None,
+                params: BTreeMap::new(),
+                consistency: QueryConsistency::Current,
+                correlation: correlation(),
+                deadline: Deadline::at(Timestamp::from_epoch_millis(0)),
+            })
+            .unwrap()
+            .rows
+    };
 
     let (present, id) = run(Some(400));
     present
@@ -561,16 +576,7 @@ fn deeper_and_same_leaf_nested_increments_are_independent_and_optional_absence_i
             correlation: correlation(),
         })
         .unwrap();
-    let row = &present
-        .query_view(SemanticViewRequest {
-            view: "demo.shapes.Counters".parse().unwrap(),
-            params: BTreeMap::new(),
-            consistency: QueryConsistency::Current,
-            correlation: correlation(),
-            deadline: Deadline::at(Timestamp::from_epoch_millis(0)),
-        })
-        .unwrap()
-        .rows[0];
+    let row = &counters(&present)[0];
     assert_eq!(row["left"], nested_map(101));
     assert_eq!(row["right"], nested_map(202));
     assert_eq!(
@@ -580,16 +586,7 @@ fn deeper_and_same_leaf_nested_increments_are_independent_and_optional_absence_i
     assert_eq!(row["maybe"], nested_map(404));
 
     let (absent, id) = run(None);
-    let before = absent
-        .query_view(SemanticViewRequest {
-            view: "demo.shapes.Counters".parse().unwrap(),
-            params: BTreeMap::new(),
-            consistency: QueryConsistency::Current,
-            correlation: correlation(),
-            deadline: Deadline::at(Timestamp::from_epoch_millis(0)),
-        })
-        .unwrap()
-        .rows;
+    let before = counters(&absent);
     let error = absent
         .execute_command(SemanticCommandRequest {
             command: "demo.shapes.Advance".parse().unwrap(),
@@ -600,16 +597,7 @@ fn deeper_and_same_leaf_nested_increments_are_independent_and_optional_absence_i
         })
         .unwrap_err();
     assert!(error.to_string().contains("maybe.amount"), "{error}");
-    let after = absent
-        .query_view(SemanticViewRequest {
-            view: "demo.shapes.Counters".parse().unwrap(),
-            params: BTreeMap::new(),
-            consistency: QueryConsistency::Current,
-            correlation: correlation(),
-            deadline: Deadline::at(Timestamp::from_epoch_millis(0)),
-        })
-        .unwrap()
-        .rows;
+    let after = counters(&absent);
     assert_eq!(
         after, before,
         "an absent Optional parent publishes no write"

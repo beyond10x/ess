@@ -18,6 +18,7 @@ use ess_compiler::ir::{
 use ess_domain::types::Primitive;
 use ess_domain::view::AggregateFunction;
 use ess_primitives::facts::FactPath;
+use ess_primitives::predicate::Predicate;
 
 use crate::determined::{self, Env, Kind, Resolved};
 
@@ -65,6 +66,9 @@ pub(crate) fn view(ir: &EssIr, view: &ResolvedView) -> Result<(), String> {
                  that a generated view query does not read, in `filter:`"
             ));
         }
+        // ess/39: a filter comparing a field with `caller.<attribute>` holds the rows of whoever
+        // reads it. The query reads each such attribute of the caller the read is sent as, once,
+        // before the rows, and refuses a read sent as no caller that states it, by name.
         determined::supported(ir, &Env::Row(entity, &view.params), filter)
             .map_err(|construct| format!("{construct}, in `filter:`"))?;
     }
@@ -72,6 +76,25 @@ pub(crate) fn view(ir: &EssIr, view: &ResolvedView) -> Result<(), String> {
         || projected(ir, view, entity),
         |aggregation| aggregated(ir, view, entity, aggregation),
     )
+}
+
+/// Every caller attribute `predicate` reads (ess/39), each once, in the order it first reads them;
+/// none where `entity` has a field named `caller`, which the predicate reads instead.
+pub(crate) fn caller_attributes(entity: &ResolvedEntity, predicate: &Predicate) -> Vec<String> {
+    let caller = ess_domain::command::caller_value::CALLER_NAMESPACE;
+    if entity.fields.iter().any(|field| field.name == caller) {
+        return Vec::new();
+    }
+    let mut attributes: Vec<String> = Vec::new();
+    for path in predicate.fact_paths() {
+        if path.namespace() == caller && path.segments().len() > 1 {
+            let attribute = &path.segments()[1];
+            if !attributes.contains(attribute) {
+                attributes.push(attribute.clone());
+            }
+        }
+    }
+    attributes
 }
 
 /// `Ok` where the query applies every parameter the view declares: a view without one, or one each
@@ -148,6 +171,13 @@ fn aggregated(
             .map_err(|construct| format!("{construct}, in the field `{name}`"))?;
         // A measure's condition (beyond10x/ess#363) is rendered as a filter is, over one stored row.
         if let Some(condition) = &aggregate.r#where {
+            // The caller is read for `filter:` alone, as the interpreted target reads it.
+            if let Some(attribute) = caller_attributes(entity, condition).first() {
+                return Err(format!(
+                    "`caller.{attribute}`, an attribute of the caller of the read, in the \
+                     condition of the field `{name}`"
+                ));
+            }
             determined::supported(ir, &Env::Row(entity, &[]), condition).map_err(|construct| {
                 format!("{construct}, in the condition of the field `{name}`")
             })?;

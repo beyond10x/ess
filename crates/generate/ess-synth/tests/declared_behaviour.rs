@@ -723,7 +723,8 @@ fn plan_contract_states_existing_instance_exception_for_related_commands() {
 }
 
 /// A command with an input refusal, a `before_row: true` external, `existing_instance:`, a missing
-/// related row and a present one, in source format `format`; its obligation contract. Below
+/// related row and a present one, in source format `format`; its obligation contract. The shelf's
+/// `aisle`, read from the one rack a selector selects, keeps the command owed in every format. Below
 /// `ess/27`, which refuses `before_row:` beside `when_related:` and a row set beside a named row,
 /// the external is answered in declaration order and the row-set refusal is left out.
 fn one_rule_contract(format: &str) -> String {
@@ -740,7 +741,7 @@ fn one_rule_contract(format: &str) -> String {
     let plan = SynthesisPlan::of(&compile_text(&text));
     match plan.disposition_of(CapabilityKind::CommandBehavior, "depot.racks.AddShelf") {
         Some(SynthesisDisposition::Obligation(obligation)) => obligation.contract.clone(),
-        other => panic!("an `external:` branch keeps the command owed: {other:?}"),
+        other => panic!("the value read from a selected row keeps the command owed: {other:?}"),
     }
 }
 
@@ -765,6 +766,7 @@ entities:
       - {{name: rack_id, type: depot.racks.RackId}}
       - {{name: slot, type: String}}
       - {{name: label, type: String}}
+      - {{name: aisle, type: String}}
     relations:
       - {{name: rack, kind: references, target: depot.racks.Rack, cardinality: one, via: rack_id}}
     lifecycle: {{initial: Stocked, states: [Stocked], terminal: [Stocked]}}
@@ -797,7 +799,11 @@ commands:
       - name: added
         creates: depot.racks.Shelf
         instance: shelf_id
-        sets: {{rack_id: input.rack_id, slot: input.slot, label: input.label}}
+        sets:
+          rack_id: input.rack_id
+          slot: input.slot
+          label: input.label
+          aisle: {{related: {{entity: depot.racks.Rack, where: rack_id == input.rack_id, field: aisle}}}}
         emits: [depot.racks.ShelfAdded]
         payload:
           depot.racks.ShelfAdded: {{shelf_id: input.shelf_id}}
@@ -2754,11 +2760,11 @@ fn a_related_row_no_accepting_component_stores_stays_owed() {
 const IDENTITY_BESIDE_REPRO: &str =
     include_str!("../../../specify/ess-domain/tests/fixtures/identity-beside-row-set.yaml");
 
-/// From `ess/32` an identity-addressed `when_related:` beside a row set validates (beyond10x/ess#554),
-/// and generated Rust and Go still read no row set: the command stays an obligation, named, and
-/// `AddPort` beside it is generated. With one named row, the row set is what keeps it owed.
+/// From `ess/32` an identity-addressed `when_related:` beside a row set validates (beyond10x/ess#554).
+/// With two named rows the command stays an obligation, named by the rows; with one, the row set
+/// beside it is generated too, and so is `AddPort`.
 #[test]
-fn identity_and_row_set_guards_stay_an_obligation() {
+fn identity_and_row_set_guards_are_generated_beside_one_named_row() {
     let at_32 = IDENTITY_BESIDE_REPRO.to_owned();
     assert!(at_32.starts_with("format: ess/32\n"));
     let one_row = at_32
@@ -2779,22 +2785,19 @@ fn identity_and_row_set_guards_stay_an_obligation() {
             1,
         );
     assert!(!one_row.contains("input.to_port, "), "{one_row}");
-    for (model, names) in [
-        (&at_32, "`when_related:`"),
-        (
-            &one_row,
-            "a guard over the rows a selector selects (`when_related: {entity, where, exists | \
-             count | forall}`)",
-        ),
-    ] {
+    for (model, names) in [(&at_32, Some("`when_related:`")), (&one_row, None)] {
         let ir = compile_text(model);
         let plan = SynthesisPlan::of(&ir);
-        match plan.disposition_of(CapabilityKind::CommandBehavior, "wiring.board.Connect") {
-            Some(SynthesisDisposition::Obligation(obligation)) => {
+        match (
+            plan.disposition_of(CapabilityKind::CommandBehavior, "wiring.board.Connect"),
+            names,
+        ) {
+            (Some(SynthesisDisposition::Obligation(obligation)), Some(names)) => {
                 let why = obligation.reason.describes();
                 assert!(why.contains(names), "names `{names}`, not: {why}");
             }
-            other => panic!("`wiring.board.Connect` stays an obligation, not {other:?}"),
+            (Some(SynthesisDisposition::Generated), None) => {}
+            (other, _) => panic!("`wiring.board.Connect` is {other:?}, expected {names:?}"),
         }
         assert_eq!(
             plan.disposition_of(CapabilityKind::CommandBehavior, "wiring.board.AddPort"),
@@ -3145,4 +3148,81 @@ fn narrowed_reads_and_mechanical_conversions_pass_their_suites_go() {
         let statuses = served_suite(text, case, Target::Go);
         related::assert_passes(&format!("Go {case}"), &statuses, outcomes);
     }
+}
+
+// ---- a caller read in a guard that reads rows (ess/39, beyond10x/ess#636) ----------------------
+
+/// The repro of beyond10x/ess#636: `Bind` refuses a parent another caller's account holds.
+const ROW_GUARDS: &str =
+    include_str!("../../../verify/ess-conformance/tests/fixtures/caller-row-guards.yaml");
+
+/// The generated Rust and Go behaviour of `Bind` reads the caller's account through the context
+/// port and compares the related row's with it.
+#[test]
+fn a_related_row_predicate_reading_the_caller_is_generated_over_the_context_port() {
+    let ir = compile_text(ROW_GUARDS);
+    assert_eq!(
+        SynthesisPlan::of(&ir).disposition_of(CapabilityKind::CommandBehavior, "example.g.Bind"),
+        Some(&SynthesisDisposition::Generated)
+    );
+    let rust = synthesize_for(&ir, Target::Rust).expect("Rust");
+    let behaviour = &rust.artifacts["crates/example-types/src/behaviour.rs"].contents;
+    let bind = &behaviour[behaviour.find("fn bind(").expect("Bind's behaviour")..];
+    let elsewhere = &bind[bind.find("// `elsewhere`").expect("its branch")..];
+    let elsewhere = &elsewhere[..elsewhere.find("// `bound`").expect("the next branch")];
+    assert!(
+        elsewhere.contains("related.data.account_id")
+            && elsewhere.contains("try_caller_account_id"),
+        "{elsewhere}"
+    );
+    let go = synthesize_for(&ir, Target::Go).expect("Go");
+    let behaviour = &go.artifacts["types/behaviour/behaviour.go"].contents;
+    let bind = &behaviour[behaviour
+        .find("func (b *Generated) Bind(")
+        .expect("Bind's behaviour")..];
+    let elsewhere = &bind[bind.find("// `elsewhere`").expect("its branch")..];
+    let elsewhere = &elsewhere[..elsewhere.find("// `bound`").expect("the next branch")];
+    assert!(
+        elsewhere.contains("related.Data.AccountId") && elsewhere.contains("readCallerAccountId"),
+        "{elsewhere}"
+    );
+}
+
+/// A row-set guard reading the caller is generated too: its selector reads the caller's account
+/// through the context port for each listed row.
+#[test]
+fn a_row_set_guard_reading_the_caller_is_generated_over_the_context_port() {
+    let text = ROW_GUARDS.replacen(
+        "        when_related: {via: input.parent_id, predicate: account_id != caller.account_id}\n",
+        "        when_related: {entity: example.g.Parent, where: {all: [parent_id == input.parent_id, account_id == caller.account_id]}, exists: false}\n",
+        1,
+    );
+    assert_ne!(text, ROW_GUARDS);
+    let ir = compile_text(&text);
+    assert_eq!(
+        SynthesisPlan::of(&ir).disposition_of(CapabilityKind::CommandBehavior, "example.g.Bind"),
+        Some(&SynthesisDisposition::Generated)
+    );
+    let rust = synthesize_for(&ir, Target::Rust).expect("Rust");
+    let behaviour = &rust.artifacts["crates/example-types/src/behaviour.rs"].contents;
+    let bind = &behaviour[behaviour.find("fn bind(").expect("Bind's behaviour")..];
+    let elsewhere = &bind[bind.find("// `elsewhere`").expect("its branch")..];
+    let elsewhere = &elsewhere[..elsewhere.find("// `bound`").expect("the next branch")];
+    assert!(
+        elsewhere.contains("ParentStorage::list(&self.ports)")
+            && elsewhere.contains("listed.data.account_id")
+            && elsewhere.contains("try_caller_account_id"),
+        "{elsewhere}"
+    );
+    let go = synthesize_for(&ir, Target::Go).expect("Go");
+    let behaviour = &go.artifacts["types/behaviour/behaviour.go"].contents;
+    let bind = &behaviour[behaviour
+        .find("func (b *Generated) Bind(")
+        .expect("Bind's behaviour")..];
+    let elsewhere = &bind[bind.find("// `elsewhere`").expect("its branch")..];
+    let elsewhere = &elsewhere[..elsewhere.find("// `bound`").expect("the next branch")];
+    assert!(
+        elsewhere.contains(".ParentStorage.List()") && elsewhere.contains("readCallerAccountId"),
+        "{elsewhere}"
+    );
 }

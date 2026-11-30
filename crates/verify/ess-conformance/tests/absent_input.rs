@@ -417,6 +417,7 @@ fn interpreted_absence_preserves_rows_and_differs_from_empty_and_ungranted_reque
     let view = target
         .query_view(SemanticViewRequest {
             view: "demo.notes.NoteDetails".parse().unwrap(),
+            caller: None,
             params: BTreeMap::new(),
             consistency: QueryConsistency::Current,
             correlation,
