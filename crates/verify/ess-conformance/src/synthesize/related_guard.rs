@@ -1654,15 +1654,19 @@ pub(super) fn open_key() -> String {
     open_key_of(|_| true)
 }
 
-/// [`open_key`] of only the searches and setup runs open for a command in `commands`. A
-/// computation that sends no command outside `commands` opens no other search, so these are the
-/// only open ones [`opening`] and [`own_opening`] can cut inside it; one open for another command
-/// decides nothing there.
+/// [`open_key`] of only the searches and setup runs open for a command in `commands`, and how many
+/// setup runs are open as their own scenario in all. A computation that sends no command outside
+/// `commands` opens no other search, so these are the only open ones [`opening`] and
+/// [`own_opening`] can cut inside it. A setup run open for another command still counts toward
+/// [`OWN_NESTING`], which decides whether a run inside may be arranged as its own scenario: a
+/// creation refused under that bound, inside a send arranged as its own scenario, was answered from
+/// memory where the bound did not apply, and refused there too.
 pub(super) fn open_key_within(commands: &BTreeSet<QualifiedName>) -> String {
     open_key_of(|command| commands.contains(command))
 }
 
-/// [`open_key`] of the open searches and setup runs whose command `keeps` takes.
+/// [`open_key`] of the open searches and setup runs whose command `keeps` takes, and the number of
+/// setup runs open as their own scenario.
 fn open_key_of(keeps: impl Fn(&QualifiedName) -> bool) -> String {
     let beside = BESIDE_OPEN.with(|open| {
         open.borrow()
@@ -1674,16 +1678,16 @@ fn open_key_of(keeps: impl Fn(&QualifiedName) -> bool) -> String {
             .join(",")
     });
     OWN_OPEN.with(|open| {
+        let open = open.borrow();
         let own: Vec<String> = open
-            .borrow()
             .iter()
             .filter(|(_, command, _)| keeps(command))
             .map(|(model, command, outcome)| format!("{model:p}:{command}/{outcome}"))
             .collect();
-        if own.is_empty() {
+        if open.is_empty() {
             beside
         } else {
-            format!("{beside}|own:{}", own.join(","))
+            format!("{beside}|own:{}|{}", own.join(","), open.len())
         }
     })
 }
@@ -3791,6 +3795,77 @@ fn drive_several(
         }
         other => other,
     }
+    .or_else(|cause| {
+        drive_left_out(
+            ir,
+            driver,
+            instance,
+            actors,
+            distinction,
+            (bound, known),
+            input,
+            arranging,
+        )
+        .map_err(|_| cause)
+    })
+}
+
+/// [`drive_several`] where neither the strict search nor the branch's own scenario found a run:
+/// the run sent with every `Optional` input reference the branch reads no row through left out
+/// ([`without_optional_references`]), which reads no row there and selects no `when_related`
+/// branch over it, as the branch's own scenario is sent where no arrangement with a row for every
+/// reference stands ([`optional_left_out`]). Refused where the branch reads every such reference,
+/// where the caller bound one, and where no row is read once they are left out.
+///
+/// A row beside whose guard compares it with the input (`delegate != input.poster`) holds for no
+/// input but some, so the strict search finds none, and the branch's own scenario is nested at
+/// most [`OWN_NESTING`] deep: a note arranged for a later run, posted on a board whose creator
+/// reads a row of its own beside another, was refused as reached by no input, though a note
+/// posted with no grant needs neither.
+// One argument per thing an arranging run is told, as [`drive`] takes them.
+#[allow(clippy::too_many_arguments)]
+fn drive_left_out(
+    ir: &EssIr,
+    driver: &super::Driver<'_>,
+    instance: Option<&crate::scenario::InstanceName>,
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+    distinction: Distinction,
+    (bound, known): (
+        &BTreeMap<String, crate::scenario::InstanceName>,
+        &[super::ScenarioStep],
+    ),
+    input: Option<&BTreeMap<String, Node>>,
+    arranging: &[&EntityHandle],
+) -> Result<super::Invocation, RefusalCause> {
+    let left = optional_references(driver.command, driver.outcome);
+    if left.iter().any(|field| bound.contains_key(*field)) {
+        return Err(unarranged());
+    }
+    let reduced =
+        without_optional_references(driver.command, driver.outcome).ok_or_else(unarranged)?;
+    if rows(&reduced).is_empty() {
+        return Err(unarranged());
+    }
+    let chosen = input.map(|chosen| {
+        let mut chosen = chosen.clone();
+        chosen.retain(|field, _| !left.contains(&field.as_str()));
+        chosen
+    });
+    let around = super::Driver {
+        command: &reduced,
+        outcome: kept(&reduced, driver.outcome)?,
+        effect: driver.effect,
+    };
+    drive(
+        ir,
+        &around,
+        instance,
+        actors,
+        distinction,
+        (bound, known),
+        chosen.as_ref(),
+        arranging,
+    )
 }
 
 /// Whether a setup run of `driver` may be arranged as its own scenario: a creating branch,
@@ -5955,9 +6030,15 @@ fn identity_cuts(
 /// `input`, its fields the refusals of `steer` read sent so that none of them is selected on the
 /// addressed row `addressed` holds: each comparison of a refusal with the input grounded on the
 /// values the row holds ([`subject_fact::grounded`]) and searched beside the command's input
-/// guards, and the first candidate taken whose fields leave every refusal refuted and, where the
-/// related row `row` is arranged, `outcome` selected on it. `input` itself where it already
+/// guards, and the first candidate taken whose fields leave every refusal refuted, every
+/// input-guarded refusal answered before `outcome` refuted ([`answered_first_claims`]) and, where
+/// the related row `row` is arranged, `outcome` selected on it. `input` itself where it already
 /// leaves every refusal refuted; `None` where no candidate does.
+///
+/// A field such a refusal reads beside the row (`reader != caller.party` beside
+/// `to != input.reader`) is sent as the candidate holds it: with no row arranged, as for an
+/// `exists: false` branch, nothing else decided that refusal on the new value, and a scenario of
+/// `unknown-turn` was sent with the reader the addressed row names, not the caller's party.
 fn past_refusals(
     ir: &EssIr,
     (command, outcome, entity): (&ResolvedCommand, &ResolvedOutcome, &EntityHandle),
@@ -5981,6 +6062,14 @@ fn past_refusals(
     );
     let mut guards: Vec<&Predicate> = command.outcomes.iter().filter_map(input_guard).collect();
     guards.extend(grounded.iter());
+    let first = answered_first_claims(ir, command, outcome);
+    let refutes_first = |next: &BTreeMap<String, Node>| {
+        flatten(ir, command, next).is_ok_and(|facts| {
+            first
+                .iter()
+                .all(|guard| matches!(facts.decide(guard), crate::decision::Decision::Refuted(_)))
+        })
+    };
     let mut tried = candidates(ir, command, &guards, distinction).unwrap_or_default();
     tried.extend(candidates(ir, command, &guards, retry(distinction)).unwrap_or_default());
     tried.into_iter().find_map(|candidate| {
@@ -5992,6 +6081,7 @@ fn past_refusals(
             };
         }
         (addressed.answers(ir, command, steer.refusals, &next) == Truth::False
+            && refutes_first(&next)
             && row.is_none_or(|row| chooses(ir, command, outcome, entity, (row, None), &next)))
         .then_some(next)
     })

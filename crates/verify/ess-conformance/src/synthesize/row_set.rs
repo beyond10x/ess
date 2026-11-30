@@ -1078,6 +1078,12 @@ fn reaches(
 /// ([`super::related_guard::serves_input`]); else the first candidate, steered on the values the
 /// rows hold ([`super::related_guard::grounded_on`]), that reaches `outcome` and on which every
 /// named row does, the identity `kept` names carried over. Refused where no candidate does.
+///
+/// A candidate names every row `named` arranged, by the identity `input` gave it: the search is
+/// steered to hold each such field, and the value is carried over. Chosen anew, a candidate could
+/// leave an `Optional` reference out, where that refuted an earlier refusal most simply
+/// (`all: [defined(grant_id), …]`); the row then stood arranged beside a send that names no row,
+/// and a refusal over it was expected where the target answers a later branch.
 fn input_beside(
     ir: &EssIr,
     (command, outcome): (&ResolvedCommand, &ResolvedOutcome),
@@ -1098,16 +1104,29 @@ fn input_beside(
         .iter()
         .flat_map(|(via, row)| super::related_guard::grounded_on(ir, command, (via, row)))
         .collect();
+    let naming: Vec<&str> = named
+        .named
+        .iter()
+        .map(|(via, _)| *via)
+        .filter(|via| input.contains_key(*via))
+        .collect();
+    let held: Vec<Predicate> = naming
+        .iter()
+        .map(|via| Predicate::Defined(FactPath::from_segments([*via])))
+        .collect();
     let (own, refute) = input_guards(ir, command, outcome);
     let mut guards: Vec<&Predicate> = own.into_iter().collect();
     guards.extend(refute.iter().copied());
     guards.extend(&hints);
+    guards.extend(&held);
     let candidates =
         candidates(ir, command, &guards, Distinction::PLAIN).map_err(RefusalCause::NoWitness)?;
     let tried = candidates.len();
     for mut candidate in candidates {
-        if let Some((field, value)) = kept.and_then(|field| Some((field, input.get(field)?))) {
-            candidate.insert(field.to_owned(), value.clone());
+        for field in kept.into_iter().chain(naming.iter().copied()) {
+            if let Some(value) = input.get(field) {
+                candidate.insert(field.to_owned(), value.clone());
+            }
         }
         if reaches(ir, command, outcome, &candidate, &[])?
             && named.named.iter().all(|(via, _)| serves(via, &candidate))
