@@ -621,6 +621,9 @@ fn helpers(out: &mut String, uses: &Uses) {
     if uses.helpers.contains("compare_with_now") {
         out.push_str(COMPARE_WITH_NOW);
     }
+    if uses.helpers.contains("text_part") {
+        out.push_str(TEXT_PART);
+    }
     if uses.helpers.contains("compare_instants")
         || uses.helpers.contains("compare_offset_instants")
         || uses.helpers.contains("compare_with_now")
@@ -729,6 +732,24 @@ fn compare_instants(
     accepts: fn(core::cmp::Ordering) -> bool,
 ) -> Option<bool> {
     Some(accepts(instant_of(&left?)?.cmp(&instant_of(&right?)?)))
+}
+";
+
+/// One part of a text cut at a separator, `split_part` (ess/40, `docs/design/text-split-part.md`),
+/// written only where a guard reads one.
+const TEXT_PART: &str = "
+/// One part of `text` cut at `separator`, counted from `1` at the front and `-1` at the back:
+/// `None` past the parts there are.
+fn text_part(text: &str, separator: &str, position: i64) -> Option<String> {
+    let parts: Vec<&str> = text.split(separator).collect();
+    let index = if position > 0 {
+        usize::try_from(position - 1).ok()?
+    } else {
+        parts
+            .len()
+            .checked_sub(usize::try_from(position.unsigned_abs()).ok()?)?
+    };
+    parts.get(index).map(|part| (*part).to_owned())
 }
 ";
 
@@ -1629,12 +1650,13 @@ impl<'a> Writer<'a> {
                         out.push_str(&self.stored_read(outcome));
                     }
                     let guard = self.related_guard(outcome);
+                    let present = self.related_present(outcome);
                     let held = stored_row(outcome);
                     let taken = self.take(outcome, held);
                     let _ = writeln!(
                         out,
                         "        // `{}`: a present related row's refusal, before every accepting \
-                         branch.\n        if let Some(related) = &related {{\n        if {guard} \
+                         branch.\n        {present} {{\n        if {guard} \
                          {{\n{taken}        }}\n        }}",
                         outcome.name
                     );
@@ -1733,11 +1755,12 @@ impl<'a> Writer<'a> {
                 ..
             } => {
                 let guard = self.related_guard(outcome);
+                let present = self.related_present(outcome);
                 let taken = self.take(outcome, held);
                 let _ = writeln!(
                     out,
                     "        // `{}`: selected by the present related row, in declaration \
-                     order.\n        if let Some(related) = &related {{\n        if {guard} \
+                     order.\n        {present} {{\n        if {guard} \
                      {{\n{taken}        }}\n        }}",
                     outcome.name
                 );
@@ -1969,6 +1992,31 @@ impl<'a> Writer<'a> {
         self.decided(&truth)
     }
 
+    /// The test opening a predicate branch over the present related row: the row bound as
+    /// `related` where the predicate reads a stored field or the state of it, and only its
+    /// presence where it reads the input alone (`split_part(input.unit_id, ":", 1) !=
+    /// input.plan_id`), so no binding is left unused.
+    fn related_present(&self, outcome: &ResolvedOutcome) -> &'static str {
+        let ResolvedCondition::Related {
+            entity,
+            test: ResolvedRelatedTest::Holds { predicate },
+            ..
+        } = &outcome.condition
+        else {
+            unreachable!("only a predicate branch reads the present related row")
+        };
+        let env = Env::Subject(self.command, self.ir.entity(entity));
+        let reads_row = predicate.fact_paths().into_iter().any(|path| {
+            determined::resolve(self.ir, &env, path)
+                .is_ok_and(|resolved| matches!(resolved.root, Root::Stored(_) | Root::State))
+        });
+        if reads_row {
+            "if let Some(related) = &related"
+        } else {
+            "if related.is_some()"
+        }
+    }
+
     /// Whether `outcome` is a row set's refusal, which step 5 answers before every accepting
     /// branch; a re-key's collision refusal is answered by its own lookup.
     fn row_set_refusal(&self, outcome: &ResolvedOutcome) -> bool {
@@ -2077,11 +2125,12 @@ impl<'a> Writer<'a> {
                     ..
                 } if with_related && outcome.error.is_none() => {
                     let guard = self.related_guard(outcome);
+                    let present = self.related_present(outcome);
                     let check = self.check_subject(outcome);
                     breaks = true;
                     let _ = writeln!(
                         arms,
-                        "            if let Some(related) = &related {{\n            if {guard} \
+                        "            {present} {{\n            if {guard} \
                          {{\n{check}                break 'precheck;\n            }}\n            }}"
                     );
                 }
@@ -3573,7 +3622,7 @@ impl Guards<'_> {
                 Step::Field(field) => {
                     let _ = write!(out, ".map(|value| &value.{})", name::value_ident(field));
                 }
-                Step::Count | Step::Utf8Bytes => {}
+                Step::Count | Step::Utf8Bytes | Step::Part { .. } => {}
             }
         }
         out
@@ -3594,6 +3643,20 @@ impl Guards<'_> {
     /// A path as the `Option` of what its kind compares: a decimal rendering for a number, the text
     /// of a string, identity or enum, a `bool`.
     fn read(&mut self, resolved: &Resolved) -> String {
+        // One part of a text (ess/40): the text read, then cut, absent past the parts there are.
+        if let Some(Step::Part {
+            separator,
+            position,
+        }) = resolved.steps.last()
+        {
+            let mut text = resolved.clone();
+            text.steps.pop();
+            let read = self.read(&text);
+            self.uses.helpers.insert("text_part");
+            return format!(
+                "{read}.and_then(|value| text_part(&value, {separator:?}, {position}))"
+            );
+        }
         let reference = self.reference(resolved);
         // A collection's element count, or a `String`'s UTF-8 bytes: `str::len` is the byte length.
         if matches!(resolved.steps.last(), Some(Step::Count | Step::Utf8Bytes)) {
