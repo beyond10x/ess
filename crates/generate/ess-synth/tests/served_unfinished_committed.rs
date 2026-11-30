@@ -421,7 +421,6 @@ fn go(directory: &Path, arguments: &[&str]) -> Output {
     let output = Command::new("go")
         .args(arguments)
         .current_dir(directory)
-        .env("GOCACHE", scratch("gocache"))
         .env("GOFLAGS", "-mod=mod")
         .env("GOPROXY", "off")
         .env("GOTOOLCHAIN", "local")
@@ -462,7 +461,6 @@ fn go_output() -> &'static String {
             ],
         );
         let _ = std::fs::remove_dir_all(&directory);
-        let _ = std::fs::remove_dir_all(scratch("gocache"));
         assert!(ran.status.success(), "the Go harness builds and runs");
         String::from_utf8_lossy(&ran.stdout)
             .lines()

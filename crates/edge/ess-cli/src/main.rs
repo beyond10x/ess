@@ -29,6 +29,7 @@ mod target_process;
 mod toolchain;
 mod transport;
 mod ui;
+mod vendor;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -198,6 +199,40 @@ enum SpecifyCommand {
         #[arg(long, value_enum, default_value_t = Format::Text)]
         format: Format,
     },
+    /// Write a consumer's copy of an owner's type and the composition entries that prove it.
+    ///
+    /// The copy is the type and every named type it reaches, renamed into `--into` with every
+    /// field, wire name, presence, invariant and variant attribute kept, in one source file headed
+    /// by the owner's system, version and IR digest. The fragment holds both `services:` entries,
+    /// the consumer pinned with the copy in it, and one `conformances:` entry per copied type.
+    Vendor {
+        /// The owner specification, written `service-key=path` as `compose --service` takes it.
+        #[arg(long, value_name = "KEY=PATH")]
+        from: String,
+        /// The consumer specification, written `service-key=path`; its key is each
+        /// conformance's `local` service.
+        #[arg(long, value_name = "KEY=PATH")]
+        service: String,
+        /// The consumer's component in the fragment. Default: the one whose `owns` names
+        /// `--into`.
+        #[arg(long)]
+        component: Option<String>,
+        /// The owner's type to copy, with every named type it reaches.
+        #[arg(long = "type", value_name = "NAME")]
+        type_name: String,
+        /// The consumer domain the copies are declared in.
+        #[arg(long, value_name = "DOMAIN")]
+        into: String,
+        /// Where to write the source file holding the copies.
+        #[arg(long)]
+        out: PathBuf,
+        /// Where to write the composition fragment.
+        #[arg(long)]
+        conformances: PathBuf,
+        /// Write nothing; exit 1 naming each copy that differs from what would be written.
+        #[arg(long)]
+        check: bool,
+    },
     /// Inspect one declaration in resolved IR.
     Inspect {
         #[command(flatten)]
@@ -327,6 +362,14 @@ enum GenerateCommand {
         /// `crate`.
         #[arg(long, value_enum, default_value_t = SynthesisLayout::Workspace)]
         layout: SynthesisLayout,
+        /// The package name of the one crate `--layout crate` writes; without it the crate is
+        /// named for the system. Only with `--layout crate`.
+        #[arg(long, value_name = "NAME")]
+        package: Option<String>,
+        /// Leave the `[workspace]` table out of the one crate's `Cargo.toml`, so the crate can be a
+        /// member of an enclosing workspace. Only with `--layout crate`.
+        #[arg(long)]
+        no_workspace_table: bool,
         #[arg(long)]
         out: Option<PathBuf>,
         #[arg(long, value_enum, default_value_t = Format::Text)]
@@ -1777,6 +1820,25 @@ fn specify_area(command: SpecifyCommand) -> Result<ExitCode> {
             ownership_root.as_deref(),
             format,
         ),
+        SpecifyCommand::Vendor {
+            from,
+            service,
+            component,
+            type_name,
+            into,
+            out,
+            conformances,
+            check,
+        } => vendor::run(&vendor::Request {
+            from,
+            service,
+            component,
+            type_name,
+            into,
+            out,
+            conformances,
+            check,
+        }),
         SpecifyCommand::Inspect { input, name } => inspect(&input.path, &name, input.format),
         SpecifyCommand::Graph { input, format } => graph(&input.path, format),
         SpecifyCommand::Realization { command } => realization(&command),
@@ -1796,6 +1858,8 @@ fn generate_area(command: GenerateCommand) -> Result<ExitCode> {
             input,
             target,
             layout,
+            package,
+            no_workspace_table,
             out,
             format,
             http,
@@ -1804,6 +1868,10 @@ fn generate_area(command: GenerateCommand) -> Result<ExitCode> {
             &input.path,
             target,
             layout,
+            &ess_synth::CrateManifest {
+                package,
+                no_workspace_table,
+            },
             out.as_deref(),
             format,
             http.as_deref().map(|binding| (binding, refines.as_deref())),
@@ -3734,6 +3802,7 @@ fn synthesize(
     path: &Path,
     target: SynthesisTarget,
     layout: SynthesisLayout,
+    manifest: &ess_synth::CrateManifest,
     out: Option<&Path>,
     format: Format,
     http: Option<(&Path, Option<&Path>)>,
@@ -3757,30 +3826,38 @@ fn synthesize(
             None => return Ok(ExitCode::from(1)),
         },
     };
-    let synthesis =
-        match ess_synth::synthesize_bound(&ir, target.target(), layout.layout(), bound.as_ref()) {
-            Ok(synthesis) => synthesis,
-            Err(ess_synth::SynthesisFailure::Binding(refusal)) => {
-                let named =
-                    http.map_or_else(String::new, |(binding, _)| binding.display().to_string());
-                eprintln!("{named} cannot be served:\n{refusal}");
-                return Ok(ExitCode::from(1));
+    let synthesis = match ess_synth::synthesize_crate(
+        &ir,
+        target.target(),
+        layout.layout(),
+        manifest,
+        bound.as_ref(),
+    ) {
+        Ok(synthesis) => synthesis,
+        Err(ess_synth::SynthesisFailure::Binding(refusal)) => {
+            let named = http.map_or_else(String::new, |(binding, _)| binding.display().to_string());
+            eprintln!("{named} cannot be served:\n{refusal}");
+            return Ok(ExitCode::from(1));
+        }
+        Err(ess_synth::SynthesisFailure::Manifest(refusal)) => {
+            eprintln!("error: {refusal}");
+            return Ok(ExitCode::from(2));
+        }
+        Err(ess_synth::SynthesisFailure::Layout(refusal)) => {
+            // A usage error, decided before anything is planned: no plan to render, nothing
+            // written, and the exit status clap gives any other flag it refuses.
+            eprintln!("error: {refusal}");
+            return Ok(ExitCode::from(2));
+        }
+        Err(ess_synth::SynthesisFailure::Target(failure)) => {
+            if matches!(format, Format::Text) {
+                println!("{failure}");
+            } else {
+                render(&failure, format)?;
             }
-            Err(ess_synth::SynthesisFailure::Layout(refusal)) => {
-                // A usage error, decided before anything is planned: no plan to render, nothing
-                // written, and the exit status clap gives any other flag it refuses.
-                eprintln!("error: {refusal}");
-                return Ok(ExitCode::from(2));
-            }
-            Err(ess_synth::SynthesisFailure::Target(failure)) => {
-                if matches!(format, Format::Text) {
-                    println!("{failure}");
-                } else {
-                    render(&failure, format)?;
-                }
-                return Ok(ExitCode::from(1));
-            }
-        };
+            return Ok(ExitCode::from(1));
+        }
+    };
     write_owned_artifacts(out, "synthesis", &synthesis.artifacts)?;
     if matches!(format, Format::Text) {
         let counts = synthesis.plan.counts();
@@ -3855,9 +3932,13 @@ fn conform(command: ConformCommand) -> Result<ExitCode> {
             out,
         } => coverage::select(suite.as_deref(), suite_input.as_deref(), &ids, &out),
         ConformCommand::Diff { from, to, format } => conform_diff(&from, &to, format),
-        command @ ConformCommand::Run { jobs, .. } => {
-            with_job_count(jobs, || conform_run(command))?
-        }
+        command @ ConformCommand::Run {
+            suite: None,
+            suite_input: None,
+            jobs,
+            ..
+        } => with_job_count(jobs, || conform_run(command))?,
+        command @ ConformCommand::Run { .. } => conform_run(command),
         ConformCommand::Serve { target } => Ok(conform_serve(target)),
         command @ ConformCommand::Report { .. } => Ok(conform_report_mode(command)),
         command @ ConformCommand::Mutate { .. } => conform_mutate_mode(command),
@@ -6781,7 +6862,7 @@ mod tests {
     ///
     /// Written down on purpose. A verb added to the tree and to no area would otherwise be
     /// counted by the enumeration it is missing from and pass every case below.
-    const AREA_LEAVES: usize = 85;
+    const AREA_LEAVES: usize = 86;
     const AREA_ONLY_LEAVES: [&[&str]; 13] = [
         &["specify", "protocol", "validate"],
         &["specify", "protocol", "compile"],

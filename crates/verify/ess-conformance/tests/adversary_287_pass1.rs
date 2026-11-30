@@ -1064,7 +1064,7 @@ fn live_go_and_typescript_match_native_shared_row_and_isolation_verdicts() {
         "{name: demo.plant.SwitchId, kind: newtype, of: Uuid}",
     ));
     let suite = synthesize(&model).suite;
-    live_foreign(
+    live_foreign(&[(
         &suite,
         &[
             Fault::None,
@@ -1072,26 +1072,48 @@ fn live_go_and_typescript_match_native_shared_row_and_isolation_verdicts() {
             Fault::OnlyFirstCaller,
             Fault::CannotIsolate,
         ],
-        plant,
-    );
+        &plant,
+    )]);
 }
 
-#[allow(clippy::too_many_lines)]
-fn live_foreign(suite: &ConformanceSuite, faults: &[Fault], make: impl Fn(Fault) -> Plant) {
-    use ess_conformance::counts::CountReport;
+/// One suite the live Go and TypeScript lanes run: its faults, and the target of each fault.
+type LiveCase<'a> = (
+    &'a ConformanceSuite,
+    &'a [Fault],
+    &'a dyn Fn(Fault) -> Plant,
+);
+
+/// Runs every case through the generated Go and TypeScript runtimes against a live target and
+/// compares each with the native run. The emitted TypeScript runtime does not depend on the suite,
+/// which `live.mjs` reads from the file it is given, so it is compiled once for every case; each
+/// Go package embeds its suite, so it is compiled once per case and its test binary run per fault.
+fn live_foreign(cases: &[LiveCase<'_>]) {
     use std::process::Command;
-    let admitted = AdmittedSuite::from_suite(suite).unwrap();
-    let directory = support_go::package(
-        "initial-state",
-        suite,
-        &[("live_test.go", support_initial_state::GO)],
-    );
-    let typescript = directory.join("typescript");
-    std::fs::create_dir_all(&typescript).unwrap();
-    for artifact in ess_conformance::ts::emit(suite).unwrap() {
-        let path = typescript.join(artifact.path);
+    let emitted: Vec<_> = cases
+        .iter()
+        .map(|(suite, ..)| ess_conformance::ts::emit(suite).unwrap())
+        .collect();
+    let runtime = |artifacts: &[ess_conformance::ts::TsArtifact]| {
+        artifacts
+            .iter()
+            .filter(|artifact| {
+                !artifact.path.ends_with("/suite.json") && !artifact.path.ends_with("/README.md")
+            })
+            .map(|artifact| (artifact.path.clone(), artifact.contents.clone()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    for artifacts in &emitted[1..] {
+        assert_eq!(
+            runtime(artifacts),
+            runtime(&emitted[0]),
+            "the TypeScript runtime compiled once is every case's own"
+        );
+    }
+    let typescript = support_go::directory("initial-state-typescript");
+    for artifact in &emitted[0] {
+        let path = typescript.join(&artifact.path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, artifact.contents).unwrap();
+        std::fs::write(path, &artifact.contents).unwrap();
     }
     let package = typescript.join("essconform");
     let mut compile = Command::new("tsc");
@@ -1112,6 +1134,34 @@ fn live_foreign(suite: &ConformanceSuite, faults: &[Fault], make: impl Fn(Fault)
         String::from_utf8_lossy(&output.stderr)
     );
     std::fs::write(package.join("live.mjs"), support_initial_state::TS).unwrap();
+    for (index, ((suite, faults, make), artifacts)) in cases.iter().zip(&emitted).enumerate() {
+        let suite_file = format!("suite-{index}.json");
+        let document = artifacts
+            .iter()
+            .find(|artifact| artifact.path.ends_with("/suite.json"))
+            .unwrap();
+        std::fs::write(package.join(&suite_file), &document.contents).unwrap();
+        live_case(suite, faults, make, &package, &suite_file);
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn live_case(
+    suite: &ConformanceSuite,
+    faults: &[Fault],
+    make: &dyn Fn(Fault) -> Plant,
+    package: &std::path::Path,
+    suite_file: &str,
+) {
+    use ess_conformance::counts::CountReport;
+    use std::process::Command;
+    let admitted = AdmittedSuite::from_suite(suite).unwrap();
+    let directory = support_go::package(
+        "initial-state",
+        suite,
+        &[("live_test.go", support_initial_state::GO)],
+    );
+    let binary = support_initial_state::go_test_binary(&directory);
     for &fault in faults {
         let target = make(fault);
         let native = Runner::for_suite(suite).run_admitted(&admitted, &target);
@@ -1123,7 +1173,7 @@ fn live_foreign(suite: &ConformanceSuite, faults: &[Fault], make: impl Fn(Fault)
         )
         .unwrap();
         let host = support_initial_state::Host::start(make(fault));
-        let go = support_go::go_test(&directory, "TestLive", &[("PARITY_ADDRESS", &host.address)]);
+        let go = support_initial_state::run_go_test(&binary, &directory, &host.address);
         let observed: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(directory.join("report.json")).unwrap())
                 .unwrap();
@@ -1145,11 +1195,11 @@ fn live_foreign(suite: &ConformanceSuite, faults: &[Fault], make: impl Fn(Fault)
         let report = directory.join("typescript-report.json");
         let output = Command::new("node")
             .arg("live.mjs")
-            .arg("suite.json")
+            .arg(suite_file)
             .arg(&host.address)
             .env("ESS_REPORT_FORMAT", "2")
             .env("ESS_REPORT_OUT", &report)
-            .current_dir(&package)
+            .current_dir(package)
             .output()
             .unwrap();
         let log = format!(
@@ -1206,6 +1256,14 @@ fn live_foreign(suite: &ConformanceSuite, faults: &[Fault], make: impl Fn(Fault)
             assert!(!ts_target.calls.borrow().is_empty());
         }
     }
+}
+
+/// Writes the WebAssembly host the tests below drive, for `task conformance-wasm-hosts` to build.
+/// A step of that task, never a test of the suite.
+#[test]
+#[ignore = "generator: `task conformance-wasm-hosts` runs it before the tests"]
+fn write_the_wasm_host_source() {
+    support_initial_state::host().write_source();
 }
 
 #[test]
@@ -1503,12 +1561,14 @@ fn item_faults(case: ItemCase) -> Vec<Fault> {
 
 #[test]
 fn caller_upsert_go_and_typescript_match_actual_native_outcomes() {
-    for case in [
+    let cases: Vec<_> = [
         ItemCase::Values,
         ItemCase::InputGuard,
         ItemCase::RelatedGuard,
         ItemCase::OptionalIdentity,
-    ] {
+    ]
+    .into_iter()
+    .map(|case| {
         let suite = synthesize(&ir(&item_source(case))).suite;
         for fault in item_faults(case)
             .into_iter()
@@ -1519,11 +1579,17 @@ fn caller_upsert_go_and_typescript_match_actual_native_outcomes() {
                 "{case:?} {fault:?} escaped"
             );
         }
-        live_foreign(&suite, &item_faults(case), |fault| item_plant(fault, case));
-    }
+        let make = move |fault| item_plant(fault, case);
+        (suite, item_faults(case), make)
+    })
+    .collect();
+    let live: Vec<LiveCase<'_>> = cases
+        .iter()
+        .map(|(suite, faults, make)| (suite, faults.as_slice(), make as &dyn Fn(Fault) -> Plant))
+        .collect();
+    live_foreign(&live);
 }
 
-#[ignore = "slow lane: native and WebAssembly outcomes of a caller upsert agree, over 180 s at load 108"]
 #[test]
 fn caller_upsert_wasm_matches_actual_native_outcomes() {
     for case in [
@@ -1672,10 +1738,9 @@ fn caller_set_go_and_typescript_match_actual_native_outcomes() {
             "{fault:?} escaped"
         );
     }
-    live_foreign(&suite, &faults, plant);
+    live_foreign(&[(&suite, &faults, &plant)]);
 }
 
-#[ignore = "slow lane: native and WebAssembly outcomes of a caller set agree, over 180 s at load 108"]
 #[test]
 fn caller_set_wasm_matches_actual_native_outcomes() {
     let suite = caller_set_suite();

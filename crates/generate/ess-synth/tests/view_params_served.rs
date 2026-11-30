@@ -308,13 +308,11 @@ fn go_server() -> &'static Path {
         std::fs::create_dir_all(module.join("cmd/harness")).expect("mkdir");
         std::fs::write(module.join("cmd/harness/main.go"), GO_HARNESS).expect("write");
         let binary = scratch("go-server");
-        let cache = std::env::var_os("GOCACHE").map_or_else(|| root.join("gocache"), PathBuf::from);
         let built = Command::new("go")
             .args(["build", "-o"])
             .arg(&binary)
             .arg("./cmd/harness")
             .current_dir(&module)
-            .env("GOCACHE", cache)
             .env("GOFLAGS", "-mod=mod")
             .env("GOPROXY", "off")
             .env("GOTOOLCHAIN", "local")

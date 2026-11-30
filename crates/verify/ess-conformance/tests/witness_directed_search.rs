@@ -13,7 +13,9 @@ use ess_compiler::ir::{EssIr, ResolvedCommand};
 use ess_compiler::source::SourceMap;
 use ess_conformance::mutate;
 use ess_conformance::synthesize::{synthesize, Synthesis};
-use ess_conformance::witness::{candidates, directed_steps, Distinction, MAX_CANDIDATES};
+use ess_conformance::witness::{
+    candidates, directed_steps, inputs_built, Distinction, MAX_CANDIDATES,
+};
 use ess_conformance::{flatten, when, Decision};
 use ess_domain::name::QualifiedName;
 use ess_domain::spec::RawSpecFile;
@@ -345,6 +347,73 @@ fn a_first_match_chain_of_sixteen_refusals_is_synthesized_within_a_work_bound() 
     assert!(
         steps <= CHAIN_WORK,
         "synthesis took {steps} guard-directed steps, past the bound of {CHAIN_WORK}"
+    );
+}
+
+/// How many whole inputs the search over [`LINKED`]'s guard may build: 1,117 when the
+/// guard-directed search built every combination it decided whole, 92 when it builds its base
+/// once and a combination changes only the fields its overrides lie in.
+const LINKED_INPUTS: usize = 200;
+
+/// `defined(box)` reads every leaf of `box`, so the ladders of its four members are one group,
+/// and the guard-directed search decides many combinations of it.
+const LINKED: &str = r"
+format: ess/32
+system: demo
+version: v1
+domain: demo.gate
+types:
+  - name: demo.gate.Box
+    kind: struct
+    fields:
+      - {name: x, type: Integer}
+      - {name: y, type: Integer}
+      - {name: z, type: Integer}
+      - {name: w, type: Integer}
+events:
+  - name: demo.gate.Passed
+    fields: [{name: n, type: Integer}]
+errors:
+  - {name: demo.gate.Refused, summary: Refused., fields: []}
+commands:
+  - name: demo.gate.Check
+    input:
+      - {name: box, type: 'Optional<demo.gate.Box>'}
+      - {name: n, type: Integer}
+    outcomes:
+      - name: refused
+        when:
+          any:
+            - all: ['defined(box)', 'box.x > 3', 'box.y < 2']
+            - all: ['box.z == 5', 'box.w > 9', 'n > 1']
+        error: demo.gate.Refused
+      - name: passed
+        emits: [demo.gate.Passed]
+        payload:
+          demo.gate.Passed: {n: input.n}
+";
+
+/// The guard-directed search decides each combination on its base with only the fields the
+/// combination's overrides lie in built and bound again, so the whole inputs it builds do not
+/// grow with the combinations it decides.
+#[test]
+fn a_search_over_linked_leaves_builds_few_whole_inputs() {
+    let raw = RawSpecFile::parse(LINKED).expect("the fixture is well formed");
+    let mut texts = SourceMap::new();
+    texts.insert("linked.yaml".to_owned(), LINKED.to_owned());
+    let ir = mutate::compile(vec![(Source::new("linked.yaml"), raw)], &texts).unwrap_or_else(
+        |stillborn| panic!("the model compiles: {} {}", stillborn.code, stillborn.cause),
+    );
+    let command = command(&ir);
+    let (found, built) =
+        inputs_built(|| candidates(&ir, command, &[guard(command)], Distinction::PLAIN));
+    let found = found.expect("the guard has candidates");
+    eprintln!("whole inputs built: {built} for {} candidates", found.len());
+    assert!(
+        built <= LINKED_INPUTS,
+        "the search built {built} whole inputs for {} candidates, past the bound of \
+         {LINKED_INPUTS}",
+        found.len()
     );
 }
 

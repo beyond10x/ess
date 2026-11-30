@@ -9,6 +9,7 @@
 //! reader that admits only through `/47` refuses a `/48` suite by version before any callback.
 
 mod support_go;
+mod support_ts;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -613,7 +614,8 @@ fn a_reader_of_48_refuses_a_later_major_by_version() {
     // major above that (beyond10x/ess#564), `/56` the one-time reader major above that
     // (beyond10x/ess#614), `/58` the exact-Decimal major above that, `/60` the provided-row major
     // above that, `/62` the response member-path major above that, `/64` the pair opened for the
-    // epic's constructs above that; `/66` is the first no reader
+    // epic's constructs above that, `/66` the pair opened for the open issues' suite vocabulary
+    // above that; `/68` is the first no reader
     // implements.
     assert!(AdmittedSuite::from_json(&relabelled(&suite, 50)).is_ok());
     assert!(AdmittedSuite::from_json(&relabelled(&suite, 52)).is_ok());
@@ -623,8 +625,9 @@ fn a_reader_of_48_refuses_a_later_major_by_version() {
     assert!(AdmittedSuite::from_json(&relabelled(&suite, 60)).is_ok());
     assert!(AdmittedSuite::from_json(&relabelled(&suite, 62)).is_ok());
     assert!(AdmittedSuite::from_json(&relabelled(&suite, 64)).is_ok());
-    let Err(error) = AdmittedSuite::from_json(&relabelled(&suite, 66)) else {
-        panic!("no reader implements suite/66");
+    assert!(AdmittedSuite::from_json(&relabelled(&suite, 66)).is_ok());
+    let Err(error) = AdmittedSuite::from_json(&relabelled(&suite, 68)) else {
+        panic!("no reader implements suite/68");
     };
     assert!(
         error
@@ -762,13 +765,13 @@ fn an_older_go_reader_refuses_a_suite_48_by_version() {
     let runtime = directory.join("essconform/runtime.go");
     let text = std::fs::read_to_string(&runtime).unwrap();
     assert!(
-        text.contains("const newestSuiteMajor = 65\n"),
+        text.contains("const newestSuiteMajor = 67\n"),
         "the runtime reads /53"
     );
     std::fs::write(
         &runtime,
         text.replace(
-            "const newestSuiteMajor = 65\n",
+            "const newestSuiteMajor = 67\n",
             "const newestSuiteMajor = 47\n",
         ),
     )
@@ -894,32 +897,11 @@ catch (error) { console.error(String(error)); process.exitCode = /^Error: \d+ re
 writeFileSync(divergenceFile, divergences.join('\n'));
 ";
 
-/// The TypeScript runtime package for `suite`, compiled.
+/// The TypeScript runtime package for `suite`, compiled once per test run
+/// (`support_ts::compiled_package`).
 fn typescript_package(label: &str, suite: &ConformanceSuite) -> PathBuf {
     let directory = scratch(&format!("ts-{label}"));
-    for artifact in ess_conformance::ts::emit(suite).unwrap_or_else(|error| panic!("{error}")) {
-        let path = directory.join(artifact.path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, artifact.contents).unwrap();
-    }
-    let package = directory.join("essconform");
-    let mut compile = Command::new("tsc");
-    if let Some(modules) = std::env::var_os("ESS_TYPES_NODE") {
-        compile
-            .arg("--typeRoots")
-            .arg(Path::new(&modules).join("@types"));
-    }
-    let output = compile
-        .args(["--project", "tsconfig.json", "--noCheck"])
-        .current_dir(&package)
-        .output()
-        .expect("the TypeScript compiler runs");
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let package = support_ts::compiled_package(&directory, suite);
     std::fs::write(package.join("transcript.mjs"), DRIVER).unwrap();
     package
 }

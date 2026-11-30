@@ -247,23 +247,7 @@ pub fn typescript_package(
         std::fs::write(path, contents).unwrap();
     }
     let package = directory.join("essconform");
-    let mut compile = Command::new("tsc");
-    if let Some(modules) = std::env::var_os("ESS_TYPES_NODE") {
-        compile
-            .arg("--typeRoots")
-            .arg(Path::new(&modules).join("@types"));
-    }
-    let output = compile
-        .args(["--project", "tsconfig.json", "--noCheck"])
-        .current_dir(&package)
-        .output()
-        .expect("the TypeScript compiler runs");
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    support_go::compile_typescript(&package).unwrap_or_else(|log| panic!("{log}"));
     std::fs::write(package.join("transcript.mjs"), DRIVER).unwrap();
     package
 }

@@ -61,6 +61,55 @@ impl Drop for Host {
         }
     }
 }
+/// What one run of a compiled Go test binary printed.
+pub struct GoLive {
+    pub log: String,
+}
+
+/// Compiles and links the Go package at `directory` into its test binary once, for
+/// [`run_go_test`] to run once per fault: `go test` links it again on every run.
+pub fn go_test_binary(directory: &std::path::Path) -> std::path::PathBuf {
+    let binary = directory.join("live.test");
+    let output = std::process::Command::new("go")
+        .args(["test", "-c", "-o"])
+        .arg(&binary)
+        .arg("./essconform")
+        .env("GOWORK", "off")
+        .current_dir(directory)
+        .output()
+        .expect("required Go toolchain executes");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    binary
+}
+
+/// Runs `TestLive` of `binary` against the live target at `address`, from the package directory
+/// as `go test` runs it, writing its report/2 to `directory/report.json`.
+pub fn run_go_test(binary: &std::path::Path, directory: &std::path::Path, address: &str) -> GoLive {
+    let report = directory.join("report.json");
+    let _ = std::fs::remove_file(&report);
+    let output = std::process::Command::new(binary)
+        .args(["-test.run", "^TestLive$", "-test.count=1", "-test.v"])
+        .env("GOMAXPROCS", "2")
+        .env("ESS_REPORT_FORMAT", "2")
+        .env("ESS_REPORT_OUT", &report)
+        .env("PARITY_ADDRESS", address)
+        .current_dir(directory.join("essconform"))
+        .output()
+        .expect("the compiled Go test binary executes");
+    GoLive {
+        log: format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ),
+    }
+}
+
 fn fields(value: &Value) -> BTreeMap<String, Node> {
     if value.is_null() {
         BTreeMap::new()
@@ -190,44 +239,29 @@ pub fn wasm(suite: &ess_conformance::AdmittedSuite) -> Value {
     )
 }
 
-#[allow(clippy::too_many_lines)] // Keep the actual WASM build, bridge and fault matrix together.
+mod wasm_host;
+
+/// The host crate the WebAssembly tests drive: the stateful target of `adversary_287_pass1.rs`,
+/// everything above its first test, and the exports of [`WASM_HOST`]. `task
+/// conformance-wasm-hosts` builds it once before the tests.
+pub fn host() -> wasm_host::WasmHost {
+    let source = include_str!("../adversary_287_pass1.rs")
+        .split("#[test]")
+        .next()
+        .unwrap();
+    wasm_host::WasmHost::new("initial-state-host", &format!("{source}\n{WASM_HOST}"))
+}
+
+/// Drives the identical stateful target, compiled into WebAssembly by `task
+/// conformance-wasm-hosts`, through the browser glue `ess-synth` ships, once per fault.
 pub fn wasm_case(
     suite: &ess_conformance::AdmittedSuite,
     case: super::ItemCase,
     faults: &[super::Fault],
 ) -> Value {
-    use std::fmt::Write as _;
-    use std::{fs, path::Path, process::Command};
+    use std::{fs, process::Command};
+    let module = host().built();
     let root = super::support_go::directory("initial-state-wasm");
-    let shared = Path::new(env!("CARGO_TARGET_TMPDIR")).join("initial-state-wasm-host");
-    fs::create_dir_all(shared.join("src")).unwrap();
-    let conformance = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut manifest = "[package]\nname = \"initial-state-host\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n[lib]\ncrate-type = [\"cdylib\"]\n[dependencies]\nserde_json = {version = \"1\", features = [\"arbitrary_precision\"]}\n".to_owned();
-    for (name, path) in [
-        ("ess-conformance", conformance.to_owned()),
-        (
-            "ess-primitives",
-            conformance.join("../../specify/ess-primitives"),
-        ),
-        (
-            "ess-compiler",
-            conformance.join("../../specify/ess-compiler"),
-        ),
-        ("ess-domain", conformance.join("../../specify/ess-domain")),
-    ] {
-        writeln!(
-            manifest,
-            "{name} = {{path = {}}}",
-            serde_json::to_string(&path.canonicalize().unwrap()).unwrap()
-        )
-        .unwrap();
-    }
-    write_if_changed(&shared.join("Cargo.toml"), manifest.as_bytes());
-    // Compile the identical stateful target into WASM. Test functions stay in the host crate.
-    let source = include_str!("../adversary_287_pass1.rs")
-        .split("#[test]")
-        .next()
-        .unwrap();
     let case = match case {
         super::ItemCase::Values => 0,
         super::ItemCase::InputGuard => 1,
@@ -251,51 +285,7 @@ pub fn wasm_case(
         serde_json::to_vec(&json!({"item_case":case,"faults":faults})).unwrap(),
     )
     .unwrap();
-    write_if_changed(
-        &shared.join("src/lib.rs"),
-        format!("#![allow(dead_code, unused_imports)]\n{source}\n{WASM_HOST}").as_bytes(),
-    );
-    let run = |command: &mut Command| {
-        let output = command.output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        output
-    };
-    if !shared.join("Cargo.lock").exists() {
-        run(Command::new("cargo")
-            .args(["generate-lockfile", "--offline"])
-            .current_dir(&shared));
-    }
-    let cache = std::env::var_os("CARGO_TARGET_DIR")
-        .map_or_else(|| shared.join("target"), std::path::PathBuf::from);
-    let build = run(Command::new("cargo")
-        .args([
-            "build",
-            "--offline",
-            "--locked",
-            "--target",
-            "wasm32-unknown-unknown",
-        ])
-        .arg("--target-dir")
-        .arg(&cache)
-        .current_dir(&shared));
-    eprintln!(
-        "wasm host build: {}",
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let page = include_str!("../../../../generate/ess-synth/src/web/page.rs");
-    let glue = page
-        .split("const GLUE_BODY: &str = r#\"")
-        .nth(1)
-        .unwrap()
-        .split("\"#;")
-        .next()
-        .unwrap();
-    fs::write(root.join("bridge.mjs"),format!("{glue}\nexport const EXPORTS=['ess_input_reserve','ess_dispatch','ess_output_len']; export const REALIZE='ess_realize';\n")).unwrap();
+    fs::write(root.join("bridge.mjs"), wasm_host::bridge()).unwrap();
     fs::write(root.join("suite.json"), suite.original_json()).unwrap();
     fs::write(
         root.join("driver.mjs"),
@@ -308,22 +298,19 @@ console.log(JSON.stringify(cases.faults.map(fault=>module.request({suite,fault,i
 ",
     )
     .unwrap();
-    let output = run(Command::new("node")
+    let output = Command::new("node")
         .arg("driver.mjs")
-        .arg(cache.join("wasm32-unknown-unknown/debug/initial_state_host.wasm"))
-        .current_dir(&root));
+        .arg(&module)
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
     serde_json::from_slice(&output.stdout).unwrap()
-}
-
-/// Writes `bytes` to `path` only when they differ, through a rename, so two test processes never
-/// see a half-written file and an unchanged file keeps its mtime.
-fn write_if_changed(path: &std::path::Path, bytes: &[u8]) {
-    if std::fs::read(path).is_ok_and(|held| held == bytes) {
-        return;
-    }
-    let beside = path.with_extension(format!("{}.tmp", std::process::id()));
-    std::fs::write(&beside, bytes).unwrap();
-    std::fs::rename(&beside, path).unwrap();
 }
 
 const WASM_HOST: &str = r#"

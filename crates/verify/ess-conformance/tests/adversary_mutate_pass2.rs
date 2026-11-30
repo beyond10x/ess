@@ -480,19 +480,25 @@ fn a_mutant_whose_only_excluded_scenario_is_unchanged_from_the_baseline_survives
     let (files, texts) = example("billing");
     let emission = mutate::emit(&files, &texts, MutantClass::ALL).expect("emits");
     let mut written = emission.files.clone();
-    let suite = |dir: &str| {
-        AdmittedSuite::from_json(&emission.files[&format!("{dir}/{SUITE_FILE}")])
-            .unwrap()
-            .suite()
-            .clone()
-    };
-    let baseline = suite(BASELINE_DIR);
     let dirs: Vec<String> = emission
         .manifest
         .mutants
         .iter()
         .filter_map(|it| it.dir.clone())
         .collect();
+    let mut all = vec![BASELINE_DIR.to_owned()];
+    all.extend(dirs.iter().cloned());
+    // Each suite is admitted once: the search below compares every baseline scenario with every
+    // mutant's suite, which admitted each mutant's suite once per baseline scenario (65.5 s on CI).
+    let admitted_of: BTreeMap<&str, AdmittedSuite> = all
+        .iter()
+        .map(|dir| {
+            let admitted =
+                AdmittedSuite::from_json(&emission.files[&format!("{dir}/{SUITE_FILE}")]).unwrap();
+            (dir.as_str(), admitted)
+        })
+        .collect();
+    let baseline = admitted_of[BASELINE_DIR].suite();
     // The baseline scenario the most mutants hold unchanged.
     let (unchanged, holders) = baseline
         .scenarios
@@ -500,7 +506,7 @@ fn a_mutant_whose_only_excluded_scenario_is_unchanged_from_the_baseline_survives
         .map(|(id, scenario)| {
             let holders: Vec<String> = dirs
                 .iter()
-                .filter(|dir| suite(dir).scenarios.get(id) == Some(scenario))
+                .filter(|dir| admitted_of[dir.as_str()].suite().scenarios.get(id) == Some(scenario))
                 .cloned()
                 .collect();
             (id.to_string(), holders)
@@ -508,13 +514,10 @@ fn a_mutant_whose_only_excluded_scenario_is_unchanged_from_the_baseline_survives
         .max_by_key(|(_, holders)| holders.len())
         .expect("a baseline scenario");
     assert!(!holders.is_empty(), "no mutant holds a scenario unchanged");
-    let mut all = vec![BASELINE_DIR.to_owned()];
-    all.extend(dirs.iter().cloned());
     for dir in &all {
-        let admitted =
-            AdmittedSuite::from_json(&emission.files[&format!("{dir}/{SUITE_FILE}")]).unwrap();
-        let run = Runner::for_suite(admitted.suite()).run_admitted(&admitted, &Billing::new());
-        let text = CountReport::from_run(&run, &admitted)
+        let admitted = &admitted_of[dir.as_str()];
+        let run = Runner::for_suite(admitted.suite()).run_admitted(admitted, &Billing::new());
+        let text = CountReport::from_run(&run, admitted)
             .unwrap()
             .to_canonical_json()
             .unwrap();
@@ -538,7 +541,7 @@ fn a_mutant_whose_only_excluded_scenario_is_unchanged_from_the_baseline_survives
         report["execution_status"] = if excluded { "failed" } else { "passed" }.into();
         report["conformance_status"] = if excluded { "failed" } else { "inconclusive" }.into();
         let text = serde_json::to_string(&report).unwrap();
-        CountReport::from_json(&text, &admitted).expect("coherent report/2 collector fault");
+        CountReport::from_json(&text, admitted).expect("coherent report/2 collector fault");
         written.insert(format!("{dir}/{REPORT_FILE}"), text);
     }
     let report = mutate::collect(|path| written.get(path).cloned()).unwrap();

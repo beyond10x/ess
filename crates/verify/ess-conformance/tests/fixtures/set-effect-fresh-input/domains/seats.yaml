@@ -22,6 +22,20 @@ commands:
         emits: [demo.w.seats.Granted]
         payload:
           demo.w.seats.Granted: {seat_id: {generated: true}}
+  - name: demo.w.seats.Reserve
+    input: []
+    response:
+      - {name: secret, type: String}
+    outcomes:
+      - name: reserved
+        creates: demo.w.seats.Seat
+        instance: seat_id
+        sets: {owner: {generated: true}}
+        returns: true
+        one_time_response: [secret]
+        emits: [demo.w.seats.Reserved]
+        payload:
+          demo.w.seats.Reserved: {seat_id: {generated: true}}
   - name: demo.w.seats.Park
     input:
       - {name: owner, type: Uuid}
@@ -34,6 +48,9 @@ commands:
           demo.w.seats.Parked: {owner: input.owner}
 events:
   - name: demo.w.seats.Granted
+    fields:
+      - {name: seat_id, type: Uuid}
+  - name: demo.w.seats.Reserved
     fields:
       - {name: seat_id, type: Uuid}
   - name: demo.w.seats.Parked

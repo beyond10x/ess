@@ -4,6 +4,8 @@
 //! nextest's own `--run-ignored only` runs it. This module reads the integration tests of every
 //! crate (`crates/<area>/<crate>/tests/**/*.rs`) with `syn` and prints what `task test-slow` needs:
 //! the marked tests, their packages, the test targets that hold them and a nextest filterset.
+//! A reason that goes on with `synthesis sweep:` (`#[ignore = "slow lane: synthesis sweep: …"]`)
+//! marks a synthesis sweep, which `--without-synthesis` leaves out.
 //!
 //! It names no `crate::` path, so `tests/slow_lane.rs` includes it with `#[path]`.
 
@@ -17,6 +19,12 @@ use syn::visit::Visit;
 /// The text an `ignore` reason starts with when it marks a test for the slow lane.
 const MARKER: &str = "slow lane:";
 
+/// What the rest of a slow-lane reason starts with when the test is a synthesis sweep: a test
+/// whose cost is the product's own synthesis over many seeded inputs, and which a pull request
+/// needs only when the synthesis sources changed (`--without-synthesis`, `task test-slow` with
+/// `SYNTHESIS_SWEEPS=false`). Every other run of the lane runs it.
+const SYNTHESIS: &str = "synthesis sweep:";
+
 /// One marked test.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Marked {
@@ -28,10 +36,14 @@ pub struct Marked {
     pub test: String,
     /// The file that holds it, relative to the workspace root, with `/` separators.
     pub file: String,
+    /// Whether its reason starts with the synthesis-sweep marker.
+    pub synthesis: bool,
 }
 
 /// What `cargo xtask slow-list` prints.
 #[derive(Debug, clap::Args)]
+// Each bool is one command-line flag.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Args {
     /// Print the package names that hold a marked test, one per line.
     #[arg(long)]
@@ -45,11 +57,17 @@ pub struct Args {
     /// Print one nextest filterset that selects the marked tests of `--package`.
     #[arg(long, requires = "package", conflicts_with_all = ["packages", "targets"])]
     pub filter: bool,
+    /// Leave out the synthesis sweeps, with every other option.
+    #[arg(long)]
+    pub without_synthesis: bool,
 }
 
 /// Runs the command against the workspace at `root`.
 pub fn run(root: &Path, args: &Args) -> Result<String, String> {
-    let marked = scan(root)?;
+    let mut marked = scan(root)?;
+    if args.without_synthesis {
+        marked.retain(|m| !m.synthesis);
+    }
     let mut out = String::new();
     if args.packages {
         let packages: BTreeSet<&str> = marked.iter().map(|m| m.package.as_str()).collect();
@@ -124,12 +142,24 @@ pub fn scan(root: &Path) -> Result<Vec<Marked>, String> {
                 if let Some(error) = visitor.errors.into_iter().next() {
                     return Err(error);
                 }
-                for test in visitor.found {
+                if !visitor.found.is_empty() && !is_target_file(&tests, &file) {
+                    let line = text
+                        .lines()
+                        .position(|line| line.contains(MARKER))
+                        .map_or(1, |index| index + 1);
+                    return Err(format!(
+                        "{relative}:{line}: a `{MARKER}` marker sits in a file that is no test \
+                         target and that a target may include; a marker belongs in a file cargo \
+                         compiles as a test target: `tests/<name>.rs` or `tests/<name>/main.rs`"
+                    ));
+                }
+                for (test, synthesis) in visitor.found {
                     marked.push(Marked {
                         package: package.clone(),
                         target: target.clone(),
                         test,
                         file: relative.clone(),
+                        synthesis,
                     });
                 }
             }
@@ -178,6 +208,20 @@ fn rust_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> 
     Ok(())
 }
 
+/// Whether `file` belongs to a test target cargo compiles: `tests/<name>.rs`, or a file below
+/// `tests/<name>/` when that directory holds a `main.rs`. A file in a directory without one is
+/// a module another target includes, and no `--test` name reaches it.
+fn is_target_file(tests: &Path, file: &Path) -> bool {
+    let Ok(rest) = file.strip_prefix(tests) else {
+        return false;
+    };
+    let mut parts = rest.components();
+    let (Some(first), second) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    second.is_none() || tests.join(first.as_os_str()).join("main.rs").is_file()
+}
+
 fn target_of(tests: &Path, file: &Path) -> String {
     let first = file
         .strip_prefix(tests)
@@ -208,7 +252,8 @@ fn package_name(manifest: &Path) -> Result<String, String> {
 
 struct Visitor<'a> {
     file: &'a str,
-    found: Vec<String>,
+    /// Each marked test and whether it is a synthesis sweep.
+    found: Vec<(String, bool)>,
     errors: Vec<String>,
 }
 
@@ -232,6 +277,18 @@ impl Visitor<'_> {
 }
 
 impl<'ast> Visit<'ast> for Visitor<'_> {
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        let tokens = mac.tokens.to_string();
+        if tokens.contains(&format!("ignore = \"{MARKER}")) {
+            self.errors.push(format!(
+                "{}: a `{MARKER}` marker sits inside a macro body or call, so the test it marks \
+                 cannot be named; mark a plain `fn` that carries #[test]",
+                self.file
+            ));
+        }
+        syn::visit::visit_macro(self, mac);
+    }
+
     fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
         let name = function.sig.ident.to_string();
         let is_test = function.attrs.iter().any(|attribute| {
@@ -255,8 +312,17 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
                     "{}: `{name}` carries a `{MARKER}` marker with no reason",
                     self.file
                 ));
+            } else if let Some(sweep) = reason.trim_start().strip_prefix(SYNTHESIS) {
+                if sweep.trim().is_empty() {
+                    self.errors.push(format!(
+                        "{}: `{name}` carries a `{MARKER} {SYNTHESIS}` marker with no reason",
+                        self.file
+                    ));
+                } else {
+                    self.found.push((name.clone(), true));
+                }
             } else {
-                self.found.push(name.clone());
+                self.found.push((name.clone(), false));
             }
         }
         syn::visit::visit_item_fn(self, function);

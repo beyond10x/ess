@@ -107,10 +107,18 @@ pub(super) fn send_as_first(ir: &EssIr, scenario: &mut ConformanceScenario) {
 /// model can choose for it: the caller is no value there. The ordinary suite reaches it under an
 /// assignment ([`synthesize`]), and so does a cell, sending every command as `first`, and then
 /// arranging as `first` and acting as `second`, the refusal for a caller who is not the row's.
+///
+/// The two models keep what their searches find for as long as the readings live, and each use
+/// holds that memory ([`super::held`]): every cell asks them again. Held by none, a model with one
+/// caller-reading command searched and arranged every row again for every cell, where the same
+/// model without the read answered from the memory of the model itself.
 pub(super) struct Readings {
     callers: Callers,
-    first: EssIr,
-    second: EssIr,
+    first: std::sync::Arc<EssIr>,
+    second: std::sync::Arc<EssIr>,
+    /// The memory of `first` and `second` between two of their uses. Not `Send`: it pops the stack
+    /// of the thread that opened it.
+    _kept: readings::Kept,
 }
 
 impl Readings {
@@ -127,12 +135,14 @@ impl Readings {
                 written(ir, command, &callers.for_command(ir, who, &command.name))
             })
         };
-        let first = read_as(Who::First);
-        let second = read_as(Who::Second);
+        let first = std::sync::Arc::new(read_as(Who::First));
+        let second = std::sync::Arc::new(read_as(Who::Second));
+        let kept = readings::Kept::open(&[&first, &second]);
         Some(Self {
             callers,
             first,
             second,
+            _kept: kept,
         })
     }
 
@@ -1317,6 +1327,84 @@ fn write_predicate(
         },
         other => other.clone(),
     }
+}
+
+/// `guard` as a step decides it that sends each input of `minted` as an identity the target mints
+/// while the scenario runs and is sent as `caller`; `None` where the guard compares no such input
+/// with an attribute `caller` carries.
+///
+/// A step's caller values are literals the suite writes (`docs/design/caller-values.md`,
+/// "Authored scenarios"), and a minted identity is never one of them, so such an input is unequal
+/// to every caller attribute: `==` is false and `!=` true. Every other caller read takes the
+/// caller's literal, as the reading the step was synthesized under wrote it.
+pub(super) fn minted_against_caller(
+    guard: &Predicate,
+    minted: &BTreeSet<&str>,
+    caller: &BTreeMap<String, Node>,
+) -> Option<Predicate> {
+    fn decide(
+        guard: &Predicate,
+        minted: &BTreeSet<&str>,
+        caller: &BTreeMap<String, Node>,
+        changed: &mut bool,
+    ) -> Predicate {
+        let pair = |input: &Operand, read: &Operand| match (input, read) {
+            (Operand::Fact(input), Operand::Fact(read)) => {
+                input.segments().len() == 1
+                    && minted.contains(input.segments()[0].as_str())
+                    && read.namespace() == CALLER_NAMESPACE
+                    && read.segments().len() == 2
+                    && caller.contains_key(&read.segments()[1])
+            }
+            _ => false,
+        };
+        match guard {
+            Predicate::All(children) => Predicate::All(
+                children
+                    .iter()
+                    .map(|child| decide(child, minted, caller, changed))
+                    .collect(),
+            ),
+            Predicate::Any(children) => Predicate::Any(
+                children
+                    .iter()
+                    .map(|child| decide(child, minted, caller, changed))
+                    .collect(),
+            ),
+            Predicate::Not(child) => {
+                Predicate::Not(Box::new(decide(child, minted, caller, changed)))
+            }
+            Predicate::Compare {
+                left, op, right, ..
+            } if pair(left, right) || pair(right, left) => match op {
+                CompareOp::Eq => {
+                    *changed = true;
+                    Predicate::Never
+                }
+                CompareOp::Ne => {
+                    *changed = true;
+                    Predicate::Always
+                }
+                _ => guard.clone(),
+            },
+            other => other.clone(),
+        }
+    }
+    if minted.is_empty() || caller.is_empty() {
+        return None;
+    }
+    let mut changed = false;
+    let decided = decide(guard, minted, caller, &mut changed);
+    if !changed {
+        return None;
+    }
+    let fact = |path: &FactPath| {
+        (path.namespace() == CALLER_NAMESPACE && path.segments().len() == 2)
+            .then(|| caller.get(&path.segments()[1]))
+            .flatten()
+            .and_then(caller_fact)
+    };
+    Some(write_predicate(&decided, &fact))
 }
 
 /// Whether the scenario sends any of `commands`.
@@ -2783,12 +2871,23 @@ fn derived(
     ir: &EssIr,
     inputs: &BTreeMap<String, (&ResolvedCommand, BTreeSet<String>)>,
 ) -> BTreeSet<String> {
+    /// `path` is the dotted path of the struct `entry` is a member of, where it is one: a struct
+    /// with a member the scenario does not determine is asserted member by member under that
+    /// path (`data.id`), so the path is a name a serialized run carries the copy under too, at
+    /// every depth. It goes to `dotted`, apart from `found`, which transitive readers match
+    /// stored field names against.
     fn copies(
         entry: &ResolvedPayloadField,
+        path: Option<&str>,
         from_input: &BTreeSet<String>,
         from_stored: &BTreeSet<String>,
         found: &mut BTreeSet<String>,
+        dotted: &mut BTreeSet<String>,
     ) {
+        let at = path.map_or_else(
+            || entry.target.clone(),
+            |parent| format!("{parent}.{}", entry.target),
+        );
         match &entry.value {
             ResolvedPayloadValue::InputField { field, .. }
             | ResolvedPayloadValue::InputOrGenerated { field, .. }
@@ -2800,13 +2899,15 @@ fn derived(
                         .is_some_and(|(root, _)| from_input.contains(root)) =>
             {
                 found.insert(entry.target.clone());
+                dotted.insert(at);
             }
             ResolvedPayloadValue::SubjectField { field, .. } if from_stored.contains(field) => {
                 found.insert(entry.target.clone());
+                dotted.insert(at);
             }
             ResolvedPayloadValue::Struct { fields } => {
                 for leaf in fields {
-                    copies(leaf, from_input, from_stored, found);
+                    copies(leaf, Some(&at), from_input, from_stored, found, dotted);
                 }
             }
             _ => {}
@@ -2827,9 +2928,34 @@ fn derived(
             .collect()
     };
     let mut found = BTreeSet::new();
+    let mut dotted = BTreeSet::new();
+    // The fields of an error a branch reports copy an input identity under their own names too;
+    // they are no stored field, so no transitive reader below looks them up.
+    let mut errors = BTreeSet::new();
     for (command, fields) in inputs.values() {
         for entry in entries(command) {
-            copies(&entry, fields, &BTreeSet::new(), &mut found);
+            copies(
+                &entry,
+                None,
+                fields,
+                &BTreeSet::new(),
+                &mut found,
+                &mut dotted,
+            );
+        }
+        for entry in command
+            .outcomes
+            .iter()
+            .flat_map(|outcome| &outcome.error_payload)
+        {
+            copies(
+                entry,
+                None,
+                fields,
+                &BTreeSet::new(),
+                &mut errors,
+                &mut dotted,
+            );
         }
     }
     let none = BTreeSet::new();
@@ -2838,10 +2964,12 @@ fn derived(
         let stored = found.clone();
         for command in ir.commands().values() {
             for entry in entries(command) {
-                copies(&entry, &none, &stored, &mut found);
+                copies(&entry, None, &none, &stored, &mut found, &mut dotted);
             }
         }
         if found.len() == before {
+            found.extend(dotted);
+            found.extend(errors);
             return found;
         }
     }
@@ -3480,6 +3608,20 @@ fn redraw_under(
     }
     match value {
         serde_json::Value::Object(map) => {
+            // A value-invariant observation names its root, its position, the declarations it
+            // reaches and the selector's identity field: names a drawn identity sent as its own
+            // field name (`"item_id"`) must not rewrite (adopter report N91). Only the selector's
+            // `expected` is a value of the run.
+            if map.get("expect").and_then(serde_json::Value::as_str) == Some("value_invariants") {
+                if let Some(expected) = map
+                    .get_mut("witness")
+                    .and_then(|witness| witness.get_mut("selector"))
+                    .and_then(|selector| selector.get_mut("expected"))
+                {
+                    redraw_under(expected, false, keys, drawn);
+                }
+                return;
+            }
             // A literal scenario value is the value it wraps, under the name that holds it.
             let literal = map.get("kind").and_then(serde_json::Value::as_str) == Some("literal");
             for (name, inner) in map.iter_mut() {
@@ -3936,5 +4078,108 @@ views:
         let expected = "a test panic in the reading of `demo.notes.CloseNote`";
         assert_eq!(message(one).as_deref(), Some(expected));
         assert_eq!(message(four).as_deref(), Some(expected));
+    }
+
+    /// A chain of `n` item kinds, each made only beside the one before it, all sent by one actor
+    /// that declares an attribute, beside a command whose response is disclosed once: so every
+    /// branch of every command is a follow-up cell. Each `Close<i>` has a branch no row reaches;
+    /// the first `k` also refuse a caller who is not the item's owner, reading the caller.
+    fn chain(n: usize, k: usize) -> String {
+        use std::fmt::Write as _;
+        let mut text = String::from(
+            "format: ess/21\nsystem: demo\nversion: v1\nsummary: A generated chain.\n\
+             domain: demo.chain\ntypes:\n  - {name: demo.chain.AccountId, kind: newtype, of: Uuid}\n",
+        );
+        let (mut entities, mut commands, mut events, mut granted) =
+            (String::new(), String::new(), String::new(), Vec::new());
+        for i in 0..n {
+            let _ = writeln!(
+                text,
+                "  - {{name: demo.chain.Item{i}Id, kind: newtype, of: Uuid}}"
+            );
+            let _ = write!(
+                entities,
+                "  - name: demo.chain.Item{i}\n    identity: {{name: item_id, type: demo.chain.Item{i}Id}}\n    fields:\n      - {{name: owner, type: demo.chain.AccountId}}\n      - {{name: note, type: Optional<String>}}\n    lifecycle:\n      initial: Open\n      states: [Open, Closed]\n      terminal: [Closed]\n      transitions:\n        - {{name: close, from: [Open], to: Closed}}\n"
+            );
+            let (parent, orphan) = if i == 0 {
+                (String::new(), String::new())
+            } else {
+                (
+                    format!("      - {{name: parent, type: demo.chain.Item{}Id}}\n", i - 1),
+                    "      - name: orphan\n        when_related: {via: input.parent, exists: false}\n        error: demo.chain.Refused\n".to_owned(),
+                )
+            };
+            let owner = if i < k {
+                "      - name: forbidden\n        when_subject: {predicate: owner != caller.account_id}\n        error: demo.chain.Refused\n"
+            } else {
+                ""
+            };
+            let _ = write!(
+                commands,
+                "  - name: demo.chain.Create{i}\n    input:\n      - {{name: owner, type: demo.chain.AccountId}}\n{parent}    outcomes:\n{orphan}      - name: created\n        creates: demo.chain.Item{i}\n        instance: item_id\n        sets: {{owner: input.owner}}\n        emits: [demo.chain.Item{i}Created]\n        payload:\n          demo.chain.Item{i}Created: {{item_id: {{generated: true}}, owner: input.owner}}\n  - name: demo.chain.Close{i}\n    input:\n      - {{name: item_id, type: demo.chain.Item{i}Id}}\n    outcomes:\n      - name: noted\n        when_subject: {{predicate: defined(note)}}\n        error: demo.chain.Refused\n{owner}      - name: closed\n        moves: demo.chain.Item{i}.close\n        instance: item_id\n        emits: [demo.chain.Item{i}Closed]\n        payload:\n          demo.chain.Item{i}Closed: {{item_id: input.item_id}}\n"
+            );
+            let _ = write!(
+                events,
+                "  - name: demo.chain.Item{i}Created\n    fields:\n      - {{name: item_id, type: demo.chain.Item{i}Id}}\n      - {{name: owner, type: demo.chain.AccountId}}\n  - name: demo.chain.Item{i}Closed\n    fields:\n      - {{name: item_id, type: demo.chain.Item{i}Id}}\n"
+            );
+            granted.push(format!("demo.chain.Create{i}"));
+            granted.push(format!("demo.chain.Close{i}"));
+        }
+        text.push_str("entities:\n");
+        text.push_str(&entities);
+        let _ = write!(
+            text,
+            "actors:\n  - name: demo.chain.User\n    attributes:\n      - {{name: account_id, type: demo.chain.AccountId}}\n    may: [demo.chain.Issue, {}]\n  - name: demo.chain.Viewer\n    may: [demo.chain.Issue]\n",
+            granted.join(", ")
+        );
+        text.push_str(
+            "commands:\n  - name: demo.chain.Issue\n    response: [{name: secret, type: String}]\n    outcomes: [{name: issued, returns: true, one_time_response: [secret]}]\n",
+        );
+        text.push_str(&commands);
+        text.push_str("errors:\n  - name: demo.chain.Refused\n    summary: Refused.\nevents:\n");
+        text.push_str(&events);
+        text
+    }
+
+    /// The witness searches a synthesis of [`chain`] runs, on one thread, and how many of them asked
+    /// a question already answered about the same model.
+    fn searches(n: usize, k: usize) -> (usize, usize) {
+        let ir = compiled(&chain(n, k));
+        let (synthesis, executed, repeated) =
+            crate::witness_memo::counted(|| super::super::synthesize(&ir));
+        assert!(!synthesis.suite.scenarios.is_empty());
+        (executed, repeated)
+    }
+
+    /// One command reading the caller turns the one-time follow-up cells to the two caller
+    /// readings (`disclosure`), which every cell asks again. The work of the read is the questions
+    /// it changes: none is asked twice, the whole stays a constant factor of the same model without
+    /// the read, and each further read adds no more than the first did.
+    #[test]
+    fn one_command_that_reads_the_caller_costs_a_constant_factor_of_the_model_without_the_read() {
+        let mut one = (0, 0);
+        for n in [4, 8] {
+            let (without, again) = searches(n, 0);
+            assert_eq!(again, 0, "n = {n}, no read: no question asked twice");
+            let (with, again) = searches(n, 1);
+            assert_eq!(
+                again, 0,
+                "n = {n}, one read: {again} of {with} searches asked a question answered before \
+                 ({without} without the read)"
+            );
+            assert!(
+                with <= 2 * without,
+                "n = {n}: one read runs {with} searches, the model without it {without}"
+            );
+            one = (with, with - without);
+        }
+        let (four, again) = searches(8, 4);
+        assert_eq!(again, 0, "n = 8, four reads: no question asked twice");
+        assert!(
+            four - one.0 <= 3 * one.1,
+            "three more reads add {} searches, the first added {}",
+            four - one.0,
+            one.1
+        );
     }
 }

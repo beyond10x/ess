@@ -29,9 +29,11 @@ const BINDING: &str = include_str!("../fixtures/body-cap-rust/http.yaml.in");
 
 /// The digest of the shop fixture's bound Go synthesis, joined as `path`, a line feed, `contents`
 /// in path order, captured on the tree before this change: a binding that declares no limit and no
-/// `too_large` refusal writes the bytes it wrote before.
+/// `too_large` refusal writes the bytes it wrote before. Re-recorded when the served document of
+/// the shop's `form` route with `unknown: ignore` (`Order`) wrote its input with
+/// `additionalProperties: true` (beyond10x/ess#752).
 const SHOP_WORKSPACE_DIGEST: &str =
-    "sha256:7f2e3e2f1d3cf5aeed0e7b39d258476a105c01ee4ea10c5a342e4f71d580b9b1";
+    "sha256:216cfffe4f080f85fdda2243ab229a3c4340d8a94135db54891e524d7ab121e6";
 
 fn fixture_ir() -> EssIr {
     let spec = Specification::assemble([(
@@ -101,6 +103,155 @@ fn artifact_holding<'a>(synthesis: &'a Synthesis, needle: &str) -> &'a str {
         .collect();
     assert_eq!(found.len(), 1, "one artifact holds `{needle}`");
     found[0]
+}
+
+/// A second served component, appended to the fixture's `components:` list, that the fixture
+/// binding routes nothing of.
+const SECOND_COMPONENT: &str = "  - component: desk
+    owns: {domains: [parcel.desk]}
+    accepts:
+      commands:
+        - parcel.desk.Note
+    publishes: {events: [parcel.desk.Noted]}
+    reached_by: network
+";
+
+/// The domain the second component owns: one command that reads a body.
+const SECOND_DOMAIN: &str = "domain: parcel.desk
+types:
+  - {name: parcel.desk.NoteId, kind: newtype, of: Integer}
+entities:
+  - name: parcel.desk.Memo
+    identity: {name: note_id, type: parcel.desk.NoteId}
+    fields:
+      - {name: text, type: String}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open]}
+events:
+  - name: parcel.desk.Noted
+    fields:
+      - {name: note_id, type: parcel.desk.NoteId}
+commands:
+  - name: parcel.desk.Note
+    input:
+      - {name: note_id, type: parcel.desk.NoteId}
+      - {name: text, type: String}
+    outcomes:
+      - name: noted
+        creates: parcel.desk.Memo
+        instance: note_id
+        sets: {text: input.text}
+        emits: [parcel.desk.Noted]
+        payload:
+          parcel.desk.Noted: {note_id: input.note_id}
+";
+
+/// The fixture model with a second served component beside `parcel`, compiled from two documents.
+fn two_component_ir() -> EssIr {
+    let first = format!("{MODEL}{SECOND_COMPONENT}");
+    let mut sources = SourceMap::new();
+    let mut parsed = Vec::new();
+    for (label, text) in [
+        ("parcel.yaml", first.as_str()),
+        ("desk.yaml", SECOND_DOMAIN),
+    ] {
+        let raw = RawSpecFile::parse(text).unwrap_or_else(|error| panic!("{label}: {error}"));
+        sources.insert(label, text);
+        parsed.push((Source::new(label), raw));
+    }
+    let spec =
+        Specification::assemble(parsed).unwrap_or_else(|errors| panic!("validates: {errors}"));
+    compile(&spec, &sources).unwrap_or_else(|errors| panic!("compiles: {errors}"))
+}
+
+/// The fixture binding, pinned to `ir`'s source digest: it bounds routes of `parcel` only.
+fn binding_for(ir: &EssIr) -> Binding {
+    let pinned = BINDING
+        .lines()
+        .map(|line| {
+            if line.trim_start().starts_with("source_digest: sha256:") {
+                format!("  source_digest: sha256:{}", ir.source_digest())
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let spec = ess_http::HttpSpec::from_yaml(&pinned).expect("well formed");
+    let compiled = ess_http::compile(&spec, ir, &ess_gen::http::derived(ir))
+        .unwrap_or_else(|refused| panic!("the binding compiles: {refused}"));
+    Binding::new(compiled).unwrap_or_else(|refused| panic!("every route has a path: {refused}"))
+}
+
+/// Two components the specification serves, and a binding that bounds a route of one of them: a
+/// valid pair, which the Rust target synthesizes. The Go target builds one server package for
+/// every served component and asserts that the components agree about capping a request
+/// (`src/go/http.rs`, `helpers_file`), so the second component, whose routes the binding leaves
+/// derived, makes the generator panic instead of writing the package.
+#[test]
+fn a_bound_route_beside_a_second_served_component_synthesizes_the_go_server() {
+    let ir = two_component_ir();
+    let binding = binding_for(&ir);
+    assert_eq!(
+        ir.components()
+            .values()
+            .filter(|component| component.reached_by == ess_domain::component::Reach::Network)
+            .count(),
+        2,
+        "the model serves two components"
+    );
+    synthesize_bound(&ir, Target::Rust, OutputLayout::Workspace, Some(&binding))
+        .expect("the Rust target synthesizes the pair");
+    let go = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        synthesize_bound(&ir, Target::Go, OutputLayout::Workspace, Some(&binding))
+    }));
+    match go {
+        Ok(result) => {
+            result.expect("the Go target synthesizes the pair");
+        }
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| {
+                    payload
+                        .downcast_ref::<&str>()
+                        .map(|text| (*text).to_owned())
+                })
+                .unwrap_or_default();
+            panic!("the Go target panicked on a valid model and binding: {message}");
+        }
+    }
+}
+
+/// The component the binding bounds nothing of, beside one it does, reads with the fixed 1 MiB
+/// bound (`maxBody`) and the plain 413, through the package's one `readBody`; the capped component
+/// reads through its route's `bodyLimit`.
+#[test]
+fn an_uncapped_component_beside_a_capped_one_reads_the_fixed_bound() {
+    let ir = two_component_ir();
+    let binding = binding_for(&ir);
+    let go = synthesize_bound(&ir, Target::Go, OutputLayout::Workspace, Some(&binding))
+        .expect("the Go target synthesizes the pair");
+    let readers: Vec<&str> = go
+        .artifacts
+        .values()
+        .map(|artifact| artifact.contents.as_str())
+        .filter(|contents| contents.contains(":= readBody(request"))
+        .collect();
+    assert_eq!(readers.len(), 2, "one surface file per served component");
+    let uncapped: Vec<&str> = readers
+        .iter()
+        .copied()
+        .filter(|contents| !contents.contains("bodyLimit"))
+        .collect();
+    assert_eq!(uncapped.len(), 1, "one component reads the fixed bound");
+    assert!(
+        uncapped[0]
+            .contains(":= readBody(request, bodyCap{limit: maxBody, tooLarge: bodyTooLarge})"),
+        "the uncapped component passes the fixed bound"
+    );
+    let helpers = artifact_holding(&go, "func readBody(request *http.Request, reading bodyCap)");
+    assert!(helpers.contains("const maxBody = "));
 }
 
 /// A binding that declares no limit and no `too_large` refusal writes the bytes it wrote before.
@@ -374,8 +525,26 @@ fn send_with(
     extra: &str,
     body: &[u8],
 ) -> Reply {
+    send_typed(
+        address,
+        [method, path, "application/json"],
+        announced,
+        extra,
+        body,
+    )
+}
+
+/// Sends `method path` of `media` announcing `announced` bytes, with `extra` header lines, and
+/// writes `body`.
+fn send_typed(
+    address: &str,
+    [method, path, media]: [&str; 3],
+    announced: usize,
+    extra: &str,
+    body: &[u8],
+) -> Reply {
     let head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n\
+        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: {media}\r\n\
          Content-Length: {announced}\r\n{extra}\r\n"
     );
     exchange(address, &head, body)
@@ -440,6 +609,48 @@ fn a_body_of_the_cap_is_read_and_one_byte_more_is_refused() {
     assert_eq!(accepted.status, baseline, "{}", accepted.body);
     assert_ne!(accepted.status, 422, "{}", accepted.body);
     let refused = post(&address, "/parcels", 65);
+    assert_eq!(refused.status, 422, "{}", refused.body);
+    assert_eq!(refused.body, r#"{"error":"too_big"}"#);
+    assert_eq!(refused.header("X-Limit"), Some("64"));
+}
+
+/// The media type of [`multipart_of`]'s bodies.
+const MULTIPART: &str = "multipart/form-data; boundary=B";
+
+/// An `Attach` `multipart` body of exactly `size` bytes, with a fresh `parcel_id`
+/// (beyond10x/ess#754).
+fn multipart_of(size: usize) -> Vec<u8> {
+    let id = FRESH.fetch_add(1, Ordering::Relaxed);
+    let head = format!(
+        "--B\r\nContent-Disposition: form-data; name=\"parcel_id\"\r\n\r\n{id}\r\n\
+         --B\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\n"
+    );
+    let tail = "\r\n--B--";
+    assert!(size >= head.len() + tail.len(), "{size} holds a part");
+    let body = format!("{head}{}{tail}", "n".repeat(size - head.len() - tail.len()));
+    assert_eq!(body.len(), size);
+    body.into_bytes()
+}
+
+/// A `multipart` body is read within its route's cap like every body, and one byte more is the
+/// binding's `too_large`, as the Rust server answers it.
+#[test]
+fn a_multipart_body_of_the_cap_is_read_and_one_byte_more_is_refused() {
+    let (_served, address) = serve();
+    let baseline = baseline(&address);
+    let post = |size| {
+        let body = multipart_of(size);
+        send_typed(
+            &address,
+            ["POST", "/attachments", MULTIPART],
+            size,
+            "",
+            &body,
+        )
+    };
+    let accepted = post(256);
+    assert_eq!(accepted.status, baseline, "{}", accepted.body);
+    let refused = post(257);
     assert_eq!(refused.status, 422, "{}", refused.body);
     assert_eq!(refused.body, r#"{"error":"too_big"}"#);
     assert_eq!(refused.header("X-Limit"), Some("64"));

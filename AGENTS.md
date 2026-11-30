@@ -122,6 +122,66 @@ once, as `plan` and `tested` at the top of the `plan-only` step. `ci_lanes.rs` r
 and `Gate`'s step against canned inputs, and fails when an archived test reads the plan store
 outside `.engineering/repro/`.
 
+**Every test-running step has a limit, and so has every test** (the organization rule `Tests stay
+fast`; story:the-test-step-meets-the-test-budget). Each task that runs tests in a lane runs its
+test command as `{{.TEST_STEP}} <task> <seconds> <command>` (`TEST_STEP` in `Taskfile.yml`), locally
+and on CI: the command is killed at its limit and the step fails with `test step <task> ran <n> s,
+over its limit of <m> s`; within it the step prints `test step <task> ran <n> s of its <m> s`.
+
+The nextest profiles `ci` and `slow` kill a test at 60 s (`terminate-after = 1`) and count it
+failed; before, `slow` killed at 1,200 s (`period = "120s", terminate-after = 10`). The nextest
+steps are `test-shard`, `test-feature-off`, `test-packages`, `test-xtask` and `fuzz-check` (under
+`fuzz/.config/nextest.toml`, the same 60 s with no exception: `fuzz/` is a workspace of its own,
+and nextest refuses an override naming a binary the workspace lacks). Doc-tests cannot
+run under nextest, so `test-doc` and `test-feature-off-doc` have a step limit of 60 s instead (CI
+measured about 22 s and 7 s): a doc-test of 61 s fails its step.
+
+Each test seen over 60 s in 14 CI runs of 2026-11-26 and 2026-11-27 (13 successful, and run
+46063361909, the first under these limits, red on one test killed at its override) has an override
+in `.config/nextest.toml` at 1.2 times its longest time there, and so has each test whose longest
+time there was 50 to 60 s (1.2 times it, at most 72 s), since tests that close cross 60 s on some
+runs: 174 under `ci` (33 of them the tests of 50 to 60 s) and 15 under `slow` (2 of them the tests
+of 50 to 60 s, from the slow job's 12 runs) on 2026-11-27. Each test that was made fast left its
+list: none remains under `ci`, and 2 remain under `slow` (`adversary_244b_window_free_bytes`'s
+115 s and `adversary_u22_pass1`'s step-bound test, 99 s, both the cost of one synthesis) as of
+2026-11-29. `ci_lanes.rs` pins both lists (`CI_EXCEPTIONS`, `SLOW_EXCEPTIONS`), so an override
+may only be dropped or lowered, and refuses any spelling of `.config/nextest.toml` but the one its
+reader understands: the workspace has no TOML parser.
+
+The steps' limits: `test-xtask` and `fuzz-check` 120 s, `test-doc` and `test-feature-off-doc` 60 s.
+Three steps are known to be over 120 s and have a ceiling of 1.2 times the longest time seen in
+the 13 successful runs; a ceiling may only fall (`STEP_CEILINGS` in `ci_lanes.rs`). In run
+46063361909 every step stayed under its ceiling (`test-shard` 919 s, `test-feature-off` 250 s):
+
+- `test-shard`: 1,235 s (run 45879426222, shard 16/20; 977 s at most in the other twelve), ceiling
+  1483 s;
+- `test-feature-off`: 556.9 s (run 45965268982, shard 3/20: 546.2 s of tests and 10.7 s of
+  listing; the listing took up to 11.9 s), ceiling 669 s; it extracts its archive (up to 345 s)
+  before the step, in `test-feature-off-extract`;
+- `test-packages` (a patch tag's targeted gate): not measured, no patch tag has run it; estimated
+  at 837 s from the 3,346 test-seconds of every crate it may select over 4 threads, ceiling 1004 s.
+
+What a step builds runs before it, outside the limit (`cargo nextest run --no-run`, `cargo test
+--no-run`, an archive extraction), except in the doc-test steps: `cargo test --doc` refuses
+`--no-run`, so they build the libraries first (`cargo build --lib`), and the dev-dependencies and
+the crates whose features those change still compile inside the step (16 crates for `test-doc`,
+6 for `test-feature-off-doc`, about 12 s on the shared host).
+
+Every test-running step prints its ten slowest tests through `test-slowest` from a JUnit report,
+also when it fails, and removes the report it prints before it runs, so a run that writes none
+prints `test-slowest: no JUnit report at <path>` and never an earlier step's. One exception: stable
+libtest prints no time per test, so the doc-test steps print their ten slowest crates, read from
+the `finished in` line of each crate's doc-tests (`DOC_TEST_TIMES`); a crate still running when
+its step was killed is listed with the step's time. `test-packages` prints its
+own before it runs `test-xtask`, which prints its own.
+
+`ci_lanes.rs` fails when a test-running task runs outside `TEST_STEP` or over its ceiling, when a
+step prints no ten slowest or does not remove its report first, and when an override is added or
+raised. Outside the test step: local `test`, `test-slow` (its tests are held by the `slow`
+profile), `test-browser-product` and `typescript-check` (in no lane), `test-transport-network` and
+the macOS witness job. Tests run slower on the shared host than on CI, so there a test under 60 s
+on CI can be killed.
+
 Test builds carry line tables only (`[profile.dev] debug`), and `sha2`, `flate2` and `tar` are
 optimised in them. CI's Linux jobs link with lld through
 `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS` in `ci.yml`, not `.cargo/config.toml`, so local
@@ -139,12 +199,12 @@ Re-enable the lane when a named external adopter pins a released `ess/N` and its
 artifacts, and a change reaches that adopter undetected by conformance, `ess verify diff` or a
 format refusal.
 
-The gate is offline and runs formatting, strict Clippy, all workspace tests, rustdoc, command smoke
-tests, and the dependency boundary test. Land nothing on `main` until the `Gate` job is green.
-`ESS_TUTORIAL_NETWORK=1`, set by `task test-slow`, makes the slow lane's
-`the_walkthrough_runs_the_npm_and_go_blocks_too` run the Start-here pages' `npm` and `go` steps,
-which need the npm registry and `go`; the test step's walkthrough runs every `ess` command and
-skips those blocks.
+`task check` runs formatting, strict Clippy, all workspace tests (`test`), the slow lane
+(`test-slow`), rustdoc, command smoke tests, and the dependency boundary test. Its test step is
+offline. Its slow lane is not: `task test-slow` sets `ESS_TUTORIAL_NETWORK=1`, which makes
+`the_walkthrough_runs_the_npm_and_go_blocks_too` run the Start-here pages' `npm` and `go` steps, and
+those need the npm registry and `go`; the test step's walkthrough runs every `ess` command and
+skips those blocks. Land nothing on `main` until the `Gate` job is green.
 
 For a pull request, CI owns the full gate. Before pushing, run only the crates the change touches
 — `task fmt-check` (not `cargo fmt --all --check`, which also rewrites the byte-pinned generated crates), `cargo clippy -p <crate> --all-targets --locked -- -D warnings`,
@@ -233,7 +293,17 @@ every test marked `#[ignore = "slow lane: <reason>"]` (`cargo xtask slow-list` n
 job `slow` carries the lane and `Gate` carries the job: a pull request runs it unless every changed
 path is in the `skippable` list of the `diff` job's `slow` step, and the `main` push, the nightly
 run, a `queue/**` head, a merge group and the release gate always run it, so a run that skipped it
-never counts for a release.
+never counts for a release. The full release gate and a reused qualifying run include the whole
+lane; the targeted gate of a patch tag (§ Hotfix, step 5) runs the slow-lane tests of the crates it
+tests.
+The u22 synthesis sweeps, marked `#[ignore = "slow lane: synthesis sweep: <reason>"]`, cost the
+product's own synthesis over many seeded chains (573-822 s of summed test time, 2026-11-29), more
+than a 120 s step at CI's width holds. A pull request runs them only when its
+`synthesis-sources.digest` stamp differs from the base's or a file that holds a sweep changed: the
+`diff` job's `synthesis` step decides, the `slow` job passes `SYNTHESIS_SWEEPS`, and `task
+test-slow` with `SYNTHESIS_SWEEPS=false` lists the lane with `cargo xtask slow-list
+--without-synthesis`. The runs that never skip the lane, and an error in the step, run them.
+Without them the lane's ess-conformance run took 92.8 s on 2026-11-29 (4 CPUs, 4 test threads).
 `test-browser-product` builds its wasm host once into one shared target and took 1120 s for 30 tests on 2026-10-22 at debuginfo 0 (about 6.8 h before, when each test built its own host on one core). To reproduce the whole gate locally, mind that `task test` alone builds about 45 GiB into
 the tree's `target/` (44.8 GiB measured on 2026-10-07 at 0.56.0), so start it only with that much
 free disk beyond what other work on the machine needs, and watch free space during the step rather
@@ -242,6 +312,27 @@ Set `ESS_TYPES_NODE` to a `node_modules` outside the checkout that holds `@types
 `ci.yml` installs (`npm install --prefix <dir> @types/node@26.3.0`): without it the TypeScript cases
 in `adversary_287_pass1` fail with `TS2688: Cannot find type definition file for 'node'` and
 `cargo test` stops at that target, so the binaries after it never run.
+`schema-contract`'s native-adapter tests (`normalization_rust`, `normalization_positional_*`,
+`normalization_raw_*`, `normalization_binary64_targets` and `binary64_adversary`) run the test
+binaries `task schema-contract-native-crates` builds once per serde_json number mode, through
+`ESS_SCHEMA_CONTRACT_NATIVE_CRATES`, one directory per digest of a generated crate's sources,
+which the test binaries write; a change to the generator, a fixture or a case of those tests needs
+it run again, and a test names the task when its crate is missing.
+The WebAssembly tests (the `*wasm*` tests of `ess-conformance`'s `adversary_287_pass1` and
+`aggregate_group_selection`, and `ess-synth`'s `nested_response_wasm` and `one_time_wasm`) drive
+the modules `task conformance-wasm-hosts` builds once, through `ESS_CONFORMANCE_WASM_HOSTS`, one
+file per digest of a host crate's sources, `Cargo.lock` and the sources of the workspace crates it
+builds against, which the test binaries write. A change to any of them needs the task run again,
+and a test names the task when its module is missing.
+`ess-cli`'s `generate_ui_tui` reads the desk crate `task ui-tui-desk` builds once, through
+`ESS_UI_TUI_DESK`. `ess-cli`'s concurrent-explorer tests (`explore_concurrent*`) run the Go and
+TypeScript packages `task explore-lanes` compiles once, through `ESS_EXPLORE_LANES`, one directory
+per digest of the files `ess` emits for a package plus the files the test places beside them; each
+test emits its packages again (about 0.1 s each) and fails naming the task when that digest's
+package is missing, so a change to the emitter, a fixture or a driver needs the task run again. The slow-lane walks of `ess-conformance` that read every repository model's
+synthesis read the corpus `task synthesized-corpus` writes once into `target/synthesized-corpus`
+(`test-slow` runs it before the package); a change to the sources of synthesis needs it run again.
+Go tests share Go's own build cache, warmed by `task go-build-cache` before each test step.
 `ess-synth`'s `integer_spellings` runs a Rust harness built once by `task integer-spellings-harness`
 (no test builds with cargo, `no_test_builds.rs`); `task test` and the CI shards set
 `ESS_INTEGER_SPELLINGS_HARNESS` to it, and a bare `cargo test -p ess-synth` needs that task run and
@@ -251,10 +342,16 @@ append-set-harness` (`append_set`, through `ESS_APPEND_SET_HARNESS`), `task bina
 `ESS_JSON_BODY_CLOSURE_HARNESS` and `ESS_JSON_BODY_SECURITY_HARNESS`), `task ui-http-servers`
 (`ess-cli`'s `generate_ui_http`, through `ESS_UI_HTTP_SHELF_SERVER` and `ESS_UI_HTTP_ITEMS_SERVER`),
 `task body-cap-rust-server` (`ess-synth`'s `body_cap_rust` cases, through
-`ESS_BODY_CAP_RUST_SERVER`) and `task body-cap-go-server` (`ess-synth`'s `body_cap_go` cases,
-through `ESS_BODY_CAP_GO_SERVER`).
+`ESS_BODY_CAP_RUST_SERVER`), `task body-cap-go-server` (`ess-synth`'s `body_cap_go` cases,
+through `ESS_BODY_CAP_GO_SERVER`) and `task library-crate-harness` (`ess-synth`'s
+`single_crate_layout` round trip through a crate with no server, through
+`ESS_LIBRARY_CRATE_HARNESS`).
 Each generates its server from a committed model and `http.yaml.in` binding beside the test; a
-change to either needs the task run again.
+change to either needs the task run again. `task http-binding-servers` builds every Rust and Go
+server of `ess-synth`'s `http_binding_rust` (through `ESS_HTTP_BINDING_SERVERS`, one file per
+digest of a server's sources, which the test binary writes); a change to the synthesis, a harness
+or a fixture of those tests needs it run again, and a test names the task when its server is
+missing.
 Put the JavaScript tools `ci.yml` installs globally on `PATH` too (`typescript@6.0.3`,
 `prettier@3.8.1`, `esbuild@0.28.2`, for example `npm install --prefix <dir>` and `<dir>/node_modules/.bin`
 first on `PATH`): without `esbuild` the generated React app's `npm run dev` and `npm run preview`
@@ -394,6 +491,17 @@ cargo update --manifest-path fuzz/Cargo.toml --offline --workspace
 Same shape as the schema projection above: a bump leaves a derived artifact behind, nothing
 downstream complains, and one task in the gate is the only thing that knows.
 
+A release preparation also moves the synthesis sources stamp when it edits a source file of a
+synthesis crate. The stamp (`crates/verify/ess-conformance/tests/fixtures/synthesis-sources.digest`)
+digests every file under `src/` of those crates and every model; manifests and lock files are not
+in it, so the version bump alone leaves it. Setting a `FORMAT_HISTORY` row's `release` in
+`crates/specify/ess-domain/src/system.rs` does move it: pull request 857 (0.99.18) passed
+`cargo xtask release verify` and went red on two test shards at
+`the_synthesis_sources_digest_matches_the_committed_stamp`. `task release-check` now runs that test
+as the test step `release-check`, so a release commit with a stale stamp fails on the local gate.
+Rewrite the stamp only through the test's write mode (`SYNTHESIS_SOURCES_STAMP_WRITE`, see its doc
+comment), never by hand.
+
 **A new `ValidationCode` or diagnostic moves pins outside the crate that declares it.** Run
 `task test-xtask` and `cargo test -p ess-compiler --test typed_diagnostics` before pushing such a
 change, even when no file under `ess-xtask` or `ess-compiler` changed.
@@ -403,6 +511,15 @@ string-located `ValidationError` per file. Adding one refusal to `ess-domain/src
 both on CI (PR 502), while every package-scoped run of the touched crates was green. A test module
 in `ess-cli/src/git_checkout.rs` is compiled into `ess-xtask` through `#[path]` too, so it cannot
 use `ess_cli::…`.
+
+A new refusal code of a conformance catalogue (`ESS-SYNTH`, `ESS-AUTHOR`, `ESS-MUTATE`) moves two
+more: `cargo test -p ess-conformance --test diagnostic_catalogue`, which holds each catalogue to
+its last code, and `cargo test -p ess-cli --test browser_response_conformance
+legacy_replay_emitters_stay_separate_byte_stable_and_refusing`, which pins the sha256 of
+`assets/coverage-admission.js` and so moves with its `NEWEST_GENERATED_REFUSAL` or
+`NEWEST_AUTHORED_REFUSAL`. Run both with `coverage_refusal_catalogue`. 0.99.16 added
+`ESS-SYNTH-026`, passed every package-scoped run of `ess-conformance`, and failed its release gate
+on both.
 
 ## Agent plugin
 
@@ -482,17 +599,25 @@ within one hour of the reproduction.
 1. Branch from the latest release tag, or from the newest release head not yet released.
 2. Write the failing regression test first, then the fix.
 3. Bump the patch version and add its `CHANGELOG.md` section and its `release-notes/<version>.md`.
+   A hotfix that merges `main` moves `main`'s `[Unreleased]` bullets into its own section, since
+   the tag's release run refuses a tree that lists one there (`cargo xtask release unreleased`).
 4. Before the tag, run only the regression test and the touched crates' tests and Clippy: no local
    full gate.
-5. Commit with `b10x-gates bot`, create an annotated tag with `b10x-gates bot -- tag -a`, and push
-   the tag. The tag's release workflow is the gate. No wave. For a patch tag it runs a targeted
+5. Commit with `b10x-gates bot`, push the branch and open its pull request to `main`. The main
+   ruleset needs its required checks on the tagged commit itself, and the tag's release run does
+   not count; a pull request opened only after the release costs a second full CI run (0.91.2: 50
+   extra minutes).
+6. Only when that pull request's head is green on GitHub (`Gate` success), create an annotated tag
+   on it with `b10x-gates bot -- tag -a` and push the tag, so no tag stands without a release:
+   0.99.15, 0.99.16 and 0.99.20 were tagged before their CI was green and have none (2026-11-29).
+   The tag's release workflow gates the release. No wave. For a patch tag it runs a targeted
    gate instead of the 20 test shards: `Hotfix checks` (`task ci-lint` and `task ci-smoke`) and
    `Hotfix tests` (the crates changed since the previous tag and their direct dependents, chosen by
-   `.github/scripts/hotfix-scope.sh`), beside the package builds. A change the script cannot map to
-   crates, such as a workflow, the Taskfile or a dependency, runs the full gate.
-6. In the same minute, push the branch and open its pull request to `main`. The main ruleset needs
-   its required checks on the tagged commit itself, and the tag's release run does not count; a pull
-   request opened only after the release costs a second full CI run (0.91.2: 50 extra minutes).
+   `.github/scripts/hotfix-scope.sh`), beside the package builds; `Hotfix tests` then runs `task test-slow` on the same crates. A change the script cannot map to
+   crates, such as a workflow, the Taskfile or a dependency, runs the full gate. `CHANGELOG.md` and
+   `release-notes/` count as prose, and `schemas/ui/ess-ui.schema.yaml` as code of `ess-ui`.
+   A change that selects `ess-cli`, `ess-conformance` or `ess-synth` runs the full gate: their
+   tests do not fit the targeted job's limit.
 7. While a hotfix release runs, start no other release or release-candidate run in this repository.
    The runners are shared; 0.91.2's test shards queued for up to 72 minutes behind the 0.92.0 runs.
 8. The release publishes itself on Gate pass: `publish.yml` publishes the prepared artifact as the

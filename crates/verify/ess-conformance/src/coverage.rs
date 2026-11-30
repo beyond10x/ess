@@ -48,6 +48,7 @@ fn is_coverage_version(version: &str) -> bool {
             | "ess-conformance/61"
             | "ess-conformance/63"
             | "ess-conformance/65"
+            | "ess-conformance/67"
     )
 }
 /// The first coverage suite major whose refusal record may carry `covered_by`.
@@ -55,6 +56,13 @@ pub const COVERED_BY_MAJOR: u32 = 65;
 
 /// The coverage suite format a covered refusal is written in.
 pub const COVERED_BY_FORMAT: &str = "ess-conformance/65";
+
+/// The generated refusal codes first written at [`COVERED_BY_MAJOR`]: a reader refuses each under a
+/// lower major, and a coverage suite holding one is written at [`COVERED_BY_FORMAT`].
+pub const OPENED_AT_COVERED_BY: [u16; 2] = [
+    crate::synthesize::INVARIANT_INPUT_UNANSWERED,
+    crate::synthesize::MINTED_IDENTITY_COMPARED,
+];
 /// Carrier retaining exact selected and parent documents.
 pub const SUITE_INPUT_FORMAT: &str = "ess-conformance-input/1";
 
@@ -499,6 +507,17 @@ impl Inventory {
                         )
                 }),
             "invariant input refusals require suite/65",
+        )?;
+        require(
+            suite.provenance.suite_version.major() >= COVERED_BY_MAJOR
+                || self.refused.iter().all(|r| {
+                    r.code
+                        != format!(
+                            "ESS-SYNTH-{:03}",
+                            crate::synthesize::MINTED_IDENTITY_COMPARED
+                        )
+                }),
+            "minted identity refusals require suite/65",
         )
     }
     pub(crate) fn validate(&self, suite: &ConformanceSuite) -> Result<(), AdmissionError> {

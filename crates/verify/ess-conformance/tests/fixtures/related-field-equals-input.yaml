@@ -1,0 +1,123 @@
+format: ess/37
+system: demo
+version: v1
+domain: demo.links
+types:
+  - {name: demo.links.RegionId, kind: newtype, of: Uuid}
+  - {name: demo.links.GatewayId, kind: newtype, of: Uuid}
+  - {name: demo.links.LinkId, kind: newtype, of: Uuid}
+entities:
+  - name: demo.links.Region
+    identity: {name: region_id, type: demo.links.RegionId}
+    fields:
+      - {name: name, type: String}
+    lifecycle: {initial: Declared, states: [Declared], terminal: [Declared]}
+  - name: demo.links.Gateway
+    identity: {name: gateway_id, type: demo.links.GatewayId}
+    fields:
+      - {name: region_id, type: demo.links.RegionId}
+    relations:
+      - {name: region, kind: references, target: demo.links.Region, cardinality: one, via: region_id}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open]}
+  - name: demo.links.Link
+    identity: {name: link_id, type: demo.links.LinkId}
+    fields:
+      - {name: gateway_id, type: demo.links.GatewayId}
+      - {name: region_id, type: demo.links.RegionId}
+    relations:
+      - {name: gateway, kind: references, target: demo.links.Gateway, cardinality: one, via: gateway_id}
+      - {name: region, kind: references, target: demo.links.Region, cardinality: one, via: region_id}
+    lifecycle:
+      initial: Active
+      states: [Active, Retired]
+      terminal: [Retired]
+      transitions:
+        - {name: retire, from: [Active], to: Retired}
+actors:
+  - name: demo.links.Operator
+    may:
+      - demo.links.DeclareRegion
+      - demo.links.OpenGateway
+      - demo.links.DefineLink
+      - demo.links.RetireLink
+errors:
+  - name: demo.links.UnknownRegion
+  - name: demo.links.UnknownGateway
+  - name: demo.links.RegionNotServed
+  - name: demo.links.LinkStateConflict
+events:
+  - name: demo.links.RegionDeclared
+    fields:
+      - {name: region_id, type: demo.links.RegionId}
+  - name: demo.links.GatewayOpened
+    fields:
+      - {name: gateway_id, type: demo.links.GatewayId}
+  - name: demo.links.LinkDefined
+    fields:
+      - {name: link_id, type: demo.links.LinkId}
+  - name: demo.links.LinkRetired
+    fields:
+      - {name: link_id, type: demo.links.LinkId}
+commands:
+  - name: demo.links.DeclareRegion
+    input:
+      - {name: region_id, type: demo.links.RegionId}
+      - {name: name, type: String}
+    outcomes:
+      - name: declared
+        creates: demo.links.Region
+        instance: region_id
+        sets: {name: input.name}
+        emits: [demo.links.RegionDeclared]
+        payload:
+          demo.links.RegionDeclared: {region_id: input.region_id}
+  - name: demo.links.OpenGateway
+    input:
+      - {name: gateway_id, type: demo.links.GatewayId}
+      - {name: region_id, type: demo.links.RegionId}
+    outcomes:
+      - name: unknown-region
+        when_related: {via: input.region_id, exists: false}
+        error: demo.links.UnknownRegion
+      - name: opened
+        creates: demo.links.Gateway
+        instance: gateway_id
+        sets: {region_id: input.region_id}
+        emits: [demo.links.GatewayOpened]
+        payload:
+          demo.links.GatewayOpened: {gateway_id: input.gateway_id}
+  - name: demo.links.DefineLink
+    input:
+      - {name: link_id, type: demo.links.LinkId}
+      - {name: gateway_id, type: demo.links.GatewayId}
+      - {name: region_id, type: demo.links.RegionId}
+    outcomes:
+      - name: unknown-gateway
+        when_related: {via: input.gateway_id, exists: false}
+        error: demo.links.UnknownGateway
+      - name: unknown-region
+        when_related: {via: input.region_id, exists: false}
+        error: demo.links.UnknownRegion
+      - name: region-not-served
+        when_related: {via: input.gateway_id, predicate: region_id != input.region_id}
+        error: demo.links.RegionNotServed
+      - name: defined
+        creates: demo.links.Link
+        instance: link_id
+        sets: {gateway_id: input.gateway_id, region_id: input.region_id}
+        emits: [demo.links.LinkDefined]
+        payload:
+          demo.links.LinkDefined: {link_id: input.link_id}
+  - name: demo.links.RetireLink
+    input:
+      - {name: link_id, type: demo.links.LinkId}
+    outcomes:
+      - name: retired
+        moves: demo.links.Link.retire
+        instance: link_id
+        emits: [demo.links.LinkRetired]
+        payload:
+          demo.links.LinkRetired: {link_id: input.link_id}
+      - name: wrong-state
+        wrong_state: true
+        error: demo.links.LinkStateConflict

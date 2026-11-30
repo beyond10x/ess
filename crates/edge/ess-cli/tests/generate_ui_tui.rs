@@ -3,16 +3,16 @@
 //!
 //! The generated crate holds the document, the binding `ess_ui_check::binding` computes and a
 //! clap-derived `main` — no renderer code: it depends on `ess-ui-tui` by the Git tag of the ESS
-//! version that generated it. These cases build it with a `[patch]` of that dependency to this
-//! workspace, into a target directory of their own under `CARGO_TARGET_TMPDIR`, and run the built
-//! binary headless (`--screen-once`) against the Rust gatepass server from
+//! version that generated it. `task ui-tui-desk` builds it once, before the test binaries run, with
+//! a `[patch]` of that dependency to this workspace (no test runs cargo, `no_test_builds.rs`); these
+//! cases check that this tree generates the same crate from `tests/fixtures/ui-tui/desk.yaml` and run
+//! the built binary headless (`--screen-once`) against the Rust gatepass server from
 //! `examples/gatepass-realization`, started on `127.0.0.1:0`.
 
 use std::collections::BTreeMap;
 use std::io::BufRead as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::OnceLock;
 
 use ess_ui::binding::Answer;
 use ess_yaml::Value;
@@ -49,14 +49,7 @@ fn utf8(path: &Path) -> &str {
 
 /// A desk over `examples/gatepass`, whose one served component is `pass-service`: the expected
 /// visits as its home page, with a register action (which the seeding below sends).
-const DESK: &str = "format: ess-ui/1\napp: desk\nmodel: gatepass\nplacement_profile: fat\n\
-    shells: {app: {regions: {main: {kind: page_outlet}}}}\n\
-    navigation: {home: desk, sections: [{name: all, pages: [desk]}]}\n\
-    pages: {desk: {kind: detail_page, title: Desk, sections: [{name: expected, \
-    component: collection, reads: visit.ExpectedVisits, columns: [visitor, building], \
-    actions: [{name: register, does: visit.RegisterVisit}], \
-    row_actions: [{name: depart, label: Depart, does: visit.SignOutVisitor, \
-    bind: {visit_id: row.visit_id}}]}]}}\n";
+const DESK: &str = include_str!("fixtures/ui-tui/desk.yaml");
 
 /// A fresh scratch directory under this test binary's own target directory.
 fn scratch(name: &str) -> PathBuf {
@@ -116,88 +109,44 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     into
 }
 
-/// The generated desk, built once with its `ess-ui-tui` dependency patched to this workspace;
-/// returns the built binary.
-fn built_desk() -> &'static Path {
-    static BUILT: OnceLock<PathBuf> = OnceLock::new();
-    BUILT.get_or_init(|| {
-        let dir = scratch("built");
-        let (output, out) = generate(&dir);
-        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-        // The lock an online resolve with the patch below would write: the workspace's own, so
-        // the offline build takes what is already here, and the generated package locked to the
-        // patched `ess-ui-tui`. Without that entry Cargo loads the Git source the patch replaces,
-        // which an offline build cannot fetch.
-        let mut lock =
-            std::fs::read_to_string(workspace_root().join("Cargo.lock")).expect("the lock reads");
-        lock.push_str(
-            "\n[[package]]\nname = \"desk\"\nversion = \"0.1.0\"\n\
-             dependencies = [\n \"clap\",\n \"ess-ui-tui\",\n]\n",
+/// The directory `task ui-tui-desk` built: `desk`, `gatepass-server`, and the sources it generated
+/// the desk from under `app/`.
+fn harness() -> PathBuf {
+    let Some(path) = std::env::var_os("ESS_UI_TUI_DESK").map(PathBuf::from) else {
+        panic!(
+            "ESS_UI_TUI_DESK is not set: run `task ui-tui-desk`, which builds the generated desk \
+             and the gatepass server once before the test binaries run, and set it to the \
+             directory the task names (UI_TUI_DESK)"
         );
-        std::fs::write(out.join("Cargo.lock"), lock).expect("the lock is written");
-        let patch = format!(
-            "patch.\"https://github.com/beyond10x/ess\".ess-ui-tui.path = \"{}\"",
-            workspace_root().join("crates/ui/ess-ui-tui").display()
-        );
-        let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("generate-ui-tui-target");
-        let built = Command::new(std::env::var_os("CARGO").expect("Cargo supplies its executable"))
-            .args([
-                "build",
-                "--offline",
-                "--quiet",
-                "--config",
-                &patch,
-                "--manifest-path",
-            ])
-            .arg(out.join("Cargo.toml"))
-            .arg("--target-dir")
-            .arg(&target)
-            .env_remove("CARGO_TARGET_DIR")
-            .env("CARGO_INCREMENTAL", "0")
-            .output()
-            .expect("cargo runs");
-        assert!(
-            built.status.success(),
-            "the generated crate builds: {}",
-            text(&built.stderr)
-        );
-        target
-            .join("debug")
-            .join(format!("desk{}", std::env::consts::EXE_SUFFIX))
-    })
+    };
+    assert!(
+        path.join("desk").is_file() && path.join("gatepass-server").is_file(),
+        "ESS_UI_TUI_DESK names {}, which holds no `desk` and `gatepass-server`: run `task \
+         ui-tui-desk` again",
+        path.display()
+    );
+    path
+}
+
+/// The generated desk, built by `task ui-tui-desk` with its `ess-ui-tui` dependency patched to this
+/// workspace; returns the built binary once what this tree's `ess` generates into `name` is,
+/// byte for byte, the crate the task built.
+fn built_desk(name: &str) -> PathBuf {
+    let harness = harness();
+    let (output, out) = generate(&scratch(name));
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(
+        files(&out) == files(&harness.join("app")),
+        "the desk `ess` generates now is not the one `task ui-tui-desk` built: run the task again"
+    );
+    harness.join("desk")
 }
 
 // ── the server ────────────────────────────────────────────────────────────────────────────────
 
-/// Builds `examples/gatepass-realization`'s server into its own target directory, once: a nested
-/// `cargo build` into the running test's target directory would wait on its lock.
-fn gatepass_server() -> &'static Path {
-    static BUILT: OnceLock<PathBuf> = OnceLock::new();
-    BUILT.get_or_init(|| {
-        let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gatepass-target");
-        let built = Command::new(std::env::var_os("CARGO").expect("Cargo supplies its executable"))
-            .args([
-                "build",
-                "--offline",
-                "--quiet",
-                "--bin",
-                "gatepass-server",
-                "--manifest-path",
-            ])
-            .arg(workspace_root().join("examples/gatepass-realization/Cargo.toml"))
-            .arg("--target-dir")
-            .arg(&target)
-            .env_remove("CARGO_TARGET_DIR")
-            .env("CARGO_INCREMENTAL", "0")
-            .output()
-            .expect("cargo runs");
-        assert!(
-            built.status.success(),
-            "the Rust gatepass server builds: {}",
-            text(&built.stderr)
-        );
-        target.join("debug/gatepass-server")
-    })
+/// `examples/gatepass-realization`'s server, built by `task ui-tui-desk` with the workspace.
+fn gatepass_server() -> PathBuf {
+    harness().join("gatepass-server")
 }
 
 /// Kills the server when the case ends, pass or fail.
@@ -267,9 +216,9 @@ fn register(base: &str, visitor: &str, building: &str) {
 
 #[test]
 fn the_generated_crate_builds_and_its_help_names_base_url() {
-    let binary = built_desk();
+    let binary = built_desk("built-help");
     for flag in ["--help", "-h"] {
-        let help = Command::new(binary)
+        let help = Command::new(&binary)
             .arg(flag)
             .output()
             .expect("the generated binary runs");
@@ -280,7 +229,7 @@ fn the_generated_crate_builds_and_its_help_names_base_url() {
     }
     // A frame larger than 1000x1000, or a signed side, is a usage error.
     for size in ["1001x40", "+120x40"] {
-        let refused = Command::new(binary)
+        let refused = Command::new(&binary)
             .args(["--base-url", "http://127.0.0.1:9", "--screen-once", size])
             .output()
             .expect("the generated binary runs");
@@ -349,11 +298,11 @@ fn generation_is_deterministic() {
 
 #[test]
 fn the_built_crate_reads_a_view_from_a_synthesized_gatepass_server() {
-    let binary = built_desk();
+    let binary = built_desk("built-served");
     let (server, base) = serve();
     register(&base, "Ada", "North");
     let state = scratch("state");
-    let output = Command::new(binary)
+    let output = Command::new(&binary)
         .args(["--base-url", &base, "--screen-once", "120x40"])
         .env("ESS_UI_AUTHORIZATION", RECEPTIONIST)
         .env("XDG_STATE_HOME", &state)
@@ -376,7 +325,7 @@ fn the_built_crate_reads_a_view_from_a_synthesized_gatepass_server() {
     // With the server gone the frame is still printed, and the run exits 3 with one stderr line
     // naming the read that failed.
     drop(server);
-    let output = Command::new(binary)
+    let output = Command::new(&binary)
         .args(["--base-url", &base, "--screen-once", "120x40"])
         .env("ESS_UI_AUTHORIZATION", RECEPTIONIST)
         .env("XDG_STATE_HOME", &state)

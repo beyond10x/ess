@@ -1,10 +1,6 @@
 //! The shared nested-response target and native reader execute in an actual WASM module.
 use serde_json::{json, Value};
-use std::{
-    fmt::Write as _,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{path::PathBuf, process::Command};
 
 const HOST: &str = r#"
 use std::cell::RefCell;
@@ -34,7 +30,10 @@ thread_local! {
 #[no_mangle] pub extern "C" fn ess_output_len()->u32 {OUTPUT.with(|held|held.borrow().len() as u32)}
 "#;
 
-/// A directory under `TMPDIR` removed when dropped, the build cache inside it included.
+#[path = "../../../verify/ess-conformance/tests/support_initial_state/wasm_host.rs"]
+mod wasm_host;
+
+/// A directory under `TMPDIR` removed when dropped.
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {
@@ -54,36 +53,10 @@ fn run(command: &mut Command) -> std::process::Output {
     output
 }
 
-fn build_host() -> (Scratch, PathBuf) {
-    let scratch =
-        Scratch(std::env::temp_dir().join(format!("ess-nested-wasm-{}", std::process::id())));
-    let root = scratch.0.clone();
-    std::fs::create_dir_all(root.join("src")).unwrap();
-    let conformance = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../verify/ess-conformance")
-        .canonicalize()
-        .unwrap();
-    let mut manifest="[package]\nname=\"nested-response-host\"\nversion=\"0.0.0\"\nedition=\"2021\"\n[workspace]\n[lib]\ncrate-type=[\"cdylib\"]\n[dependencies]\nserde_json={version=\"1\",features=[\"arbitrary_precision\"]}\n".to_owned();
-    for (name, path) in [
-        ("ess-conformance", conformance.clone()),
-        ("ess-domain", conformance.join("../../specify/ess-domain")),
-        (
-            "ess-compiler",
-            conformance.join("../../specify/ess-compiler"),
-        ),
-        (
-            "ess-primitives",
-            conformance.join("../../specify/ess-primitives"),
-        ),
-    ] {
-        writeln!(
-            manifest,
-            "{name}={{path={}}}",
-            serde_json::to_string(&path.canonicalize().unwrap()).unwrap()
-        )
-        .unwrap();
-    }
-    std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
+/// The host crate: the nested-response target of `ess-conformance`'s
+/// `support_nested_response`, without its submodules, and the exports of [`HOST`]. `task
+/// conformance-wasm-hosts` builds it once before the tests; no test builds it (`no_test_builds.rs`).
+fn host() -> wasm_host::WasmHost {
     let fixture =
         include_str!("../../../verify/ess-conformance/tests/support_nested_response/mod.rs");
     let source = fixture
@@ -91,31 +64,26 @@ fn build_host() -> (Scratch, PathBuf) {
         .filter(|line| !line.starts_with("pub mod ") && !line.starts_with("//!"))
         .collect::<Vec<_>>()
         .join("\n");
-    std::fs::write(root.join("src/lib.rs"), format!("{source}\n{HOST}")).unwrap();
-    run(Command::new("cargo")
-        .args(["generate-lockfile", "--offline"])
-        .current_dir(&root));
-    let cache =
-        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-    run(Command::new("cargo")
-        .args([
-            "build",
-            "--offline",
-            "--locked",
-            "--target",
-            "wasm32-unknown-unknown",
-        ])
-        .arg("--target-dir")
-        .arg(&cache)
-        .current_dir(&root));
-    let bridge = include_str!("../src/web/page.rs")
-        .split("const GLUE_BODY: &str = r#\"")
-        .nth(1)
-        .unwrap()
-        .split("\"#;")
-        .next()
-        .unwrap();
-    std::fs::write(root.join("bridge.mjs"),format!("{bridge}\nexport const EXPORTS=['ess_input_reserve','ess_dispatch','ess_output_len']; export const REALIZE='ess_realize';\n")).unwrap();
+    wasm_host::WasmHost::new("nested-response-host", &format!("{source}\n{HOST}"))
+}
+
+/// Writes the WebAssembly host the test below drives, for `task conformance-wasm-hosts` to build.
+/// A step of that task, never a test of the suite.
+#[test]
+#[ignore = "generator: `task conformance-wasm-hosts` runs it before the tests"]
+fn write_the_wasm_host_source() {
+    host().write_source();
+}
+
+/// The module `task conformance-wasm-hosts` built, and a scratch directory holding the browser
+/// glue `ess-synth` ships and the driver `ess-conformance`'s initial-state tests use.
+fn prepare() -> (Scratch, PathBuf) {
+    let module = host().built();
+    let scratch =
+        Scratch(std::env::temp_dir().join(format!("ess-nested-wasm-{}", std::process::id())));
+    let root = scratch.0.clone();
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("bridge.mjs"), wasm_host::bridge()).unwrap();
     // Reuse the existing actual-WASM bridge driver byte-for-byte.
     let driver = include_str!("../../../verify/ess-conformance/tests/support_initial_state/mod.rs")
         .split_once("root.join(\"driver.mjs\"),\n        r\"")
@@ -130,12 +98,12 @@ fn build_host() -> (Scratch, PathBuf) {
         json!({"faults":[0,1,2,3],"item_case":0}).to_string(),
     )
     .unwrap();
-    (scratch, cache)
+    (scratch, module)
 }
 
 #[test]
 fn actual_wasm_observes_independent_response_event_and_generated_sibling() {
-    let (scratch, cache) = build_host();
+    let (scratch, module) = prepare();
     let root = &scratch.0;
     let fixture =
         include_str!("../../../verify/ess-conformance/tests/support_nested_response/mod.rs");
@@ -159,7 +127,7 @@ fn actual_wasm_observes_independent_response_event_and_generated_sibling() {
     let execute = || {
         run(Command::new("node")
             .arg("driver.mjs")
-            .arg(cache.join("wasm32-unknown-unknown/debug/nested_response_host.wasm"))
+            .arg(&module)
             .current_dir(root))
     };
     let answers: Value = serde_json::from_slice(&execute().stdout).unwrap();

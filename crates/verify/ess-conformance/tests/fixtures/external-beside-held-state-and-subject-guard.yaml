@@ -1,0 +1,140 @@
+format: ess/37
+system: demo
+version: v1
+domain: demo.pool
+types:
+  - {name: demo.pool.PoolId, kind: newtype, of: Uuid}
+  - name: demo.pool.Rule
+    kind: struct
+    fields:
+      - {name: lowest, type: Integer}
+      - {name: highest, type: Integer}
+entities:
+  - name: demo.pool.Pool
+    identity: {name: pool_id, type: demo.pool.PoolId}
+    fields:
+      - {name: size, type: Integer}
+      - {name: rule, type: demo.pool.Rule}
+    lifecycle:
+      initial: Awake
+      states: [Asleep, Awake, Waking, Retired]
+      terminal: [Retired]
+      transitions:
+        - {name: sleep, from: [Awake], to: Asleep}
+        - {name: wake, from: [Asleep], to: Waking}
+        - {name: awaken, from: [Waking], to: Awake}
+        - {name: retire, from: [Asleep, Awake, Waking], to: Retired}
+errors:
+  - {name: demo.pool.NotFound, summary: No such pool., fields: []}
+  - {name: demo.pool.StateConflict, summary: The pool is in another state., fields: []}
+  - {name: demo.pool.OutOfBounds, summary: The rule allows no member., fields: []}
+  - {name: demo.pool.QuotaExceeded, summary: The step would pass the quota., fields: []}
+events:
+  - name: demo.pool.PoolOpened
+    fields:
+      - {name: pool_id, type: demo.pool.PoolId}
+  - name: demo.pool.PoolWoken
+    fields:
+      - {name: pool_id, type: demo.pool.PoolId}
+  - name: demo.pool.PoolSlept
+    fields:
+      - {name: pool_id, type: demo.pool.PoolId}
+actors:
+  - name: demo.pool.Operator
+    may: [demo.pool.OpenPool, demo.pool.SleepPool, demo.pool.WakePool, demo.pool.AwakenPool, demo.pool.RetirePool]
+commands:
+  - name: demo.pool.OpenPool
+    input:
+      - {name: size, type: Integer}
+      - {name: rule, type: demo.pool.Rule}
+    outcomes:
+      - name: opened
+        creates: demo.pool.Pool
+        instance: pool_id
+        sets:
+          size: input.size
+          rule: input.rule
+        emits: [demo.pool.PoolOpened]
+        payload:
+          demo.pool.PoolOpened: {pool_id: {generated: true}}
+  - name: demo.pool.SleepPool
+    input:
+      - {name: pool_id, type: demo.pool.PoolId}
+    outcomes:
+      - name: no-such-pool
+        unknown_instance: true
+        error: demo.pool.NotFound
+      - name: slept
+        moves: demo.pool.Pool.sleep
+        instance: pool_id
+        emits: [demo.pool.PoolSlept]
+        payload:
+          demo.pool.PoolSlept: {pool_id: input.pool_id}
+      - {name: wrong-state, wrong_state: true, error: demo.pool.StateConflict}
+  - name: demo.pool.WakePool
+    input:
+      - {name: pool_id, type: demo.pool.PoolId}
+    outcomes:
+      - name: no-such-pool
+        unknown_instance: true
+        error: demo.pool.NotFound
+      - name: cannot-run
+        when_subject: {predicate: rule.highest < 1}
+        error: demo.pool.OutOfBounds
+      - name: waking
+        when_subject_state: Asleep
+        moves: demo.pool.Pool.wake
+        instance: pool_id
+        emits: [demo.pool.PoolWoken]
+        payload:
+          demo.pool.PoolWoken: {pool_id: input.pool_id}
+      - name: already
+        when_subject_state: [Waking, Awake]
+        preserves: demo.pool.Pool
+        instance: pool_id
+      - name: retired
+        error: demo.pool.StateConflict
+  - name: demo.pool.AwakenPool
+    input:
+      - {name: pool_id, type: demo.pool.PoolId}
+    outcomes:
+      - name: no-such-pool
+        unknown_instance: true
+        error: demo.pool.NotFound
+      - name: awake
+        moves: demo.pool.Pool.awaken
+        instance: pool_id
+        emits: [demo.pool.PoolWoken]
+        payload:
+          demo.pool.PoolWoken: {pool_id: input.pool_id}
+      - {name: wrong-state, wrong_state: true, error: demo.pool.StateConflict}
+  - name: demo.pool.RetirePool
+    input:
+      - {name: pool_id, type: demo.pool.PoolId}
+    outcomes:
+      - name: no-such-pool
+        unknown_instance: true
+        error: demo.pool.NotFound
+      - name: retired
+        moves: demo.pool.Pool.retire
+        instance: pool_id
+        emits: [demo.pool.PoolSlept]
+        payload:
+          demo.pool.PoolSlept: {pool_id: input.pool_id}
+      - {name: wrong-state, wrong_state: true, error: demo.pool.StateConflict}
+views:
+  - name: demo.pool.Pools
+    source: demo.pool.Pool
+    consistency: read_your_writes
+    fields:
+      - {name: pool_id, type: demo.pool.PoolId}
+      - {name: size, type: Integer}
+      - {name: rule, type: demo.pool.Rule}
+      - {name: state, type: demo.pool.Pool.State}
+outcome_groups:
+  - name: quota
+    commands: [demo.pool.WakePool]
+    outcomes:
+      - name: over-quota
+        external: the step would take the pool past its quota
+        error: demo.pool.QuotaExceeded

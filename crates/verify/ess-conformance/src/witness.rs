@@ -144,7 +144,7 @@ use ess_domain::types::{Primitive, MAX_TYPE_DEPTH};
 use ess_primitives::facts::{FactPath, FactValue, Number};
 use ess_primitives::node::Node;
 use ess_primitives::predicate::{
-    CompareOp, DistinctKeyKind, Operand, Predicate, TextOp, TextOperand,
+    CompareOp, DistinctKeyKind, Operand, Predicate, TextOp, TextOperand, Truth,
 };
 use ess_primitives::time::{CurrentTime, Rfc3339Instant};
 
@@ -2155,8 +2155,16 @@ struct Directed<'a, 'ir> {
     groups: Vec<Vec<(FactPath, Vec<Choice>)>>,
     /// The group each atom reads, or `None` for an atom no ladder varies.
     reads: Vec<Option<usize>>,
-    /// Each atom's decision at a group's combination (`None`: undecided), filled on demand.
+    /// Each atom's decision at a group's combination (`None`: undecided), filled on demand. The
+    /// base, combination 0, is one entry for every group; at any other combination only the
+    /// group's own atoms are decided, the only ones a caller reads there.
     truths: BTreeMap<(usize, usize), Vec<Option<bool>>>,
+    /// The input with no override and its facts (`None`: refused), built at the first decision:
+    /// what a combination that only sets leaves is decided against ([`Self::truths`]).
+    base: Option<(BTreeMap<String, Node>, Option<crate::input::InputFacts<'a>>)>,
+    /// What the input's declared types answer about each path a decision reads, shared by every
+    /// combination ([`crate::input::Declared`]).
+    types: crate::input::Declared,
     /// Whether some combination of a group decides these of its atoms as wanted, filled on demand.
     feasible: BTreeMap<(Option<usize>, Truths), bool>,
     /// Whether an atom has one truth beside these truths of its group ([`Self::determined`]),
@@ -2256,6 +2264,8 @@ impl<'a, 'ir> Directed<'a, 'ir> {
             groups,
             reads,
             truths: BTreeMap::new(),
+            base: None,
+            types: crate::input::Declared::default(),
             feasible: BTreeMap::new(),
             determined: BTreeMap::new(),
             steps: MAX_DIRECTED_STEPS,
@@ -2893,33 +2903,193 @@ impl<'a, 'ir> Directed<'a, 'ir> {
         overrides
     }
 
-    /// How every atom decides at `combination` of `group`, everything else at its base.
+    /// How the atoms decide at `combination` of `group`, everything else at its base: every atom
+    /// at the base, and the group's own atoms elsewhere, the others left undecided.
+    ///
+    /// The base is built once, and any other combination differs from it only in the top-level
+    /// fields its overrides lie in: those alone are built ([`Builder::fields`]), or not built at
+    /// all where the overrides only set leaves, or leave out or null optional members, the base
+    /// holds ([`rebuilt_fields`]), and only they are bound again ([`crate::input::rebind`]). A
+    /// base the input's types refuse has every combination built and bound whole.
     fn truths(
         &mut self,
         group: Option<usize>,
         combination: usize,
     ) -> Result<Vec<Option<bool>>, WitnessGap> {
-        let key = (group.unwrap_or(usize::MAX), combination);
+        let key = if combination == 0 {
+            (usize::MAX, 0)
+        } else {
+            (group.unwrap_or(usize::MAX), combination)
+        };
         if let Some(known) = self.truths.get(&key) {
             return Ok(known.clone());
         }
+        if self.base.is_none() {
+            let input = self.builder.input(self.command, &Overrides::new())?;
+            let facts = crate::flatten(self.builder.ir, self.command, &input).ok();
+            self.base = Some((input, facts));
+        }
+        let decided = |at: usize| combination == 0 || self.reads[at] == group;
+        let truth = |atom: &Predicate, facts: &dyn ess_primitives::facts::FactSource| match atom
+            .evaluate(facts)
+        {
+            Truth::True => Some(true),
+            Truth::False => Some(false),
+            Truth::Unknown => None,
+        };
+        let undecided = vec![None; self.atoms.len()];
         let overrides =
             group.map_or_else(Overrides::new, |group| self.combination(group, combination));
-        let input = self.builder.input(self.command, &overrides)?;
-        let truths = match crate::flatten(self.builder.ir, self.command, &input) {
-            Ok(facts) => self
-                .atoms
-                .iter()
-                .map(|atom| match facts.decide(atom) {
-                    crate::Decision::Satisfied => Some(true),
-                    crate::Decision::Refuted(_) => Some(false),
-                    crate::Decision::Unevaluable(_) => None,
+        let rebound = match &self.base {
+            Some((_, None)) if combination == 0 => Some(undecided.clone()),
+            Some((_, Some(facts))) if combination == 0 => {
+                Some(self.atoms.iter().map(|atom| truth(atom, facts)).collect())
+            }
+            Some((input, Some(facts))) => {
+                let changed = match rebuilt_fields(self.builder.ir, self.command, input, &overrides)
+                {
+                    Some(changed) => changed,
+                    None => self.builder.fields(self.command, &overrides)?,
+                };
+                Some(match crate::input::rebind(facts, &changed, &self.types) {
+                    Ok(rebound) => self
+                        .atoms
+                        .iter()
+                        .enumerate()
+                        .map(|(at, atom)| {
+                            if decided(at) {
+                                truth(atom, &rebound)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect(),
+                    Err(_) => undecided.clone(),
                 })
-                .collect(),
-            Err(_) => vec![None; self.atoms.len()],
+            }
+            _ => None,
+        };
+        let truths = if let Some(truths) = rebound {
+            truths
+        } else {
+            let input = self.builder.input(self.command, &overrides)?;
+            match crate::flatten(self.builder.ir, self.command, &input) {
+                Ok(facts) => self
+                    .atoms
+                    .iter()
+                    .enumerate()
+                    .map(|(at, atom)| {
+                        if decided(at) {
+                            truth(atom, &facts)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect(),
+                Err(_) => undecided,
+            }
         };
         self.truths.insert(key, truths.clone());
         Ok(truths)
+    }
+}
+
+/// The top-level input fields `overrides` changes in `base`, each with its new value (`None`: left
+/// out), where [`Builder::input`] would build exactly `base` with those values in place: every
+/// override sets a leaf (a primitive or an enum) `base` holds, or leaves out or nulls an
+/// `Optional` member, at a path that reaches it through struct members `base` holds. `None` for
+/// any other override, a list's or a union's inside included, which is built instead.
+fn rebuilt_fields(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    base: &BTreeMap<String, Node>,
+    overrides: &Overrides,
+) -> Option<BTreeMap<String, Option<Node>>> {
+    let mut changed: BTreeMap<String, Option<Node>> = BTreeMap::new();
+    for (path, choice) in overrides {
+        let (first, rest) = path.segments().split_first()?;
+        let field = command.input.iter().find(|field| &field.name == first)?;
+        let slot = changed
+            .entry(field.name.clone())
+            .or_insert_with(|| base.get(&field.name).cloned());
+        set_in_place(ir, &field.type_ref, slot, rest, choice, 0)?;
+    }
+    Some(changed)
+}
+
+/// [`rebuilt_fields`] for one override: `choice` put at `rest` below the member of type
+/// `type_ref` that holds `slot`, or `None` where the builder would build something else there.
+fn set_in_place(
+    ir: &EssIr,
+    type_ref: &ResolvedTypeRef,
+    slot: &mut Option<Node>,
+    rest: &[String],
+    choice: &Choice,
+    depth: usize,
+) -> Option<()> {
+    if depth > MAX_TYPE_DEPTH {
+        return None;
+    }
+    let Some((segment, deeper)) = rest.split_first() else {
+        match choice {
+            Choice::Omit if type_ref.is_optional() => *slot = None,
+            Choice::Null if type_ref.is_optional() => *slot = Some(Node::Null),
+            Choice::Value(value) if slot.is_some() && holds_leaf(ir, type_ref, depth) => {
+                *slot = Some(value.clone());
+            }
+            _ => return None,
+        }
+        return Some(());
+    };
+    let fields = struct_fields(ir, type_ref, depth)?;
+    let member = fields.iter().find(|field| &field.name == segment)?;
+    let Some(Node::Map(members)) = slot else {
+        return None;
+    };
+    let mut inner = Some(members.get(segment)?.clone());
+    set_in_place(ir, &member.type_ref, &mut inner, deeper, choice, depth + 1)?;
+    match inner {
+        Some(node) => members.insert(segment.clone(), node),
+        None => members.remove(segment),
+    };
+    Some(())
+}
+
+/// Whether a value of `type_ref` is a leaf a [`Choice::Value`] replaces as given: a primitive or
+/// an enum, through any `Optional` or newtype.
+fn holds_leaf(ir: &EssIr, type_ref: &ResolvedTypeRef, depth: usize) -> bool {
+    if depth > MAX_TYPE_DEPTH {
+        return false;
+    }
+    match type_ref {
+        ResolvedTypeRef::Optional { of } => holds_leaf(ir, of, depth + 1),
+        ResolvedTypeRef::Primitive { .. } => true,
+        ResolvedTypeRef::Declared { name } => match &ir.named_type(name).body {
+            ResolvedBody::Newtype { of, .. } => holds_leaf(ir, of, depth + 1),
+            ResolvedBody::Enum { .. } => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The members of the struct a value of `type_ref` is, through any `Optional` or newtype.
+fn struct_fields<'x>(
+    ir: &'x EssIr,
+    type_ref: &'x ResolvedTypeRef,
+    depth: usize,
+) -> Option<&'x [ess_compiler::ir::ResolvedField]> {
+    if depth > MAX_TYPE_DEPTH {
+        return None;
+    }
+    match type_ref {
+        ResolvedTypeRef::Optional { of } => struct_fields(ir, of, depth + 1),
+        ResolvedTypeRef::Declared { name } => match &ir.named_type(name).body {
+            ResolvedBody::Newtype { of, .. } => struct_fields(ir, of, depth + 1),
+            ResolvedBody::Struct { fields, .. } => Some(fields),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -2983,9 +3153,35 @@ pub(crate) fn add_built(more: usize) {
     BUILT.with(|it| it.set(it.get() + more));
 }
 
-/// The scope [`under_test`] holds on this thread, as the key of what a search inside it made.
-pub(crate) fn under_test_key() -> String {
-    UNDER_TEST.with(|scope| format!("{:?}", scope.borrow()))
+/// The scope [`under_test`] holds on this thread as far as a search reads it, as the key of what a
+/// search inside it made: empty where none is open or the branch copies no `Optional` input path,
+/// as [`copied_under_test`] then answers nothing for every command.
+///
+/// [`copied_under_test`] is the only read of the scope, and it answers from the command named and
+/// the paths copied alone, so two scopes with the same key answer every search alike. Every scenario
+/// opens a scope for its own branch, and most branches copy no `Optional` input: with the whole
+/// scope in the key, a row every scenario creates first was created afresh for each of them. On a
+/// downstream specification of 782 scenarios 187,725 rows were created, of 51,091 distinct
+/// creations, and 25,968 differed from an earlier one in the scope alone.
+pub(crate) fn under_test_read_key() -> String {
+    UNDER_TEST.with(|scope| match scope.borrow().as_ref() {
+        Some((name, copied)) if !copied.is_empty() => format!("{name}:{copied:?}"),
+        _ => String::new(),
+    })
+}
+
+/// [`under_test_read_key`] as a computation that searches inputs only for the commands in
+/// `commands` reads it: empty where the branch under test is of another command, since
+/// [`copied_under_test`] then answers nothing for every command it asks about.
+pub(crate) fn under_test_read_key_within(
+    commands: &BTreeSet<ess_domain::name::QualifiedName>,
+) -> String {
+    UNDER_TEST.with(|scope| match scope.borrow().as_ref() {
+        Some((name, copied)) if !copied.is_empty() && commands.contains(name) => {
+            format!("{name}:{copied:?}")
+        }
+        _ => String::new(),
+    })
 }
 
 /// `run`'s result, and how many steps the guard-directed search took on this thread while it ran:
@@ -4643,8 +4839,8 @@ const MAX_COUNT_WITNESS_U32: u32 = 1024;
 ///
 /// A `.count` compared with a number is tried at the lengths either side of it (ess#104,
 /// `story:count-guards-above-one-are-synthesized`): a text resized to each, a list of that many
-/// elements. Invariant ladders come after the text ladders, so a leaf a guard already varies is
-/// left to the guard.
+/// elements. Invariant ladders come after the text ladders, so a leaf a guard already varies keeps
+/// the guard's values first.
 fn count_ladders(
     builder: &Builder<'_>,
     guards: &[&Predicate],
@@ -5285,9 +5481,9 @@ fn invariant_ladders(builder: &Builder<'_>, ladders: &mut BTreeMap<FactPath, Vec
         let Some((leaf, at_base)) = builder.leaves.get(path) else {
             continue;
         };
-        if ladders.contains_key(path)
-            || admits_base(invariants, builder.alphabets.get(path), at_base)
-        {
+        // A path a guard already gave a ladder keeps it, and the invariant's values follow it
+        // (beyond10x/ess#809): a guard-read leaf whose base its type refuses needs both.
+        if admits_base(invariants, builder.alphabets.get(path), at_base) {
             continue;
         }
         let declared: Vec<&Predicate> = invariants.iter().collect();
@@ -5298,6 +5494,7 @@ fn invariant_ladders(builder: &Builder<'_>, ladders: &mut BTreeMap<FactPath, Vec
             ordered_at(&declared, &value),
         );
         if let (Leaf::Text, Node::Text(base)) = (leaf, at_base) {
+            let mut joint = Vec::new();
             for invariant in invariants {
                 let mut reads = Vec::new();
                 text_reads(invariant, &value, true, &mut reads);
@@ -5307,13 +5504,25 @@ fn invariant_ladders(builder: &Builder<'_>, ladders: &mut BTreeMap<FactPath, Vec
                         alternatives.push(node);
                     }
                 }
+                joint.extend(reads);
+            }
+            // The affixes of every conjunct at once: a prefix and a suffix declared apart are met
+            // only by one value holding both (`AZ` under `starts_with: A` and `ends_with: Z`).
+            for text in compositions(&joint, base) {
+                let node = Node::Text(text);
+                if &node != at_base && !alternatives.contains(&node) {
+                    alternatives.push(node);
+                }
             }
         }
         if !alternatives.is_empty() {
-            ladders.insert(
-                path.clone(),
-                alternatives.into_iter().map(Choice::Value).collect(),
-            );
+            let ladder = ladders.entry(path.clone()).or_default();
+            for node in alternatives {
+                let choice = Choice::Value(node);
+                if !ladder.contains(&choice) {
+                    ladder.push(choice);
+                }
+            }
         }
         // The same length rule as a guard's, for an invariant over `value.count`.
         if builder.strings.contains(path) {
@@ -5323,6 +5532,20 @@ fn invariant_ladders(builder: &Builder<'_>, ladders: &mut BTreeMap<FactPath, Vec
             if let Some(lengths) = byte_lengths(&declared).get(&value) {
                 text_bytes_ladder(builder, path, lengths, ladders);
             }
+        }
+        // Each value above meets one conjunct of the invariant: a literal, a composition of an
+        // affix, a length. A resize of a composition can meet them all (`QI` under a length window
+        // and the prefix `Q`), but it sits late, and the bounded walk varies this leaf beside
+        // every other: the values the whole invariant admits go first, each keeping its order
+        // (the length-beside-prefix follow-up of beyond10x/ess#809).
+        if let Some(ladder) = ladders.get_mut(path) {
+            let alphabet = builder.alphabets.get(path);
+            let (admitted, refused): (Vec<Choice>, Vec<Choice>) =
+                std::mem::take(ladder).into_iter().partition(|choice| {
+                    matches!(choice, Choice::Value(node) if admits_base(invariants, alphabet, node))
+                });
+            ladder.extend(admitted);
+            ladder.extend(refused);
         }
     }
 }
@@ -7285,6 +7508,39 @@ impl<'ir> Builder<'ir> {
         overrides: &BTreeMap<FactPath, Choice>,
     ) -> Result<BTreeMap<String, Node>, WitnessGap> {
         BUILT.with(|built| built.set(built.get() + 1));
+        self.begin_input(command);
+        let mut input = BTreeMap::new();
+        for field in &command.input {
+            if let Some(value) = self.input_field(field, overrides)? {
+                input.insert(field.name.clone(), value);
+            }
+        }
+        Ok(input)
+    }
+
+    /// The top-level fields of [`Self::input`] that `overrides` lie in, each built as `input`
+    /// builds it (`None`: left out). A field's value depends on the overrides inside it alone,
+    /// so every other field is the one `input` builds without overrides.
+    fn fields(
+        &mut self,
+        command: &ResolvedCommand,
+        overrides: &BTreeMap<FactPath, Choice>,
+    ) -> Result<BTreeMap<String, Option<Node>>, WitnessGap> {
+        self.begin_input(command);
+        let mut built = BTreeMap::new();
+        for field in &command.input {
+            if overrides
+                .keys()
+                .any(|path| path.segments().first() == Some(&field.name))
+            {
+                built.insert(field.name.clone(), self.input_field(field, overrides)?);
+            }
+        }
+        Ok(built)
+    }
+
+    /// What [`Self::input`] sets before it builds a field.
+    fn begin_input(&mut self, command: &ResolvedCommand) {
         // Examples are the base at the plain instance only: an example is one value, and rule 5
         // needs instances that differ.
         if self.distinction == Distinction::PLAIN {
@@ -7298,18 +7554,20 @@ impl<'ir> Builder<'ir> {
             self.left_out.clear();
         }
         self.copied = copied_inputs(command);
-        let mut input = BTreeMap::new();
-        for field in &command.input {
-            let path = FactPath::new(&field.name).map_err(|_| WitnessGap {
-                path: field.name.clone(),
-                type_ref: field.type_ref.to_string(),
-                reason: "is named in a way no fact path can spell, so no guard could read it",
-            })?;
-            if let Some(value) = self.member(&field.type_ref, &path, overrides, 0, true)? {
-                input.insert(field.name.clone(), value);
-            }
-        }
-        Ok(input)
+    }
+
+    /// One top-level field of [`Self::input`]: its value, or `None` where it is left out.
+    fn input_field(
+        &mut self,
+        field: &ess_compiler::ir::ResolvedField,
+        overrides: &BTreeMap<FactPath, Choice>,
+    ) -> Result<Option<Node>, WitnessGap> {
+        let path = FactPath::new(&field.name).map_err(|_| WitnessGap {
+            path: field.name.clone(),
+            type_ref: field.type_ref.to_string(),
+            reason: "is named in a way no fact path can spell, so no guard could read it",
+        })?;
+        self.member(&field.type_ref, &path, overrides, 0, true)
     }
 
     /// One member of an input or a struct: its value, or `None` where a candidate leaves an

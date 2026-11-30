@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use ess_compiler::ir::{EssIr, ResolvedCondition, ResolvedEffect, ResolvedInstance};
+use ess_compiler::ir::{EntityHandle, EssIr, ResolvedCondition, ResolvedEffect, ResolvedInstance};
 use ess_compiler::{resolve::compile, source::SourceMap};
 use ess_conformance::interpret::Interpreted;
 use ess_conformance::report::Status;
@@ -227,10 +227,12 @@ fn repository_models(root: &Path) -> Vec<(String, EssIr)> {
     found
 }
 
-/// For each updating branch beside an `unknown_instance:` creation of one entity: a line where its
-/// scenario is withdrawn for the one-row check, and one per filtered read-your-writes identity view
-/// of that entity its scenario takes no snapshot from, with the instance its snapshots name.
-fn one_row_losses(ir: &EssIr, synthesis: &Synthesis) -> Vec<String> {
+/// An updating branch's scenario id, the entity it updates and that entity's identity field.
+type Branch = (String, EntityHandle, String);
+
+/// The updating branches beside an `unknown_instance:` creation of one entity: the only branches
+/// [`one_row_losses`] reads.
+fn one_row_branches(ir: &EssIr) -> Vec<Branch> {
     let mut out = Vec::new();
     for command in ir.commands().values() {
         for creating in command.outcomes.iter().filter(|outcome| {
@@ -252,59 +254,73 @@ fn one_row_losses(ir: &EssIr, synthesis: &Synthesis) -> Vec<String> {
                         && matches!(subject.instance, ResolvedInstance::Supplied { .. })
                 })
             }) {
-                let id = format!("{}/outcome/{}", command.name, updating.name);
-                let withdrawn = synthesis.refusals.iter().any(|refusal| {
-                    refusal
-                        .scenario
-                        .as_ref()
-                        .is_some_and(|scenario| scenario.to_string() == id)
-                        && format!("{:?}", refusal.cause).contains("one-row check")
-                });
-                if withdrawn {
-                    out.push(format!("{id}: withdrawn for the one-row check"));
-                    continue;
-                }
-                let Some((_, scenario)) = synthesis
-                    .suite
-                    .scenarios
-                    .iter()
-                    .find(|(key, _)| key.to_string() == id)
-                else {
-                    continue;
-                };
-                let steps: Vec<serde_json::Value> = scenario
-                    .steps
-                    .iter()
-                    .map(|step| serde_json::to_value(step).expect("a step serializes"))
-                    .collect();
-                let snapped: Vec<(String, String)> = steps
-                    .iter()
-                    .filter(|step| step["step"] == "snapshot_subject")
-                    .map(|step| {
-                        (
-                            step["view"].as_str().unwrap_or("?").to_owned(),
-                            step["subject"][identity.as_str()]["instance"]
-                                .as_str()
-                                .unwrap_or("?")
-                                .to_owned(),
-                        )
-                    })
-                    .collect();
-                for view in ir.views().values().filter(|view| {
-                    &view.source == entity
-                        && !view.is_aggregate()
-                        && view.filter.is_some()
-                        && view.params.is_empty()
-                        && view.consistency == Consistency::ReadYourWrites
-                        && view.field(identity).is_some()
-                }) {
-                    let name = view.name.to_string();
-                    if !snapped.iter().any(|(snap, _)| *snap == name) {
-                        out.push(format!(
-                            "{id}: no snapshot from filtered {name}; snapshots {snapped:?}"
-                        ));
-                    }
-                }
+                out.push((
+                    format!("{}/outcome/{}", command.name, updating.name),
+                    entity.clone(),
+                    identity.clone(),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// For each of `branches` ([`one_row_branches`]): a line where its scenario is withdrawn for the
+/// one-row check, and one per filtered read-your-writes identity view of its entity its scenario
+/// takes no snapshot from, with the instance its snapshots name.
+fn one_row_losses(ir: &EssIr, branches: &[Branch], synthesis: &Synthesis) -> Vec<String> {
+    let mut out = Vec::new();
+    for (id, entity, identity) in branches {
+        let withdrawn = synthesis.refusals.iter().any(|refusal| {
+            refusal
+                .scenario
+                .as_ref()
+                .is_some_and(|scenario| scenario.to_string() == *id)
+                && format!("{:?}", refusal.cause).contains("one-row check")
+        });
+        if withdrawn {
+            out.push(format!("{id}: withdrawn for the one-row check"));
+            continue;
+        }
+        let Some((_, scenario)) = synthesis
+            .suite
+            .scenarios
+            .iter()
+            .find(|(key, _)| key.to_string() == *id)
+        else {
+            continue;
+        };
+        let steps: Vec<serde_json::Value> = scenario
+            .steps
+            .iter()
+            .map(|step| serde_json::to_value(step).expect("a step serializes"))
+            .collect();
+        let snapped: Vec<(String, String)> = steps
+            .iter()
+            .filter(|step| step["step"] == "snapshot_subject")
+            .map(|step| {
+                (
+                    step["view"].as_str().unwrap_or("?").to_owned(),
+                    step["subject"][identity.as_str()]["instance"]
+                        .as_str()
+                        .unwrap_or("?")
+                        .to_owned(),
+                )
+            })
+            .collect();
+        for view in ir.views().values().filter(|view| {
+            view.source == *entity
+                && !view.is_aggregate()
+                && view.filter.is_some()
+                && view.params.is_empty()
+                && view.consistency == Consistency::ReadYourWrites
+                && view.field(identity).is_some()
+        }) {
+            let name = view.name.to_string();
+            if !snapped.iter().any(|(snap, _)| *snap == name) {
+                out.push(format!(
+                    "{id}: no snapshot from filtered {name}; snapshots {snapped:?}"
+                ));
             }
         }
     }
@@ -319,10 +335,26 @@ fn adv2_one_row_no_repository_model_loses_a_one_row_snapshot() {
         .unwrap();
     let models = repository_models(&root);
     assert!(models.len() > 100, "the walk reads the repository's models");
-    let lost: Vec<String> = models
+    // A model without an updating branch beside an `unknown_instance:` creation has no line
+    // whatever its suite holds, so only the models with one are synthesized: synthesizing every model
+    // ran 95 s on CI, over the 60 s test budget.
+    let shaped: Vec<(&String, &EssIr, Vec<Branch>)> = models
         .iter()
-        .flat_map(|(label, ir)| {
-            one_row_losses(ir, &synthesize(ir))
+        .map(|(label, ir)| (label, ir, one_row_branches(ir)))
+        .filter(|(_, _, branches)| !branches.is_empty())
+        .collect();
+    let labels: Vec<&str> = shaped.iter().map(|(label, _, _)| label.as_str()).collect();
+    assert!(
+        labels.contains(
+            &"crates/specify/ess-compiler/tests/fixtures/create-or-update-stored-fields.yaml"
+        ),
+        "the walk finds the updating branch beside an `unknown_instance:` creation of the \
+         fixture this file starts from; it found them in {labels:?}"
+    );
+    let lost: Vec<String> = shaped
+        .iter()
+        .flat_map(|(label, ir, branches)| {
+            one_row_losses(ir, branches, &synthesize(ir))
                 .into_iter()
                 .map(move |line| format!("{label}: {line}"))
         })

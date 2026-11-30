@@ -11,9 +11,10 @@
 //!   whole.
 //! * Moving a variant changes no scenario id.
 //! * The same walk, before any run, over every synthesized scenario of every model the repository
-//!   holds.
+//!   holds, in the slow lane, from the synthesized corpus (`tests/support_corpus`).
+mod support_corpus;
+
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
 
 use ess_compiler::{ir::EssIr, resolve::compile, source::SourceMap};
 use ess_conformance::interpret::Interpreted;
@@ -306,113 +307,40 @@ fn one_row_roster_variant_order_changes_no_scenario_id() {
     assert_eq!(ids(&roster("Human, Agent, ControlPlane, Daemon")), last);
 }
 
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        if path.is_dir() {
-            if !["target", "node_modules", ".git", ".engineering"].contains(&name.as_str()) {
-                walk(&path, out);
-            }
-        } else if path
-            .extension()
-            .is_some_and(|ext| ext == "yaml" || ext == "yml")
-        {
-            out.push(path);
-        }
-    }
-}
-
-/// Synthesis of this model takes minutes in a debug build; the suite bytes table excludes it too.
-const UNAFFORDABLE: &str =
-    "crates/generate/ess-synth/tests/fixtures/conditional-measures-generated.yaml";
-
-fn compiled(documents: Vec<(Source, RawSpecFile)>, sources: &SourceMap) -> Option<EssIr> {
-    let spec = Specification::assemble(documents).ok()?;
-    compile(&spec, sources).ok()
-}
-
-/// Every model this tree holds that compiles, by label: each ESS source file alone, and each
-/// directory holding a `system.yaml` as one system, as `synthesis_suite_bytes_table` reads them.
-fn repository_models(root: &Path) -> Vec<(String, EssIr)> {
-    let mut files = Vec::new();
-    walk(root, &mut files);
-    files.sort();
-    let mut found = Vec::new();
-    let mut systems = Vec::new();
-    for path in &files {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            continue;
-        };
-        if !text.lines().any(|line| line.starts_with("format: ess/")) {
-            continue;
-        }
-        if path.file_name().is_some_and(|name| name == "system.yaml") {
-            systems.push(path.parent().unwrap().to_path_buf());
-        }
-        let label = path.strip_prefix(root).unwrap().display().to_string();
-        if label == UNAFFORDABLE {
-            continue;
-        }
-        let Ok(raw) = RawSpecFile::parse(&text) else {
-            continue;
-        };
-        let mut sources = SourceMap::new();
-        sources.insert(label.clone(), text);
-        if let Some(ir) = compiled(vec![(Source::new(label.clone()), raw)], &sources) {
-            found.push((label, ir));
-        }
-    }
-    for dir in systems {
-        let mut members = Vec::new();
-        walk(&dir, &mut members);
-        members.sort();
-        let mut sources = SourceMap::new();
-        let mut documents = Vec::new();
-        let mut unparsed = false;
-        for path in members {
-            let text = std::fs::read_to_string(&path).unwrap();
-            let label = path.strip_prefix(&dir).unwrap().display().to_string();
-            match RawSpecFile::parse(&text) {
-                Ok(raw) => {
-                    sources.insert(label.clone(), text);
-                    documents.push((Source::new(label), raw));
-                }
-                Err(_) => unparsed = true,
-            }
-        }
-        if unparsed {
-            continue;
-        }
-        let name = dir.strip_prefix(root).unwrap().display().to_string();
-        if let Some(ir) = compiled(documents, &sources) {
-            found.push((format!("system-dir:{name}"), ir));
-        }
-    }
-    found
-}
-
+/// Every model this tree holds that compiles, as `synthesis_suite_bytes_table` reads them, read
+/// from the synthesized corpus (`tests/support_corpus`): synthesizing them all here took 72 s on
+/// the build node and 80.6 s on CI, over the 60 s test budget. The roster cases above stay in the
+/// default lane.
 #[test]
+#[ignore = "slow lane: reads every repository model's suite from the synthesized corpus"]
 fn one_row_no_repository_scenario_reads_an_instance_no_earlier_step_binds() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .unwrap();
-    let models = repository_models(&root);
-    assert!(
-        models.len() > 100,
-        "the walk reads the repository's models: {}",
-        models.len()
-    );
-    let unbound: Vec<String> = models
+    let entries = support_corpus::entries(&|_| true);
+    let compiled: Vec<&support_corpus::Entry> = entries
         .iter()
-        .flat_map(|(label, ir)| {
-            unbound_references(&synthesize(ir).suite)
+        .filter(|entry| ["SYNTHESIZED", "PANIC"].contains(&entry.stage.as_str()))
+        .collect();
+    assert!(
+        compiled.len() > 100,
+        "the walk reads the repository's models: {}",
+        compiled.len()
+    );
+    let panicked: Vec<String> = compiled
+        .iter()
+        .filter_map(|entry| {
+            entry
+                .panic
+                .as_ref()
+                .map(|message| format!("{}: {message}", entry.label))
+        })
+        .collect();
+    assert_eq!(panicked, Vec::<String>::new(), "synthesis panicked");
+    let unbound: Vec<String> = compiled
+        .iter()
+        .flat_map(|entry| {
+            let suite = entry.suite().expect("a synthesized model has its suite");
+            unbound_references(&suite)
                 .into_iter()
-                .map(move |reference| format!("{label}: {reference}"))
+                .map(move |reference| format!("{}: {reference}", entry.label))
         })
         .collect();
     assert_eq!(unbound, Vec::<String>::new());

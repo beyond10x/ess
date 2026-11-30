@@ -21,10 +21,14 @@ const SYSTEM: &str = include_str!("fixtures/set-effect-fresh-input/system.yaml")
 const KEYS: &str = include_str!("fixtures/set-effect-fresh-input/domains/keys.yaml");
 const SEATS: &str = include_str!("fixtures/set-effect-fresh-input/domains/seats.yaml");
 
+/// The cell's origin `Reserve` creates a seat with an owner it mints, so its run sends no owner
+/// `Park` parks by, and `Park` moves seats, so it can observe the value `Reserve` issues. `Issue`
+/// issues its value with a key, which `Park` never reads: `Park` gets no cell of `Issue`'s
+/// (`docs/design/one-time-response-values.md`, "Which follow-ups can observe a value").
 const CELL: &str =
-    "demo.w.keys.Issue/disclosure/issued/secret/command/demo.w.seats.Park/parked/as/anonymous";
+    "demo.w.seats.Reserve/disclosure/reserved/secret/command/demo.w.seats.Park/parked/as/anonymous";
 const SELECTOR: &str = "instances: {where: owner == input.owner}";
-const ORIGIN: &str = "demo.w.keys.Issue";
+const ORIGIN: &str = "demo.w.seats.Reserve";
 const PARK: &str = "demo.w.seats.Park";
 
 fn model(seats: &str) -> EssIr {
@@ -90,18 +94,25 @@ fn sent(steps: &[ScenarioStep], command: &str, field: &str) -> Vec<serde_json::V
 }
 
 /// The repro: the disclosure cell of the follow-up whose set effect selects by `input.owner` is
-/// synthesized, 10 scenarios and no refusal (the nine it had and the cell; the `instance: owner`
-/// form has an eleventh, the single-row move's transition scenario, which a set move does not
-/// have). It passes the interpreted target, and the appended run's set effect selects only its own
-/// rows: no step of the origin's run carries an owner the appended run parks by, so no row the
-/// origin left is selected.
+/// synthesized, 15 scenarios and no refusal. It passes the interpreted target, and the appended
+/// run's set effect selects only its own rows: no step of the origin's run carries an owner the
+/// appended run parks by, so no row the origin left is selected.
 #[test]
 fn a_set_effect_bound_to_a_fresh_input_composes_after_a_disclosure() {
     assert!(SEATS.contains(SELECTOR), "the fixture selects by input");
     let ir = model(SEATS);
     let synthesis = synthesize(&ir);
     assert_eq!(refusals(&synthesis), Vec::<String>::new());
-    assert_eq!(synthesis.suite.scenarios.len(), 10);
+    assert_eq!(synthesis.suite.scenarios.len(), 15);
+    let issue_park = "demo.w.keys.Issue/disclosure/issued/secret/command/demo.w.seats.Park";
+    assert!(
+        !synthesis
+            .suite
+            .scenarios
+            .keys()
+            .any(|id| id.to_string().starts_with(issue_park)),
+        "a key's value gets a `Park` cell"
+    );
     let id: ScenarioId = CELL.parse().unwrap();
     let cell = synthesis
         .suite
@@ -162,7 +173,7 @@ fn a_set_effect_bound_to_a_value_the_origin_sent_stays_refused() {
             "        sets: {owner: input.owner}\n        returns: true\n        \
              one_time_response: [secret]\n",
         );
-    assert_eq!(seats.matches("one_time_response").count(), 1, "{seats}");
+    assert_eq!(seats.matches("one_time_response").count(), 2, "{seats}");
     let cell =
         "demo.w.seats.Grant/disclosure/granted/secret/command/demo.w.seats.Park/parked/as/anonymous";
     let refusal = refusal_of(&synthesize(&model(&seats)), cell);

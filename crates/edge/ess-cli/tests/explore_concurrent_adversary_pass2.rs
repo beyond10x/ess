@@ -10,7 +10,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::OnceLock;
+
+#[path = "support/explore_lanes.rs"]
+mod explore_lanes;
+
+use explore_lanes::{Language, Source};
 
 use serde_json::Value;
 
@@ -28,27 +32,12 @@ fn spec_path() -> PathBuf {
     root().join(EXPLORE)
 }
 
-fn fixture(name: &str) -> PathBuf {
-    root()
-        .join("crates/verify/ess-conformance/tests/fixtures")
-        .join(name)
-}
-
 fn printed(output: &Output) -> String {
     format!(
         "{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     )
-}
-
-fn path_with_ess() -> String {
-    let ess = Path::new(env!("CARGO_BIN_EXE_ess"));
-    let directory = ess.parent().expect("the binary has a directory");
-    match std::env::var("PATH") {
-        Ok(path) => format!("{}:{path}", directory.display()),
-        Err(_) => directory.display().to_string(),
-    }
 }
 
 fn emit(spec: &str, language: &str, out: &Path) -> PathBuf {
@@ -370,75 +359,37 @@ fn read_lane(out: &Path, cases: &[Value], log: &str) -> Lane {
     Lane { cases: read }
 }
 
-fn go(root: &Path, cases: &[Value]) -> Lane {
-    let module = root.join("go");
-    let package = emit(EXPLORE, "go", &module);
-    std::fs::write(
-        module.join("go.mod"),
-        "module example.invalid/adversary2\n\ngo 1.24\n",
-    )
-    .unwrap();
-    std::fs::copy(
-        fixture("explore_target.go"),
-        package.join("explore_target_test.go"),
-    )
-    .unwrap();
-    std::fs::write(package.join("adversary2_driver_test.go"), GO_DRIVER).unwrap();
-    let out = root.join("out-go");
-    std::fs::create_dir_all(&out).unwrap();
-    let run = Command::new("go")
-        .args(["test", "./essconform", "-run", "TestAdversaryPass2"])
-        .args(["-count=1", "-v", "-timeout", "30m"])
-        .env("ESS_ADV2_CASES", Value::Array(cases.to_vec()).to_string())
-        .env("ESS_ADV2_OUT", &out)
-        .env("ESS_ADV2_SPEC", spec_path())
-        .env("PATH", path_with_ess())
-        .env("GOWORK", "off")
-        .env_remove("ESS_EXPLORE_MUTANT")
-        .env_remove("ESS_EXPLORE_GRADE")
-        .current_dir(&module)
-        .output()
-        .expect("`go` is on PATH");
-    let log = printed(&run);
-    assert!(run.status.success(), "{log}");
-    read_lane(&out, cases, &log)
-}
+/// The emitted package with the explore fixture target and the drivers above placed in it. Each
+/// case runs once per test run (`support/explore_lanes.rs`).
+const RUNNER: explore_lanes::Runner = explore_lanes::Runner {
+    name: "explore-concurrent-adversary-pass2",
+    go_module: "example.invalid/adversary2",
+    go_files: &[
+        (
+            "explore_target_test.go",
+            Source::Fixture("explore_target.go"),
+        ),
+        ("adversary2_driver_test.go", Source::Text(GO_DRIVER)),
+    ],
+    go_run: "TestAdversaryPass2",
+    ts_files: &[
+        ("explore-target.mjs", Source::Fixture("explore-target.mjs")),
+        ("adversary2-driver.mjs", Source::Text(TS_DRIVER)),
+    ],
+    ts_driver: "adversary2-driver.mjs",
+    env_cases: "ESS_ADV2_CASES",
+    env_out: "ESS_ADV2_OUT",
+    env_spec: "ESS_ADV2_SPEC",
+};
 
-fn typescript(root: &Path, cases: &[Value]) -> Lane {
-    let package = emit(EXPLORE, "typescript", &root.join("typescript"));
-    std::fs::copy(
-        fixture("explore-target.mjs"),
-        package.join("explore-target.mjs"),
-    )
-    .unwrap();
-    std::fs::write(package.join("adversary2-driver.mjs"), TS_DRIVER).unwrap();
-    std::fs::write(
-        package.join("runtime-test.tsconfig.json"),
-        r#"{"extends":"./tsconfig.json","compilerOptions":{"types":[],"noCheck":true}}"#,
-    )
-    .unwrap();
-    let compiled = Command::new("tsc")
-        .args(["--project", "runtime-test.tsconfig.json"])
-        .current_dir(&package)
-        .output()
-        .expect("`tsc` is on PATH");
-    assert!(compiled.status.success(), "{}", printed(&compiled));
-    let out = root.join("out-typescript");
-    std::fs::create_dir_all(&out).unwrap();
-    let run = Command::new("node")
-        .args(["--test", "adversary2-driver.mjs"])
-        .env("ESS_ADV2_CASES", Value::Array(cases.to_vec()).to_string())
-        .env("ESS_ADV2_OUT", &out)
-        .env("ESS_ADV2_SPEC", spec_path())
-        .env("PATH", path_with_ess())
-        .env_remove("ESS_EXPLORE_MUTANT")
-        .env_remove("ESS_EXPLORE_GRADE")
-        .current_dir(&package)
-        .output()
-        .expect("`node` is on PATH");
-    let log = printed(&run);
-    assert!(run.status.success(), "{log}");
-    read_lane(&out, cases, &log)
+fn lane(language: Language, cases: &[Value]) -> Lane {
+    if cases.is_empty() {
+        return Lane {
+            cases: BTreeMap::new(),
+        };
+    }
+    let ran = explore_lanes::run(&RUNNER, &spec_path(), language, cases);
+    read_lane(&ran.out, cases, &ran.log())
 }
 
 /// Seeds replayed one at a time against the batch run of `late-close`.
@@ -485,26 +436,40 @@ fn cases() -> Vec<(Value, bool)> {
     cases
 }
 
-/// (TypeScript, Go)
-fn lanes() -> &'static (Lane, Lane) {
-    static LANES: OnceLock<(Lane, Lane)> = OnceLock::new();
-    LANES.get_or_init(|| {
-        let scratch = tempfile::tempdir().expect("a scratch directory");
-        let all: Vec<Value> = cases().into_iter().map(|(case, _)| case).collect();
-        let go_only: Vec<Value> = cases()
-            .into_iter()
-            .filter(|(_, ts_only)| !ts_only)
-            .map(|(case, _)| case)
-            .collect();
+/// The cases named in `names`, run side by side: (TypeScript, Go). Go leaves out the cases only
+/// TypeScript runs.
+fn lanes(names: &[&str]) -> (Lane, Lane) {
+    let all = cases();
+    for name in names {
+        assert!(
+            all.iter().any(|(case, _)| case["name"] == *name),
+            "no case is named `{name}`"
+        );
+    }
+    let chosen: Vec<(Value, bool)> = all
+        .into_iter()
+        .filter(|(case, _)| names.contains(&case["name"].as_str().unwrap()))
+        .collect();
+    let typescript: Vec<Value> = chosen.iter().map(|(case, _)| case.clone()).collect();
+    let go: Vec<Value> = chosen
+        .iter()
+        .filter(|(_, ts_only)| !ts_only)
+        .map(|(case, _)| case.clone())
+        .collect();
+    std::thread::scope(|scope| {
+        let typescript = scope.spawn(|| lane(Language::TypeScript, &typescript));
+        let go = lane(Language::Go, &go);
         (
-            typescript(scratch.path(), &all),
-            go(scratch.path(), &go_only),
+            typescript
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            go,
         )
     })
 }
 
-fn both() -> [(&'static str, &'static Lane); 2] {
-    let (typescript, go) = lanes();
+fn both(names: &[&str]) -> [(&'static str, Lane); 2] {
+    let (typescript, go) = lanes(names);
     [("typescript", typescript), ("go", go)]
 }
 
@@ -536,7 +501,7 @@ fn indeterminate_written(case: &Case) -> u64 {
 
 #[test]
 fn a_negative_seed_count_is_refused_not_a_pass_over_zero_histories() {
-    for (language, lane) in both() {
+    for (language, lane) in &both(&["seeds-negative"]) {
         let case = &lane.cases["seeds-negative"];
         let passed = case.result.is_ok() && case.problem.as_deref() == Some("none");
         assert!(
@@ -551,7 +516,7 @@ fn a_negative_seed_count_is_refused_not_a_pass_over_zero_histories() {
 
 #[test]
 fn an_exclusion_found_at_seed_five_leaves_go_and_typescript_histories_equal() {
-    let (typescript, go) = lanes();
+    let (typescript, go) = &lanes(&["late-close"]);
     let ts = &typescript.cases["late-close"];
     assert_eq!(ts.histories.len(), 12);
     assert_eq!(ts.histories, go.cases["late-close"].histories);
@@ -579,7 +544,12 @@ fn an_exclusion_found_at_seed_five_leaves_go_and_typescript_histories_equal() {
 
 #[test]
 fn replaying_a_seed_with_seed_writes_the_history_the_batch_wrote_for_it() {
-    for (language, lane) in both() {
+    for (language, lane) in &both(&[
+        "late-close",
+        "late-close-seed-6",
+        "late-close-seed-9",
+        "late-close-seed-12",
+    ]) {
         let batch = &lane.cases["late-close"].histories;
         let mut differ = Vec::new();
         for seed in REPLAYED {
@@ -600,7 +570,7 @@ fn replaying_a_seed_with_seed_writes_the_history_the_batch_wrote_for_it() {
 
 #[test]
 fn a_lost_update_is_still_a_violation_when_close_ticket_is_left_out() {
-    for (language, lane) in both() {
+    for (language, lane) in &both(&["lost-close"]) {
         let result = ok(language, lane, "lost-close");
         assert!(
             result["violations"].as_u64().unwrap() >= 1,
@@ -620,7 +590,7 @@ fn a_lost_update_is_still_a_violation_when_close_ticket_is_left_out() {
             .iter()
             .all(|operation| operation["command"] != CLOSE));
     }
-    let (typescript, go) = lanes();
+    let (typescript, go) = &lanes(&["lost-close"]);
     assert_eq!(
         typescript.cases["lost-close"].histories,
         go.cases["lost-close"].histories
@@ -631,7 +601,7 @@ fn a_lost_update_is_still_a_violation_when_close_ticket_is_left_out() {
 
 #[test]
 fn an_indeterminate_error_joined_with_another_is_indeterminate_in_both_languages() {
-    for (language, lane) in both() {
+    for (language, lane) in &both(&["join-indeterminate"]) {
         let case = &lane.cases["join-indeterminate"];
         let result = ok(language, lane, "join-indeterminate");
         assert!(indeterminate_written(case) > 0, "{language}: {result}");
@@ -641,7 +611,7 @@ fn an_indeterminate_error_joined_with_another_is_indeterminate_in_both_languages
             "{language}: {result}"
         );
     }
-    let (typescript, go) = lanes();
+    let (typescript, go) = &lanes(&["join-indeterminate"]);
     assert_eq!(
         typescript.cases["join-indeterminate"].histories,
         go.cases["join-indeterminate"].histories
@@ -652,7 +622,7 @@ fn an_indeterminate_error_joined_with_another_is_indeterminate_in_both_languages
 
 #[test]
 fn a_plain_error_or_a_thrown_string_stops_the_run_with_the_same_message() {
-    let (typescript, go) = lanes();
+    let (typescript, go) = &lanes(&["plain-error"]);
     let ts = typescript.cases["plain-error"]
         .result
         .as_ref()
@@ -669,7 +639,7 @@ fn a_plain_error_or_a_thrown_string_stops_the_run_with_the_same_message() {
 
 #[test]
 fn an_indeterminate_throw_at_invoke_is_written_indeterminate_not_a_failed_run() {
-    let (typescript, _) = lanes();
+    let (typescript, _) = &lanes(&["invoke-indeterminate"]);
     let case = &typescript.cases["invoke-indeterminate"];
     let result = ok("typescript", typescript, "invoke-indeterminate");
     assert!(indeterminate_written(case) > 0, "{result}");
@@ -681,7 +651,7 @@ fn an_indeterminate_throw_at_invoke_is_written_indeterminate_not_a_failed_run() 
 
 #[test]
 fn an_unsupported_throw_at_invoke_excludes_the_command_not_a_failed_run() {
-    let (typescript, _) = lanes();
+    let (typescript, _) = &lanes(&["invoke-unsupported"]);
     let result = ok("typescript", typescript, "invoke-unsupported");
     assert_eq!(result["excluded"][0]["subject"], CLOSE, "{result}");
 }
@@ -706,4 +676,12 @@ fn the_pending_command_docs_do_not_say_every_error_is_indeterminate() {
         stale.push("explore.ts: PendingCommand.complete says a throw is a call that never answered, written `Indeterminate`");
     }
     assert!(stale.is_empty(), "{}", stale.join("\n"));
+}
+
+/// Emits every package this file's tests run, for `task explore-lanes` to compile before them.
+/// A step of that task, never a test of the suite.
+#[test]
+#[ignore = "generator: `task explore-lanes` runs it before the tests"]
+fn write_the_explore_lanes() {
+    explore_lanes::write(&RUNNER, &[spec_path()]);
 }

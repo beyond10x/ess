@@ -552,13 +552,13 @@ fn an_older_go_reader_refuses_a_suite_46_by_version() {
     let runtime = directory.join("essconform/runtime.go");
     let text = std::fs::read_to_string(&runtime).unwrap();
     assert!(
-        text.contains("const newestSuiteMajor = 65\n"),
+        text.contains("const newestSuiteMajor = 67\n"),
         "the runtime reads /53"
     );
     std::fs::write(
         &runtime,
         text.replace(
-            "const newestSuiteMajor = 65\n",
+            "const newestSuiteMajor = 67\n",
             "const newestSuiteMajor = 45\n",
         ),
     )
@@ -684,23 +684,7 @@ fn typescript_package(label: &str, suite: &ConformanceSuite) -> PathBuf {
         std::fs::write(path, artifact.contents).unwrap();
     }
     let package = directory.join("essconform");
-    let mut compile = Command::new("tsc");
-    if let Some(modules) = std::env::var_os("ESS_TYPES_NODE") {
-        compile
-            .arg("--typeRoots")
-            .arg(Path::new(&modules).join("@types"));
-    }
-    let output = compile
-        .args(["--project", "tsconfig.json", "--noCheck"])
-        .current_dir(&package)
-        .output()
-        .expect("the TypeScript compiler runs");
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    support_go::compile_typescript(&package).unwrap_or_else(|log| panic!("{log}"));
     std::fs::write(package.join("transcript.mjs"), DRIVER).unwrap();
     package
 }

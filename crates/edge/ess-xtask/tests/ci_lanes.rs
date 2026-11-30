@@ -595,9 +595,17 @@ fn assert_workspace_shard_extracts_deletes_and_runs(taskfile: &Value) {
         "`test-shard` does not name the other group's archive"
     );
     let commands = shell_commands(taskfile, "test-shard");
-    let [drop_other, extract, drop_own, run] = commands.as_slice() else {
-        panic!("`test-shard` does not drop, extract, delete and run in four commands: {commands:?}")
+    let [drop_other, extract, drop_own, drop_report, run] = commands.as_slice() else {
+        panic!(
+            "`test-shard` does not drop, extract, delete, drop the last report and run in five \
+             commands: {commands:?}"
+        )
     };
+    assert_eq!(
+        drop_report, DROP_CI_REPORT,
+        "`test-shard` can print an earlier step's report"
+    );
+    let run = &within_test_step(run, "test-shard");
     let own = "{{.NEXTEST_ARCHIVES}}/workspace-{{.GROUP}}.tar.zst";
     assert_eq!(
         drop_other, "rm -f {{.NEXTEST_ARCHIVES}}/workspace-{{.OTHER_GROUP}}.tar.zst",
@@ -652,6 +660,72 @@ fn assert_workspace_shard_extracts_deletes_and_runs(taskfile: &Value) {
     );
 }
 
+/// The feature-off archive is extracted before the test step, by `test-feature-off-extract`, and
+/// the step runs what was extracted, as a workspace shard does.
+fn assert_feature_off_extracts_then_runs(taskfile: &Value) {
+    let commands = shell_commands(taskfile, "test-feature-off");
+    let [drop_report, run] = commands.as_slice() else {
+        panic!(
+            "`test-feature-off` runs {} commands, not a report drop and a run: {commands:?}",
+            commands.len()
+        )
+    };
+    assert_eq!(
+        drop_report, DROP_CI_REPORT,
+        "`test-feature-off` can print an earlier step's report"
+    );
+    assert_eq!(
+        direct_subtasks(taskfile, "test-feature-off"),
+        ["test-feature-off-extract"],
+        "`test-feature-off` does not extract its archive before its test step"
+    );
+    let [extract] = shell_commands(taskfile, "test-feature-off-extract")
+        .try_into()
+        .expect("`test-feature-off-extract` runs one command");
+    assert!(
+        extract.starts_with(
+            "cargo nextest list --archive-file {{.NEXTEST_ARCHIVES}}/feature-off.tar.zst "
+        ) && extract.ends_with(" > /dev/null"),
+        "`test-feature-off-extract` does not extract the feature-off archive: {extract}"
+    );
+    for (flag, value) in [("--workspace-remap", "."), ("--extract-to", ".")] {
+        assert!(
+            passes(&extract, flag, value),
+            "`test-feature-off-extract` lacks `{flag} {value}`: {extract}"
+        );
+    }
+    assert!(
+        extract
+            .split_whitespace()
+            .any(|word| word == "--extract-overwrite"),
+        "`test-feature-off-extract` lacks `--extract-overwrite`: {extract}"
+    );
+    let run = &within_test_step(run, "test-feature-off");
+    assert!(
+        run.starts_with("cargo nextest run ") && !run.contains(".tar.zst"),
+        "`test-feature-off` runs from an archive, not from what it extracted: {run}"
+    );
+    for (flag, value) in [
+        (
+            "--binaries-metadata",
+            "target/nextest/binaries-metadata.json",
+        ),
+        ("--cargo-metadata", "target/nextest/cargo-metadata.json"),
+        ("--workspace-remap", "."),
+        ("--target-dir-remap", "target"),
+        ("--partition", "slice:{{.SHARD}}"),
+    ] {
+        assert!(
+            passes(run, flag, value),
+            "`test-feature-off` lacks `{flag} {value}`: {run}"
+        );
+    }
+    assert!(
+        run.split_whitespace().any(|word| word == "--no-fail-fast"),
+        "`test-feature-off` lacks `--no-fail-fast`: {run}"
+    );
+}
+
 #[test]
 fn the_workspace_shards_are_one_complete_partition() {
     let ci = yaml(".github/workflows/ci.yml");
@@ -683,35 +757,7 @@ fn the_workspace_shards_are_one_complete_partition() {
     // 584 / 575 / 414 / 273 test-seconds. `slice:` deals the whole sorted list out once, which
     // on that run's own timings is 407 / 520 / 432 / 489 and 147 / 154 / 148 / 125 feature-off
     // test-seconds against 185 / 202 / 124 / 64.
-    let commands = shell_commands(&taskfile, "test-feature-off");
-    let [run] = commands.as_slice() else {
-        panic!(
-            "`test-feature-off` runs {} commands, not one: {commands:?}",
-            commands.len()
-        )
-    };
-    assert!(
-        run.starts_with(
-            "cargo nextest run --archive-file {{.NEXTEST_ARCHIVES}}/feature-off.tar.zst"
-        ),
-        "`test-feature-off` does not run the feature-off archive: {run}"
-    );
-    for (flag, value) in [
-        ("--workspace-remap", "."),
-        ("--extract-to", "."),
-        ("--partition", "slice:{{.SHARD}}"),
-    ] {
-        assert!(
-            passes(run, flag, value),
-            "`test-feature-off` lacks `{flag} {value}`: {run}"
-        );
-    }
-    for flag in ["--extract-overwrite", "--no-fail-fast"] {
-        assert!(
-            run.split_whitespace().any(|word| word == flag),
-            "`test-feature-off` lacks `{flag}`: {run}"
-        );
-    }
+    assert_feature_off_extracts_then_runs(&taskfile);
 
     // Nextest does not run doc-tests, so both selections' doc-tests run beside it — once each.
     let doc = shell_commands(&taskfile, "test-doc").join("\n");
@@ -943,6 +989,96 @@ fn the_test_shards_run_the_archives_two_jobs_build_side_by_side_and_compile_noth
                 lane.task
             );
         }
+    }
+}
+
+/// `actions/upload-artifact` stores files without their Unix modes, so the harness executables the
+/// archive jobs build into `target/nextest-archives/` arrive in a shard without `+x` (PR 852: eight
+/// of twenty shards died with "Permission denied (os error 13)"). Every task a shard runs reaches
+/// `restore-harness-modes`, and that task gives every executable back its bit.
+#[test]
+fn harness_executables_uploaded_as_plain_artifacts_get_their_execute_bit_back_in_every_shard() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let ci = yaml(".github/workflows/ci.yml");
+    let taskfile = yaml("Taskfile.yml");
+    let directory = text(&taskfile["vars"]["NEXTEST_ARCHIVES"]);
+    let uploads_the_directory = ci["jobs"]
+        .as_mapping()
+        .into_iter()
+        .flatten()
+        .flat_map(|(_, job)| job["steps"].as_sequence().into_iter().flatten())
+        .any(|step| {
+            text(&step["uses"]).starts_with("actions/upload-artifact@")
+                && text(&step["with"]["path"]) == directory
+        });
+    assert!(
+        uploads_the_directory,
+        "no job uploads `{directory}`; this case guards that upload"
+    );
+    for shard_task in ["test-shard", "test-feature-off"] {
+        let mut reach = BTreeSet::new();
+        reached(&taskfile, shard_task, &mut reach);
+        assert!(
+            reach.contains("restore-harness-modes"),
+            "`{shard_task}` runs files of an artifact upload, which drops the execute bit, without \
+             `restore-harness-modes`"
+        );
+    }
+
+    let [restore] = shell_commands(&taskfile, "restore-harness-modes")
+        .try_into()
+        .expect("`restore-harness-modes` runs one command");
+    let restore = restore.replace("{{.NEXTEST_ARCHIVES}}", directory);
+    assert!(
+        !restore.contains("{{"),
+        "a template this case cannot expand: {restore}"
+    );
+    let scratch = Scratch::new("restore-harness-modes");
+    let elf: &[u8] = b"\x7fELF\x02\x01\x01\x00 harness";
+    let files: [(&str, &[u8], bool); 6] = [
+        ("http-binding-servers/0123abcd", elf, true),
+        ("http-binding-servers/4567ef01", b"", false),
+        (
+            "schema-contract-native-crates/0123abcd/default/behavior-1",
+            elf,
+            true,
+        ),
+        (
+            "schema-contract-native-crates/0123abcd.default.failed",
+            b"error\n",
+            false,
+        ),
+        ("json-body-closure-harness", elf, true),
+        ("workspace-a.tar.zst", b"\x28\xb5\x2f\xfd archive", false),
+    ];
+    for (name, bytes, _) in files {
+        let path = scratch.0.join(directory).join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, bytes).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg(&restore)
+        .current_dir(&scratch.0)
+        .output()
+        .expect("sh runs");
+    assert!(
+        output.status.success(),
+        "`restore-harness-modes` fails: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for (name, _, executable) in files {
+        let mode = fs::metadata(scratch.0.join(directory).join(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o111 != 0,
+            executable,
+            "`restore-harness-modes` leaves {name} at mode {mode:o}"
+        );
     }
 }
 
@@ -2013,6 +2149,47 @@ fn release_preparation_retains_an_exact_tag_and_commit_artifact() {
         "the retained release artifact does not contain exactly the verified files"
     );
     assert_eq!(text(&upload["with"]["if-no-files-found"]), "error");
+}
+
+/// A tag push's release run refuses a tagged tree whose `CHANGELOG.md` lists an entry under
+/// `[Unreleased]` before it retains anything, and no pull-request or queue workflow runs that
+/// check, because `main` lists unreleased entries between releases. 0.99.8 merged `main` and
+/// shipped 25 entries its tree still listed there.
+#[test]
+fn a_tag_push_refuses_a_changelog_with_an_unreleased_entry_and_no_pull_request_gate_does() {
+    const COMMAND: &str = "cargo xtask release unreleased";
+    let release = yaml(".github/workflows/release.yml");
+    let steps = release["jobs"]["release"]["steps"]
+        .as_sequence()
+        .expect("release preparation steps");
+    let guard = steps
+        .iter()
+        .position(|step| text(&step["run"]).trim() == COMMAND)
+        .unwrap_or_else(|| panic!("release preparation does not run `{COMMAND}`"));
+    assert_eq!(
+        text(&steps[guard]["if"]),
+        "${{ github.event_name == 'push' }}",
+        "the guard must run on every tag push"
+    );
+    let retain = steps
+        .iter()
+        .position(|step| text(&step["uses"]).starts_with("actions/upload-artifact@"))
+        .expect("release preparation retains an artifact");
+    assert!(
+        guard < retain,
+        "the guard runs after the release artifact is retained"
+    );
+    for file in [
+        ".github/workflows/ci.yml",
+        ".github/workflows/package.yml",
+        "Taskfile.yml",
+    ] {
+        let source = fs::read_to_string(workspace_root().join(file)).unwrap();
+        assert!(
+            !source.contains(COMMAND),
+            "{file} runs `{COMMAND}`, but `main` lists unreleased entries between releases"
+        );
+    }
 }
 
 /// What a GitHub Actions expression evaluates to, as far as the readers in this suite need.
@@ -4223,6 +4400,46 @@ fn binaries_where(matches: impl Fn(&str) -> bool) -> BTreeSet<String> {
     found
 }
 
+/// Whether a test source includes the Firefox fixture `ess-cli/tests/support/browser.rs`: a line
+/// `#[path = "<path>"]` whose path ends there, from `ess-cli`'s own tests (`support/browser.rs`)
+/// or from another package's (`ess-conformance`'s `adversary_w3_389_s2_pass1`, through
+/// `../../../edge/ess-cli/tests/support/browser.rs`).
+fn includes_the_browser_fixture(source: &str) -> bool {
+    // Split, so that this file does not contain what it scans for.
+    let end = ["support/", "browser.rs\"]"].concat();
+    source.lines().any(|line| {
+        let line = line.trim();
+        line.starts_with("#[path = \"") && line.ends_with(&end)
+    })
+}
+
+#[test]
+fn the_browser_scan_finds_the_fixture_from_another_package_and_nothing_but_the_attribute() {
+    let attribute = [
+        "#[path = \"../../../edge/ess-cli/tests/",
+        "support/browser.rs\"]",
+    ]
+    .concat();
+    assert!(includes_the_browser_fixture(&format!(
+        "mod a;\n{attribute}\nmod browser;\n"
+    )));
+    let listed = [
+        "const NEVER: &[&str] = &[\"crates/edge/ess-cli/tests/",
+        "support/browser.rs\"];",
+    ]
+    .concat();
+    assert!(!includes_the_browser_fixture(&listed));
+    let browser = binaries_where(includes_the_browser_fixture);
+    assert!(
+        browser.contains("ess-conformance::adversary_w3_389_s2_pass1"),
+        "{browser:?}"
+    );
+    assert!(
+        !browser.contains("ess-xtask::no_test_builds"),
+        "{browser:?}"
+    );
+}
+
 /// The binary ids nextest runs one test at a time: every `binary_id(...)` in a filter whose
 /// override assigns a test group declared with `max-threads = 1`.
 fn serialised_binaries(config: &str) -> BTreeSet<String> {
@@ -4270,9 +4487,7 @@ fn nextest_serialises_exactly_the_binaries_that_coordinate_through_process_state
     let config = fs::read_to_string(workspace_root().join(".config/nextest.toml"))
         .expect("the nextest configuration is readable");
     let serialised = serialised_binaries(&config);
-    // Split, so that this file does not contain what it scans for.
-    let include = ["#[path = \"support/", "browser.rs\"]"].concat();
-    let browser = binaries_where(|source| source.contains(&include));
+    let browser = binaries_where(includes_the_browser_fixture);
     let pruning = binaries_where(prunes_from_a_once_per_process);
     assert!(
         browser.contains("ess-cli::coverage_browser"),
@@ -4333,9 +4548,7 @@ fn every_browser_binary_takes_the_whole_shard_while_it_runs() {
     let config = fs::read_to_string(workspace_root().join(".config/nextest.toml"))
         .expect("the nextest configuration is readable");
     let whole = whole_shard_binaries(&config);
-    // Split, so that this file does not contain what it scans for.
-    let include = ["#[path = \"support/", "browser.rs\"]"].concat();
-    let browser = binaries_where(|source| source.contains(&include));
+    let browser = binaries_where(includes_the_browser_fixture);
     assert!(
         browser.contains("ess-cli::coverage_browser"),
         "the browser scan found {browser:?}; it no longer sees the fixture it exists to find"
@@ -5139,9 +5352,9 @@ fn the_gate_passes_skipped_test_jobs_only_for_a_plan_only_diff() {
     );
 }
 
-/// Runs the deciding job's step `id` (`plan-only` or `slow`) in `checkout` the way Actions does,
-/// and returns the decision it wrote and its log. The step must exit 0 whatever it finds: an
-/// error decides, it never fails the job.
+/// Runs the deciding job's step `id` (`plan-only`, `slow` or `synthesis`) in `checkout` the way
+/// Actions does, and returns the decision it wrote and its log. The step must exit 0 whatever it
+/// finds: an error decides, it never fails the job.
 fn run_plan_only_step(case: &Path, checkout: &Path, id: &str) -> (String, String) {
     let ci = yaml(".github/workflows/ci.yml");
     let step = ci["jobs"][PLAN_ONLY_JOB]["steps"]
@@ -5494,30 +5707,53 @@ fn test_xtask_sets_no_wrapper_and_no_build_jobs() {
 #[test]
 fn test_xtask_builds_before_it_runs() {
     let taskfile = yaml("Taskfile.yml");
-    let commands = test_xtask_commands(&taskfile);
+    let mut commands = test_xtask_commands(&taskfile);
+    // The last report is removed between the builds and the run, so a run that writes none
+    // prints no earlier one.
+    assert_eq!(
+        commands
+            .iter()
+            .position(|command| command == DROP_CI_REPORT),
+        Some(2),
+        "`test-xtask` does not remove the last report right before its run: {commands:?}"
+    );
+    commands.remove(2);
     assert_eq!(
         commands.len(),
-        2,
-        "`test-xtask` is a build line and a nextest run line: {commands:?}"
+        3,
+        "`test-xtask` is a build line of `ess`, a test build line and a nextest run line: \
+         {commands:?}"
     );
+    // The unit tests run the `ess` built here, beside their executable: a test running
+    // `cargo run` compiled the CLI inside the test, over the 60 s test budget.
     assert!(
-        commands[0].trim_end().ends_with("--no-run"),
-        "the first command does not end `--no-run`: {}",
+        commands[0].contains("cargo build --package ess-cli --bin ess --locked"),
+        "the first command does not build `ess`: {}",
         commands[0]
     );
     assert!(
-        commands[1].contains("cargo nextest run") && commands[1].contains("--profile ci"),
-        "the second command is not a nextest run under the `ci` profile: {}",
+        commands[1].trim_end().ends_with("--no-run"),
+        "the second command does not end `--no-run`: {}",
         commands[1]
     );
     assert!(
-        !commands[1].contains("--no-run"),
-        "the second command is the run and does not build only: {}",
-        commands[1]
+        commands[2].contains("cargo nextest run") && commands[2].contains("--profile ci"),
+        "the third command is not a nextest run under the `ci` profile: {}",
+        commands[2]
     );
+    assert!(
+        !commands[2].contains("--no-run"),
+        "the third command is the run and does not build only: {}",
+        commands[2]
+    );
+    for command in &commands[1..] {
+        assert!(
+            command.contains("--package ess-xtask --locked"),
+            "`--package ess-xtask --locked` is missing from: {command}"
+        );
+    }
     for command in &commands {
         for needed in [
-            "--package ess-xtask --locked",
             "RUSTUP_TOOLCHAIN=1.98.1",
             "-fuse-ld=lld",
             "CARGO_INCREMENTAL=0",
@@ -5644,6 +5880,19 @@ fn a_job_that_builds_the_go_server_installs_go_after_it_frees_the_disk() {
     assert!(
         jobs.contains(&"build-tests".to_owned()) && jobs.contains(&"hotfix-tests".to_owned()),
         "{jobs:?}"
+    );
+    // `http-binding-servers` builds Go servers too, so it runs in the steps that build this one,
+    // after the Go checked above.
+    let reaching = |task: &str| -> Vec<(String, usize)> {
+        [&ci, &release]
+            .iter()
+            .flat_map(|workflow| jobs_reaching(workflow, &taskfile, task))
+            .collect()
+    };
+    assert_eq!(
+        reaching("http-binding-servers"),
+        reaching("body-cap-go-server"),
+        "the steps that build ess-synth's http_binding_rust servers"
     );
 
     let caught = |ci: &Value, release: &Value, what: &str| {
@@ -5931,9 +6180,24 @@ fn the_slow_decision_is_every_changed_path_in_the_skippable_list() {
             "false",
         ),
         (
-            "an ess-xtask path",
-            &["crates/edge/ess-xtask/src/main.rs"],
+            "an ess-xtask test",
+            &["crates/edge/ess-xtask/tests/layout.rs"],
             "false",
+        ),
+        (
+            "an ess-xtask source slow-list does not run on",
+            &["crates/edge/ess-xtask/src/support.rs"],
+            "false",
+        ),
+        (
+            "the dispatcher of slow-list",
+            &["crates/edge/ess-xtask/src/main.rs"],
+            "true",
+        ),
+        (
+            "the manifest that builds slow-list",
+            &["crates/edge/ess-xtask/Cargo.toml"],
+            "true",
         ),
         ("a release note", &["release-notes/0.99.0.md"], "false"),
         (
@@ -6019,6 +6283,276 @@ fn the_slow_decision_is_every_changed_path_in_the_skippable_list() {
     assert!(
         wrong.is_empty(),
         "the slow step decides wrongly:\n{}",
+        wrong.join("\n")
+    );
+}
+
+fn synthesis_decision_step(ci: &Value) -> &Value {
+    job_steps(&ci["jobs"][PLAN_ONLY_JOB])
+        .into_iter()
+        .find(|step| text(&step["id"]) == "synthesis")
+        .expect("the deciding job has no `synthesis` step")
+}
+
+/// The synthesis decision is made on the same runs as the plan-only one, a pull request of an
+/// ordinary head or a fork, and reaches `task test-slow` as `SYNTHESIS_SWEEPS`, which leaves the
+/// sweeps out only on `false`: a `main` push, the nightly run, a `queue/**` head, a merge group and
+/// a call from `release.yml` leave it empty and run them, and nothing else sets it.
+#[test]
+fn the_synthesis_decision_may_skip_the_sweeps_only_on_a_pull_request_of_an_ordinary_head() {
+    let ci = yaml(".github/workflows/ci.yml");
+    assert_eq!(
+        text(&ci["jobs"][PLAN_ONLY_JOB]["outputs"]["synthesis"]),
+        "${{ steps.synthesis.outputs.synthesis }}",
+        "`{PLAN_ONLY_JOB}` reports a `synthesis` decision its `synthesis` step did not make"
+    );
+    assert_eq!(
+        text(&synthesis_decision_step(&ci)["if"]),
+        PLAN_ONLY_STEP_IF,
+        "the `synthesis` step runs on a run that may not skip"
+    );
+    let wrong: Vec<String> = candidate_runs()
+        .iter()
+        .filter(|&&(event, head_ref, repository, checkout, may)| {
+            plan_only_candidate(&ci, &ci_context(event, head_ref, repository, checkout)) != may
+        })
+        .map(|run| format!("{run:?}"))
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "the synthesis decision may run wrongly on: {wrong:?}"
+    );
+
+    let mut setters = Vec::new();
+    for file in [".github/workflows/ci.yml", ".github/workflows/release.yml"] {
+        let workflow = yaml(file);
+        for (name, job) in workflow["jobs"].as_mapping().into_iter().flatten() {
+            if !job["env"]["SYNTHESIS_SWEEPS"].is_null() {
+                setters.push(format!("{file} {}: job env", text(name)));
+            }
+            for step in job_steps(job) {
+                if !step["env"]["SYNTHESIS_SWEEPS"].is_null() {
+                    setters.push(format!(
+                        "{file} {}: {} = {}",
+                        text(name),
+                        text(&step["name"]),
+                        text(&step["env"]["SYNTHESIS_SWEEPS"])
+                    ));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        setters,
+        ["\
+.github/workflows/ci.yml slow: Slow lane = ${{ needs.diff.outputs.synthesis }}"],
+        "SYNTHESIS_SWEEPS is set somewhere besides the slow lane's step, or not from the decision"
+    );
+
+    let taskfile = yaml("Taskfile.yml");
+    let script: String = taskfile["tasks"]["test-slow"]["cmds"]
+        .as_sequence()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        script.contains(
+            "if [ \"${SYNTHESIS_SWEEPS:-}\" = false ]; then\n  sweeps=--without-synthesis\n"
+        ),
+        "`test-slow` leaves out the sweeps on something besides SYNTHESIS_SWEEPS=false: {script}"
+    );
+    let lists: Vec<&str> = script
+        .lines()
+        .filter(|line| line.contains("cargo xtask slow-list --pack"))
+        .collect();
+    let unfiltered: Vec<&&str> = lists
+        .iter()
+        .filter(|line| !line.contains("$sweeps") && !line.contains("if [ -z"))
+        .collect();
+    assert!(
+        lists.len() == 4 && unfiltered.is_empty(),
+        "a `slow-list` call of `test-slow` that picks the tests ignores the decision: {lists:?}"
+    );
+}
+
+/// The synthesis decision is `false` only when the synthesis sources stamp at the merge commit is
+/// the base's blob and no file holding a sweep changed, read from the merge commit against its
+/// first parent, as plan-only is. A change to a synthesis source moves the stamp in the same
+/// change (`the_synthesis_sources_digest_matches_the_committed_stamp`), so the stamp alone stands
+/// for the sources. Anything the step cannot read runs the sweeps.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn the_synthesis_decision_is_the_stamp_and_the_sweep_files_against_the_base() {
+    const STAMP: &str = "crates/verify/ess-conformance/tests/fixtures/synthesis-sources.digest";
+    const SWEEP: &str = "crates/verify/ess-conformance/tests/adversary_u22_pass1.rs";
+    let case = Scratch::new("synthesis-decision");
+    let origin = case.0.join("origin");
+    fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "--quiet", "--initial-branch=main"]);
+    let write = |path: &str, contents: &str| {
+        let file = origin.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, contents).unwrap();
+    };
+    for (path, contents) in [
+        (STAMP, "first aa\nkeep\nkeep\nkeep\nlast aa\n"),
+        (SWEEP, "sweep"),
+        (
+            "crates/verify/ess-conformance/tests/synthesis_suite_bytes_table.rs",
+            "other",
+        ),
+        ("crates/verify/ess-conformance/src/synthesize.rs", "source"),
+        ("docs/x.md", "docs"),
+    ] {
+        write(path, contents);
+    }
+    git(&origin, &["add", "--all"]);
+    git(&origin, &["commit", "--quiet", "--message", "base"]);
+    let base = git(&origin, &["rev-parse", "HEAD"]);
+    // `main` moves on after every branch below left it, its stamp included: a stamp the branch did
+    // not change is the base's at the merge commit.
+    write(STAMP, "first bb\nkeep\nkeep\nkeep\nlast aa\n");
+    write("crates/b.rs", "b");
+    git(&origin, &["add", "--all"]);
+    git(
+        &origin,
+        &["commit", "--quiet", "--message", "main moves on"],
+    );
+
+    let cases: Vec<(&str, PlanChange<'_>, &str)> = vec![
+        (
+            "the stamp moved",
+            Box::new(|| write(STAMP, "first aa\nkeep\nkeep\nkeep\nlast cc\n")),
+            "true",
+        ),
+        (
+            "the stamp moved to main's",
+            Box::new(|| write(STAMP, "first bb\nkeep\nkeep\nkeep\nlast aa\n")),
+            "false",
+        ),
+        (
+            "a file holding a sweep",
+            Box::new(|| write(SWEEP, "changed")),
+            "true",
+        ),
+        (
+            "a file holding a sweep renamed away",
+            Box::new(|| {
+                git(&origin, &["mv", SWEEP, "docs/renamed.rs"]);
+            }),
+            "true",
+        ),
+        (
+            "another conformance test",
+            Box::new(|| {
+                write(
+                    "crates/verify/ess-conformance/tests/synthesis_suite_bytes_table.rs",
+                    "changed",
+                );
+            }),
+            "false",
+        ),
+        (
+            "a synthesis source without its stamp, which the test step refuses",
+            Box::new(|| write("crates/verify/ess-conformance/src/synthesize.rs", "changed")),
+            "false",
+        ),
+        (
+            "docs only",
+            Box::new(|| write("docs/x.md", "changed")),
+            "false",
+        ),
+        ("no change", Box::new(|| {}), "false"),
+    ];
+
+    let mut wrong = Vec::new();
+    for (index, (name, change, expected)) in cases.iter().enumerate() {
+        let branch = format!("case-{index}");
+        git(&origin, &["checkout", "--quiet", "-b", &branch, &base]);
+        change();
+        git(&origin, &["add", "--all"]);
+        git(
+            &origin,
+            &["commit", "--quiet", "--allow-empty", "--message", name],
+        );
+        git(&origin, &["checkout", "--quiet", "--detach", "main"]);
+        git(
+            &origin,
+            &["merge", "--quiet", "--no-ff", "--message", name, &branch],
+        );
+        git(&origin, &["branch", &format!("merge-{index}"), "HEAD"]);
+        let checkout = plan_only_checkout(&case.0, &origin, &format!("merge-{index}"), 2);
+        let (decision, log) = run_plan_only_step(&case.0, &checkout, "synthesis");
+        if decision != *expected {
+            wrong.push(format!("{name}: {decision}, expected {expected}\n{log}"));
+        }
+    }
+
+    // A base without the stamp: a pull request that adds it is compared with nothing.
+    git(&origin, &["checkout", "--quiet", "--detach", &base]);
+    git(&origin, &["rm", "--quiet", STAMP]);
+    git(&origin, &["commit", "--quiet", "--message", "no stamp"]);
+    let stampless = git(&origin, &["rev-parse", "HEAD"]);
+    git(&origin, &["checkout", "--quiet", "-b", "adds-the-stamp"]);
+    write(STAMP, "#\tsources=dd\n");
+    git(&origin, &["add", "--all"]);
+    git(&origin, &["commit", "--quiet", "--message", "adds it"]);
+    git(&origin, &["checkout", "--quiet", "--detach", &stampless]);
+    git(
+        &origin,
+        &[
+            "merge",
+            "--quiet",
+            "--no-ff",
+            "--message",
+            "adds",
+            "adds-the-stamp",
+        ],
+    );
+    git(&origin, &["branch", "merge-stampless", "HEAD"]);
+    // A head without the stamp: a pull request that deletes it.
+    git(
+        &origin,
+        &["checkout", "--quiet", "-b", "deletes-the-stamp", "main"],
+    );
+    git(&origin, &["rm", "--quiet", STAMP]);
+    git(&origin, &["commit", "--quiet", "--message", "deletes it"]);
+    git(&origin, &["checkout", "--quiet", "--detach", "main"]);
+    git(
+        &origin,
+        &[
+            "merge",
+            "--quiet",
+            "--no-ff",
+            "--message",
+            "deletes",
+            "deletes-the-stamp",
+        ],
+    );
+    git(&origin, &["branch", "merge-deleted", "HEAD"]);
+
+    let shallow = plan_only_checkout(&case.0, &origin, "merge-1", 1);
+    let plain = plan_only_checkout(&case.0, &origin, "case-1", 2);
+    let added = plan_only_checkout(&case.0, &origin, "merge-stampless", 2);
+    let deleted = plan_only_checkout(&case.0, &origin, "merge-deleted", 2);
+    let empty = case.0.join("no-repository");
+    fs::create_dir_all(&empty).unwrap();
+    for (name, checkout) in [
+        ("a checkout without the base", shallow),
+        ("a head that is no merge commit", plain),
+        ("a base without the stamp", added),
+        ("a head without the stamp", deleted),
+        ("no repository", empty),
+    ] {
+        let (decision, log) = run_plan_only_step(&case.0, &checkout, "synthesis");
+        if decision != "true" {
+            wrong.push(format!("{name}: {decision}, expected true\n{log}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the synthesis step decides wrongly:\n{}",
         wrong.join("\n")
     );
 }
@@ -6109,4 +6643,1383 @@ fn the_check_task_runs_the_slow_lane_after_the_tests() {
         Some("test-slow"),
         "`task check` does not run `test-slow` directly after `test`: {check:?}"
     );
+}
+
+// ---- hotfix-scope.sh: how much of the gate a patch tag runs ------------------------------------
+
+/// What `.github/scripts/hotfix-scope.sh` prints for the patch tag `1.0.1` of a small workspace
+/// whose change since `1.0.0` is `changes`: crates `low`, `high` (depending on `low`), `ess-ui`,
+/// `ess-conformance`, `ess-gen` with its dependent `ess-cli`, and `ess-service-contract` with its
+/// dependent `ess-entity-runtime`, with a `cargo` stub on `PATH` that answers `metadata` with their
+/// JSON, so no cargo runs.
+fn hotfix_scope(case: &str, changes: &[(&str, &str)]) -> BTreeMap<String, String> {
+    let scratch = Scratch::new(&format!("hotfix-scope-{case}"));
+    let repo = scratch.0.join("repo");
+    let bin = scratch.0.join("bin");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    let crates = [
+        ("low", "crates/low", None),
+        ("high", "crates/high", Some("low")),
+        ("ess-ui", "crates/ui/ess-ui", None),
+        ("ess-conformance", "crates/verify/ess-conformance", None),
+        ("ess-gen", "crates/generate/ess-gen", None),
+        ("ess-cli", "crates/edge/ess-cli", Some("ess-gen")),
+        (
+            "ess-service-contract",
+            "crates/specify/ess-service-contract",
+            None,
+        ),
+        (
+            "ess-entity-runtime",
+            "crates/generate/ess-entity-runtime",
+            Some("ess-service-contract"),
+        ),
+    ];
+    let write = |path: &str, contents: &str| {
+        let file = repo.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, contents).unwrap();
+    };
+    let members: Vec<String> = crates
+        .iter()
+        .map(|(_, dir, _)| format!("\"{dir}\""))
+        .collect();
+    write(
+        "Cargo.toml",
+        &format!("[workspace]\nmembers = [{}]\n", members.join(", ")),
+    );
+    write("CHANGELOG.md", "# Changelog\n");
+    write("schemas/ui/ess-ui.schema.yaml", "type: object\n");
+    let mut packages = Vec::new();
+    for (name, dir, depends) in crates {
+        write(
+            &format!("{dir}/Cargo.toml"),
+            &format!("[package]\nname = \"{name}\"\nedition = \"2021\"\n"),
+        );
+        write(&format!("{dir}/src/lib.rs"), "pub fn one() -> u8 { 1 }\n");
+        let dependencies: Vec<serde_json::Value> = depends
+            .map(|on| {
+                let path = crates.iter().find(|(name, _, _)| *name == on).unwrap().1;
+                json!({"name": on, "path": repo.join(path).display().to_string()})
+            })
+            .into_iter()
+            .collect();
+        packages.push(json!({
+            "name": name,
+            "manifest_path": repo.join(dir).join("Cargo.toml").display().to_string(),
+            "dependencies": dependencies,
+        }));
+    }
+    let metadata = json!({"workspace_root": repo.display().to_string(), "packages": packages});
+    let answer = scratch.0.join("metadata.json");
+    fs::write(&answer, metadata.to_string()).unwrap();
+    executable::install_bytes(
+        &bin.join("cargo"),
+        format!("#!/bin/sh\nexec cat '{}'\n", answer.display()).as_bytes(),
+    )
+    .unwrap();
+    git(&repo, &["init", "--quiet", "--initial-branch", "main"]);
+    git(&repo, &["add", "--all"]);
+    git(&repo, &["commit", "--quiet", "--message", "1.0.0"]);
+    git(&repo, &["tag", "1.0.0"]);
+    for (path, contents) in changes {
+        write(path, contents);
+    }
+    git(&repo, &["add", "--all"]);
+    git(&repo, &["commit", "--quiet", "--message", "1.0.1"]);
+    git(&repo, &["tag", "1.0.1"]);
+    let script = workspace_root().join(".github/scripts/hotfix-scope.sh");
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let output = isolated("bash", &repo)
+        .arg(&script)
+        .arg("1.0.1")
+        .env("PATH", path)
+        .env_remove("GITHUB_OUTPUT")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "hotfix-scope.sh {case}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect()
+}
+
+/// Every hotfix carries `CHANGELOG.md` and `release-notes/<version>.md` (`AGENTS.md` § Hotfix): a
+/// patch tag of one crate's code with those two runs the targeted gate, the crate and its direct
+/// dependents; a file outside every crate and outside the prose list still runs the full gate.
+#[test]
+fn a_patch_tag_with_its_release_notes_runs_the_targeted_gate() {
+    let fix = [
+        ("crates/low/src/lib.rs", "pub fn one() -> u8 { 2 }\n"),
+        ("CHANGELOG.md", "# Changelog\n\n## [1.0.1]\n\n- Fixed.\n"),
+        ("release-notes/1.0.1.md", "A fix.\n"),
+    ];
+    let targeted = hotfix_scope("notes", &fix);
+    assert_eq!(targeted["scope"], "targeted", "{targeted:?}");
+    assert_eq!(targeted["packages"], "high low", "{targeted:?}");
+    let mut stray = fix.to_vec();
+    stray.push(("tools/stray.txt", "a file of no crate\n"));
+    let full = hotfix_scope("stray", &stray);
+    assert_eq!(full["scope"], "full", "{full:?}");
+    assert!(full["reason"].contains("tools/stray.txt"), "{full:?}");
+}
+
+/// `ess-ui` embeds `schemas/ui/ess-ui.schema.yaml`, so a patch tag changing the schema runs the
+/// targeted gate of `ess-ui` and its dependents, not the full gate.
+#[test]
+fn a_patch_tag_of_the_ess_ui_schema_runs_the_targeted_gate_of_ess_ui() {
+    let scope = hotfix_scope(
+        "schema",
+        &[
+            (
+                "schemas/ui/ess-ui.schema.yaml",
+                "type: object\nrequired: []\n",
+            ),
+            ("CHANGELOG.md", "# Changelog\n\n## [1.0.1]\n\n- Fixed.\n"),
+            ("release-notes/1.0.1.md", "A fix.\n"),
+        ],
+    );
+    assert_eq!(scope["scope"], "targeted", "{scope:?}");
+    assert!(
+        scope["packages"]
+            .split(' ')
+            .any(|package| package == "ess-ui"),
+        "{scope:?}"
+    );
+}
+
+/// 0.99.3 changed `ess-conformance`; its targeted job selected `ess-cli`, `ess-conformance` and
+/// `ess-synth` among seven crates and was cancelled at its 60-minute limit with 2,734 of 8,685
+/// tests run. A patch tag whose selected set holds one of those three runs the full gate, and the
+/// reason names the crate, whether the tag changed it or it was selected as a direct dependent.
+#[test]
+fn a_patch_tag_that_selects_a_large_crate_runs_the_full_gate() {
+    let notes = [
+        ("CHANGELOG.md", "# Changelog\n\n## [1.0.1]\n\n- Fixed.\n"),
+        ("release-notes/1.0.1.md", "A fix.\n"),
+    ];
+    let mut changed = notes.to_vec();
+    changed.push((
+        "crates/verify/ess-conformance/src/lib.rs",
+        "pub fn one() -> u8 { 2 }\n",
+    ));
+    let scope = hotfix_scope("large-changed", &changed);
+    assert_eq!(scope["scope"], "full", "{scope:?}");
+    assert!(scope["reason"].contains("ess-conformance"), "{scope:?}");
+    let mut dependent = notes.to_vec();
+    dependent.push((
+        "crates/generate/ess-gen/src/lib.rs",
+        "pub fn one() -> u8 { 2 }\n",
+    ));
+    let scope = hotfix_scope("large-dependent", &dependent);
+    assert_eq!(scope["scope"], "full", "{scope:?}");
+    assert!(scope["reason"].contains("ess-cli"), "{scope:?}");
+}
+
+/// A patch tag of a crate whose selected set holds none of the three large crates keeps the
+/// targeted gate: `ess-service-contract` and its dependent `ess-entity-runtime`.
+#[test]
+fn a_patch_tag_that_selects_no_large_crate_stays_targeted() {
+    let scope = hotfix_scope(
+        "small",
+        &[
+            (
+                "crates/specify/ess-service-contract/src/lib.rs",
+                "pub fn one() -> u8 { 2 }\n",
+            ),
+            ("CHANGELOG.md", "# Changelog\n\n## [1.0.1]\n\n- Fixed.\n"),
+            ("release-notes/1.0.1.md", "A fix.\n"),
+        ],
+    );
+    assert_eq!(scope["scope"], "targeted", "{scope:?}");
+    assert_eq!(
+        scope["packages"], "ess-entity-runtime ess-service-contract",
+        "{scope:?}"
+    );
+}
+
+// The test budget (the organization rule `Tests stay fast`): every test-running step of the gate
+// is killed at its limit and fails naming itself and its time, and the nextest profiles `ci` and
+// `slow` kill a test at 60 s. A step or a test measured over its bound has a ceiling pinned below,
+// and a ceiling may only fall: story:the-test-step-meets-the-test-budget brings each down.
+
+/// The limit of a test-running step, in seconds.
+const STEP_LIMIT: u64 = 120;
+
+/// The command a nextest step of the `ci` profile runs before its run, so that `test-slowest`
+/// finds no earlier step's report when the run writes none.
+const DROP_CI_REPORT: &str = "rm -f target/nextest/ci/junit.xml";
+
+/// The Taskfile variable that runs a command as a test step: `{{.TEST_STEP}} <step> <seconds>
+/// <command>`.
+const TEST_STEP: &str = "{{.TEST_STEP}}";
+
+/// The steps measured over [`STEP_LIMIT`], each with the most seconds it may be given. A value
+/// here may only fall, and a step leaves the list when it fits [`STEP_LIMIT`]. `AGENTS.md` § Gate
+/// names each with its measured time.
+const STEP_CEILINGS: [(&str, u64); 3] = [
+    ("test-feature-off", 669),
+    ("test-packages", 1004),
+    ("test-shard", 1483),
+];
+
+/// The Taskfile tasks that run tests outside the test step, each with the reason. Every other task
+/// whose command runs tests runs that command as a test step.
+const OUTSIDE_THE_TEST_STEP: [(&str, &str); 5] = [
+    (
+        "test",
+        "the local whole-workspace run, which CI runs split into the test steps",
+    ),
+    (
+        "test-slow",
+        "the slow lane, whose tests the nextest profile `slow` kills",
+    ),
+    ("test-browser-product", "runs in no lane"),
+    (
+        "test-transport-network",
+        "the network lane, which CI runs directly",
+    ),
+    ("typescript-check", "runs in no lane"),
+];
+
+/// The workflow jobs that run `cargo test` in a step of their own rather than through a task, each
+/// with the reason they are outside the test step.
+const DIRECT_TEST_JOBS: [(&str, &str); 2] = [
+    ("output-ownership-macos", "the macOS witnesses"),
+    ("transport-network", "the network lane"),
+];
+
+/// Whether `line` runs tests: `cargo nextest run` or `cargo test` without `--no-run`.
+fn runs_tests(line: &str) -> bool {
+    (line.contains("cargo nextest run") || line.contains("cargo test"))
+        && !line.split_whitespace().any(|word| word == "--no-run")
+}
+
+/// The step name and the limit `line` runs its tests under, when it starts with [`TEST_STEP`].
+fn test_step_of(line: &str) -> Option<(String, u64)> {
+    let mut words = line.trim().trim_matches('\'').split_whitespace();
+    if words.next()? != TEST_STEP {
+        return None;
+    }
+    let step = words.next()?.to_owned();
+    let limit = words.next()?.parse().ok()?;
+    Some((step, limit))
+}
+
+/// The command `line` runs as the test step `task`, without `{{.TEST_STEP}} <task> <seconds> `;
+/// panics when `line` is not that test step.
+fn within_test_step(line: &str, task: &str) -> String {
+    let Some((step, limit)) = test_step_of(line) else {
+        panic!("`{task}` runs its tests outside `{TEST_STEP} {task} <seconds>`: {line}")
+    };
+    assert_eq!(step, task, "`{task}` names its test step `{step}`: {line}");
+    line.trim()
+        .strip_prefix(&format!("{TEST_STEP} {task} {limit} "))
+        .unwrap_or_else(|| panic!("`{task}` spaces its test step oddly: {line}"))
+        .to_owned()
+}
+
+/// Every task of `taskfile` with a command that runs tests, and the lines of it that do.
+fn test_running_lines(taskfile: &Value) -> BTreeMap<String, Vec<String>> {
+    let mut found = BTreeMap::new();
+    for name in taskfile["tasks"]
+        .as_mapping()
+        .expect("Taskfile.yml has tasks")
+        .keys()
+        .map(|key| text(key).to_owned())
+    {
+        let lines: Vec<String> = shell_commands(taskfile, &name)
+            .iter()
+            .flat_map(|command| command.lines().map(str::to_owned).collect::<Vec<_>>())
+            .filter(|line| runs_tests(line))
+            .collect();
+        if !lines.is_empty() {
+            found.insert(name, lines);
+        }
+    }
+    found
+}
+
+/// Each test-running line of a task outside [`OUTSIDE_THE_TEST_STEP`] runs as the test step named
+/// after its task, under [`STEP_LIMIT`] or the step's ceiling; and a ceiling is pinned only for a
+/// step whose limit is over [`STEP_LIMIT`].
+fn assert_test_steps_run_under_their_limit(taskfile: &Value) {
+    let ceilings: BTreeMap<&str, u64> = STEP_CEILINGS.into_iter().collect();
+    let outside: BTreeSet<&str> = OUTSIDE_THE_TEST_STEP
+        .iter()
+        .map(|(task, _)| *task)
+        .collect();
+    let mut over = BTreeSet::new();
+    for (task, lines) in test_running_lines(taskfile) {
+        if outside.contains(task.as_str()) {
+            continue;
+        }
+        for line in lines {
+            let Some((step, limit)) = test_step_of(&line) else {
+                panic!("`{task}` runs tests outside `{TEST_STEP} {task} <seconds>`: {line}")
+            };
+            assert_eq!(step, task, "`{task}` names its test step `{step}`: {line}");
+            let ceiling = ceilings.get(task.as_str()).copied().unwrap_or(STEP_LIMIT);
+            assert!(
+                limit <= ceiling,
+                "`{task}` gives its test step {limit} s, over its ceiling of {ceiling} s: {line}"
+            );
+            if limit > STEP_LIMIT {
+                over.insert(task.clone());
+            }
+        }
+    }
+    for (step, ceiling) in STEP_CEILINGS {
+        assert!(
+            ceiling > STEP_LIMIT,
+            "`{step}` is pinned at {ceiling} s, within {STEP_LIMIT} s: drop it from STEP_CEILINGS"
+        );
+        assert!(
+            over.contains(step),
+            "`{step}` has a ceiling of {ceiling} s but no test step over {STEP_LIMIT} s: drop it"
+        );
+    }
+}
+
+/// The text of the Taskfile variable `TEST_STEP`.
+fn test_step_function(taskfile: &Value) -> String {
+    let function = text(&taskfile["vars"]["TEST_STEP"]).to_owned();
+    assert!(
+        !function.is_empty(),
+        "Taskfile.yml defines no variable TEST_STEP"
+    );
+    function
+}
+
+/// Runs `TEST_STEP` with `sh` as `{TEST_STEP} demo <limit> <command…>`; returns its exit code,
+/// stdout, stderr and wall time.
+fn run_test_step(limit: &str, command: &[&str]) -> (Option<i32>, String, String, f64) {
+    let function = test_step_function(&yaml("Taskfile.yml"));
+    let started = std::time::Instant::now();
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg(format!("{function} demo {limit} \"$@\""))
+        .arg("sh")
+        .args(command)
+        .output()
+        .expect("sh runs");
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+        started.elapsed().as_secs_f64(),
+    )
+}
+
+/// A release preparation sets a `FORMAT_HISTORY` release in `ess-domain`'s `src/`, a source the
+/// synthesis sources stamp digests, and nothing else in the release path says the stamp moved: pull
+/// request 857 passed `release verify` and went red on the test shards. `task release-check` runs
+/// the stamp test, as a test step, so a release commit with a stale stamp fails on the local gate.
+#[test]
+fn the_release_check_runs_the_synthesis_sources_stamp_test() {
+    let taskfile = yaml("Taskfile.yml");
+    let lines = shell_commands(&taskfile, "release-check");
+    let build = "cargo test --package ess-conformance --locked --test synthesis_suite_bytes_table";
+    let run = "cargo nextest run --package ess-conformance --locked --profile ci --no-fail-fast --test synthesis_suite_bytes_table";
+    assert!(
+        lines.iter().any(|line| line.contains("release-check")
+            && within_test_step(line, "release-check")
+                == format!("{run} the_synthesis_sources_digest_matches_the_committed_stamp")),
+        "`release-check` does not run the stamp test as its test step: {lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line == &format!("{build} --no-run")),
+        "`release-check` compiles the stamp test outside its test step: {lines:?}"
+    );
+    assert!(
+        direct_subtasks(&taskfile, "ci-lint")
+            .iter()
+            .any(|step| step == "release-check"),
+        "`ci-lint` does not run `release-check`"
+    );
+}
+
+/// The `--test` targets `command` names, in order.
+fn named_test_targets(command: &str) -> Vec<String> {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    words
+        .windows(2)
+        .filter(|pair| pair[0] == "--test")
+        .map(|pair| pair[1].to_owned())
+        .collect()
+}
+
+/// 0.99.20 refused a Timestamp compared with text that is no RFC 3339 instant, and its local gate,
+/// which named the tests of the synthesis change only, missed the control model of
+/// `expression_distinct` that the refusal hits; the test shards of its pull request found it.
+/// `task release-check` runs every `ess-conformance` test target named `expression_*`, as a test
+/// step, so a validation change that breaks one fails on the local gate.
+#[test]
+fn the_release_check_runs_every_expression_test_of_the_conformance_crate() {
+    let tests = workspace_root().join("crates/verify/ess-conformance/tests");
+    let mut expected: Vec<String> = fs::read_dir(&tests)
+        .expect("the conformance tests")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
+        .filter_map(|path| {
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .map(str::to_owned)
+        })
+        .filter(|stem| stem.starts_with("expression_"))
+        .collect();
+    expected.sort();
+    assert!(
+        expected.len() >= 10,
+        "the conformance crate has its expression tests: {expected:?}"
+    );
+    let targets = expected
+        .iter()
+        .map(|target| format!("--test {target}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let lines = shell_commands(&yaml("Taskfile.yml"), "release-check");
+    let run = lines
+        .iter()
+        .filter(|line| line.contains("release-check"))
+        .map(|line| within_test_step(line, "release-check"))
+        .find(|command| command.contains("--test expression_"))
+        .unwrap_or_else(|| {
+            panic!("`release-check` runs no expression test as its test step: {lines:?}")
+        });
+    let mut ran = named_test_targets(&run);
+    ran.sort();
+    assert_eq!(
+        ran, expected,
+        "`release-check`'s test step runs every `expression_*` test target: {run}"
+    );
+    assert_eq!(
+        run,
+        format!(
+            "cargo nextest run --package ess-conformance --locked --profile ci --no-fail-fast \
+             {targets}"
+        ),
+        "`release-check` runs every expression test whole, unfiltered, in the gate's nextest form"
+    );
+    let build = format!("cargo test --package ess-conformance --locked {targets} --no-run");
+    assert!(
+        lines.contains(&build),
+        "`release-check` compiles the expression tests outside its test step (`{build}`): \
+         {lines:?}"
+    );
+}
+
+#[test]
+fn every_test_running_step_of_the_gate_runs_under_its_step_limit() {
+    let taskfile = yaml("Taskfile.yml");
+    assert_test_steps_run_under_their_limit(&taskfile);
+    for (task, reason) in OUTSIDE_THE_TEST_STEP {
+        assert!(
+            test_running_lines(&taskfile).contains_key(task),
+            "`{task}` ({reason}) runs no tests: drop it from OUTSIDE_THE_TEST_STEP"
+        );
+    }
+    let ci = yaml(".github/workflows/ci.yml");
+    let mut covered = BTreeSet::new();
+    for lane in lane_invocations(&ci) {
+        reached(&taskfile, &lane.task, &mut covered);
+    }
+    for step in [
+        "test-shard",
+        "test-feature-off",
+        "test-xtask",
+        "test-doc",
+        "test-feature-off-doc",
+        "fuzz-check",
+    ] {
+        assert!(
+            covered.contains(step) && test_running_lines(&taskfile).contains_key(step),
+            "`{step}` is no test-running step of a ci.yml lane"
+        );
+    }
+
+    let caught = |taskfile: &Value, what: &str| {
+        assert!(
+            std::panic::catch_unwind(|| assert_test_steps_run_under_their_limit(taskfile)).is_err(),
+            "{what} went unnoticed"
+        );
+    };
+    let mut unwrapped = taskfile.clone();
+    let commands = unwrapped["tasks"]["test-shard"]["cmds"]
+        .as_sequence_mut()
+        .unwrap();
+    for command in commands.iter_mut() {
+        if let Some(line) = command.as_str().filter(|line| runs_tests(line)) {
+            let bare = line
+                .split_once(" cargo ")
+                .map(|(_, rest)| format!("cargo {rest}"));
+            *command = Value::String(bare.unwrap());
+        }
+    }
+    caught(&unwrapped, "a test-shard run without the step limit");
+    let mut raised = taskfile.clone();
+    for command in raised["tasks"]["test-doc"]["cmds"]
+        .as_sequence_mut()
+        .unwrap()
+        .iter_mut()
+    {
+        if let Some(line) = command.as_str().filter(|line| runs_tests(line)) {
+            *command = Value::String(line.replacen(" test-doc 60 ", " test-doc 121 ", 1));
+        }
+    }
+    caught(&raised, "a test-doc step given 121 s");
+}
+
+#[test]
+fn the_step_limit_kills_a_step_over_it_and_names_the_step_and_its_time() {
+    let (code, stdout, stderr, elapsed) = run_test_step("1", &["sleep", "20"]);
+    assert_eq!(code, Some(1), "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        elapsed < 10.0,
+        "the step was not killed at its limit: {elapsed} s"
+    );
+    assert!(
+        stderr.contains("test step demo ran ") && stderr.contains(" s, over its limit of 1 s"),
+        "the failure does not name the step and its time: {stderr}"
+    );
+
+    let (code, stdout, stderr, elapsed) = run_test_step("5", &["sh", "-c", "exit 3"]);
+    assert_eq!(
+        code,
+        Some(3),
+        "a failing command's status is lost: {stderr}"
+    );
+    assert_reports_its_time(&stdout, elapsed);
+
+    let (code, stdout, _, elapsed) = run_test_step("5", &["true"]);
+    assert_eq!(code, Some(0));
+    assert_reports_its_time(&stdout, elapsed);
+}
+
+/// The step prints `test step demo ran <n> s of its 5 s`, `<n>` the difference of two whole-second
+/// clock readings taken inside the measured run. A command of a few milliseconds that starts just
+/// before a second turns over reads 1 s, not 0 s (`ci_lanes`, 2026-11-29: 579 of 580 green on one
+/// run), so `<n>` is held to at most the whole seconds the run took, rounded up: never the limit,
+/// never a time the run did not take.
+fn assert_reports_its_time(stdout: &str, elapsed: f64) {
+    let took: u32 = stdout
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("test step demo ran ")?
+                .strip_suffix(" s of its 5 s")
+        })
+        .unwrap_or_else(|| panic!("the step does not name its time and limit: {stdout}"))
+        .parse()
+        .unwrap_or_else(|error| panic!("the step's time is not whole seconds ({error}): {stdout}"));
+    assert!(
+        f64::from(took) <= elapsed.ceil(),
+        "the step reports {took} s for a run of {elapsed} s: {stdout}"
+    );
+}
+
+#[test]
+fn a_step_over_the_step_limit_is_named_with_its_measured_time_in_agents_md() {
+    let agents = fs::read_to_string(workspace_root().join("AGENTS.md")).expect("AGENTS.md");
+    let gate = agents
+        .split("\n## ")
+        .find(|section| section.starts_with("Gate\n"))
+        .expect("AGENTS.md has a § Gate");
+    for (step, ceiling) in STEP_CEILINGS {
+        assert!(
+            gate.contains(&format!("`{step}`")) && gate.contains(&format!("{ceiling} s")),
+            "AGENTS.md § Gate does not name `{step}` with its ceiling of {ceiling} s"
+        );
+    }
+}
+
+/// Every task that runs tests and prints its ten slowest removes the report it prints before its
+/// tests run: `rm -f …/junit.xml` for a nextest run, `rm -rf target/doc-tests/<task>` for
+/// doc-tests. A run that then writes no report prints that none was written, never an earlier
+/// step's.
+#[test]
+fn every_test_step_removes_the_report_it_prints_before_it_runs() {
+    let taskfile = yaml("Taskfile.yml");
+    let mut checked = 0;
+    for (task, _) in test_running_lines(&taskfile) {
+        let commands = shell_commands(&taskfile, &task);
+        let prints = commands
+            .iter()
+            .any(|command| command.contains("task test-slowest"))
+            || taskfile["tasks"][task.as_str()]["cmds"]
+                .as_sequence()
+                .into_iter()
+                .flatten()
+                .any(|entry| entry["defer"]["task"].as_str() == Some("test-slowest"));
+        if !prints {
+            continue;
+        }
+        checked += 1;
+        let before: Vec<&str> = commands
+            .iter()
+            .flat_map(|command| command.lines())
+            .take_while(|line| !runs_tests(line))
+            .collect();
+        let removes = before.iter().any(|line| {
+            let line = line.trim();
+            (line.starts_with("rm -f ") && line.ends_with("/junit.xml"))
+                || line == format!("rm -rf target/doc-tests/{task}")
+        });
+        assert!(
+            removes,
+            "`{task}` prints its ten slowest without removing the last report before it runs: \
+             {before:#?}"
+        );
+    }
+    assert!(checked >= 8, "only {checked} tasks print their ten slowest");
+}
+
+#[test]
+fn no_workflow_job_runs_tests_outside_a_task_unless_it_is_named_here() {
+    let named: BTreeSet<&str> = DIRECT_TEST_JOBS.iter().map(|(job, _)| *job).collect();
+    let mut direct = BTreeSet::new();
+    for file in [".github/workflows/ci.yml", ".github/workflows/release.yml"] {
+        let workflow = yaml(file);
+        for (id, job) in workflow["jobs"].as_mapping().expect("jobs") {
+            for step in job["steps"].as_sequence().into_iter().flatten() {
+                if text(&step["run"]).lines().any(runs_tests) {
+                    direct.insert(text(id).to_owned());
+                }
+            }
+        }
+    }
+    let direct: BTreeSet<&str> = direct.iter().map(String::as_str).collect();
+    assert_eq!(
+        direct, named,
+        "the jobs that run tests in a step of their own, outside every test step"
+    );
+}
+
+/// The tests the nextest profile `ci` gives more than 60 s, one per line: binary id, test name and
+/// the most seconds it may be given, 1.2 times the longest time seen on CI from 2026-11-26 to
+/// 2026-11-27 (at most 72 s for the tests whose longest time was 50 to 60 s). A line may only
+/// be dropped or its seconds lowered.
+const CI_EXCEPTIONS: &str = "\
+";
+
+/// The tests the nextest profile `slow` gives more than 60 s, in the form of [`CI_EXCEPTIONS`].
+const SLOW_EXCEPTIONS: &str = "\
+ess-conformance::adversary_244b_window_free_bytes adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a 115
+ess-conformance::adversary_u22_pass1 a_refusal_the_step_bound_cut_short_names_the_bound 99
+";
+
+/// The pinned exceptions of `list`: `(binary id, test name, seconds)`.
+fn pinned_exceptions(list: &str) -> Vec<(String, String, u32)> {
+    list.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let [binary, test, seconds] = line.split_whitespace().collect::<Vec<_>>()[..] else {
+                panic!("a pinned exception is not `<binary> <test> <seconds>`: {line}")
+            };
+            let seconds = seconds
+                .parse()
+                .unwrap_or_else(|_| panic!("not whole seconds: {line}"));
+            (binary.to_owned(), test.to_owned(), seconds)
+        })
+        .collect()
+}
+
+/// The `slow-timeout` exceptions of the nextest profile `profile`, each from an override
+/// `filter = "binary_id(<binary>) & test(=<test>)"` with `slow-timeout = { period = "<n>s",
+/// terminate-after = 1 }`; panics on an override of another shape that sets `slow-timeout`.
+fn timeout_exceptions(config: &str, profile: &str) -> Vec<(String, String, u32)> {
+    let header = format!("[[profile.{profile}.overrides]]");
+    let mut found = Vec::new();
+    let mut lines = config.lines().map(str::trim).peekable();
+    while let Some(line) = lines.next() {
+        if line != header {
+            continue;
+        }
+        let mut filter = None;
+        let mut timeout = None;
+        while let Some(next) = lines.peek() {
+            if next.starts_with('[') {
+                break;
+            }
+            let next = lines.next().unwrap();
+            if let Some(value) = next.strip_prefix("filter = ") {
+                filter = Some(value.trim_matches('"').to_owned());
+            } else if let Some(value) = next.strip_prefix("slow-timeout = ") {
+                timeout = Some(value.to_owned());
+            }
+        }
+        let Some(timeout) = timeout else { continue };
+        let filter = filter.unwrap_or_default();
+        let (binary, test) = filter
+            .strip_prefix("binary_id(")
+            .and_then(|rest| rest.split_once(") & test(="))
+            .and_then(|(binary, test)| Some((binary, test.strip_suffix(')')?)))
+            .unwrap_or_else(|| {
+                panic!("a `{profile}` override sets slow-timeout for more than one test: {filter}")
+            });
+        let seconds = timeout
+            .strip_prefix("{ period = \"")
+            .and_then(|rest| rest.strip_suffix("s\", terminate-after = 1 }"))
+            .and_then(|seconds| seconds.parse().ok())
+            .unwrap_or_else(|| {
+                panic!("`{filter}` is not killed at its period in whole seconds: {timeout}")
+            });
+        found.push((binary.to_owned(), test.to_owned(), seconds));
+    }
+    found
+}
+
+/// The workspace has no TOML parser, so `.config/nextest.toml` is held to the one spelling the
+/// readers above understand, and any other is refused: a table header is `[test-groups]`,
+/// `[profile.<name>]`, `[profile.<name>.junit]` or `[[profile.<name>.overrides]]` alone on its line;
+/// a key is a bare lowercase name followed by ` = ` (no dotted or quoted key); no multi-line string
+/// or array; and `slow-timeout` is set only as `slow-timeout = { period = "<n>s", terminate-after =
+/// 1 }` under `[profile.ci]`, `[profile.slow]` or one of their overrides.
+fn assert_canonical_nextest_config(config: &str) {
+    let bare = |name: &str| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    };
+    let mut table = String::new();
+    for (number, raw) in config.lines().enumerate() {
+        let line = raw.trim();
+        let at = number + 1;
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        assert!(
+            !line.contains("\"\"\"") && !line.contains("'''"),
+            ".config/nextest.toml:{at}: a multi-line string: {raw}"
+        );
+        if line.starts_with('[') {
+            let header = line
+                .strip_prefix("[[profile.")
+                .and_then(|rest| rest.strip_suffix(".overrides]]"))
+                .or_else(|| {
+                    line.strip_prefix("[profile.")
+                        .and_then(|rest| rest.strip_suffix(".junit]"))
+                })
+                .or_else(|| {
+                    line.strip_prefix("[profile.")
+                        .and_then(|rest| rest.strip_suffix(']'))
+                });
+            assert!(
+                line == "[test-groups]" || header.is_some_and(bare),
+                ".config/nextest.toml:{at}: a table header in another spelling: {raw}"
+            );
+            line.clone_into(&mut table);
+            continue;
+        }
+        let Some((key, value)) = line.split_once(" = ") else {
+            panic!(".config/nextest.toml:{at}: not `<key> = <value>`: {raw}")
+        };
+        assert!(
+            bare(key),
+            ".config/nextest.toml:{at}: a dotted, quoted or spaced key: {raw}"
+        );
+        let opens = value.matches(['[', '{']).count();
+        let closes = value.matches([']', '}']).count();
+        assert_eq!(
+            opens, closes,
+            ".config/nextest.toml:{at}: a value continued on the next line: {raw}"
+        );
+        if line.contains("slow-timeout") || line.contains("overrides") {
+            assert!(
+                [
+                    "[profile.ci]",
+                    "[profile.slow]",
+                    "[[profile.ci.overrides]]",
+                    "[[profile.slow.overrides]]",
+                ]
+                .contains(&table.as_str()),
+                ".config/nextest.toml:{at}: slow-timeout under `{table}`, which the ratchet does \
+                 not read: {raw}"
+            );
+            let seconds = line
+                .strip_prefix("slow-timeout = { period = \"")
+                .and_then(|rest| rest.strip_suffix("s\", terminate-after = 1 }"));
+            assert!(
+                seconds.is_some_and(|seconds| seconds.parse::<u32>().is_ok()),
+                ".config/nextest.toml:{at}: slow-timeout in another spelling: {raw}"
+            );
+        }
+    }
+}
+
+fn assert_profile_kills_at_sixty_seconds(config: &str, profile: &str, pinned: &str) {
+    assert_canonical_nextest_config(config);
+    let pinned = pinned_exceptions(pinned);
+    let lines = config.lines().map(str::trim);
+    let mut in_profile = false;
+    let mut timeout = None;
+    for line in lines {
+        if line.starts_with('[') {
+            in_profile = line == format!("[profile.{profile}]");
+        } else if in_profile {
+            if let Some(value) = line.strip_prefix("slow-timeout = ") {
+                timeout = Some(value.to_owned());
+            }
+        }
+    }
+    assert_eq!(
+        timeout.as_deref(),
+        Some("{ period = \"60s\", terminate-after = 1 }"),
+        "the nextest profile `{profile}` does not kill a test at 60 s"
+    );
+    let found = timeout_exceptions(config, profile);
+    let mut seen = BTreeSet::new();
+    for (binary, test, seconds) in &found {
+        assert!(
+            seen.insert((binary.clone(), test.clone())),
+            "`{profile}` gives {binary} {test} two exceptions"
+        );
+        let Some((_, _, ceiling)) = pinned.iter().find(|(b, t, _)| b == binary && t == test) else {
+            panic!(
+                "`{profile}` gives {binary} {test} {seconds} s, and no exception is pinned for it"
+            )
+        };
+        assert!(
+            seconds <= ceiling,
+            "`{profile}` gives {binary} {test} {seconds} s, over its pinned {ceiling} s"
+        );
+        assert!(
+            *seconds > 60,
+            "{binary} {test}: an exception of {seconds} s"
+        );
+    }
+    for (binary, test, ceiling) in &pinned {
+        assert!(
+            found.iter().any(|(b, t, _)| b == binary && t == test),
+            "{binary} {test} ({ceiling} s) is pinned and no longer an exception of `{profile}`: \
+             drop it from the pinned list"
+        );
+    }
+}
+
+#[test]
+fn the_ci_and_slow_profiles_kill_a_test_at_sixty_seconds_and_their_exceptions_only_shrink() {
+    let config =
+        fs::read_to_string(workspace_root().join(".config/nextest.toml")).expect("nextest.toml");
+    assert_profile_kills_at_sixty_seconds(&config, "ci", CI_EXCEPTIONS);
+    assert_profile_kills_at_sixty_seconds(&config, "slow", SLOW_EXCEPTIONS);
+    // `fuzz/` is a workspace of its own, and nextest refuses an override naming a binary it lacks,
+    // so `fuzz-check` reads the fuzz workspace's config: the same kill, and no exception.
+    let fuzz = fs::read_to_string(workspace_root().join("fuzz/.config/nextest.toml"))
+        .expect("fuzz/.config/nextest.toml");
+    assert_profile_kills_at_sixty_seconds(&fuzz, "ci", "");
+    assert!(
+        timeout_exceptions(&fuzz, "default").is_empty(),
+        "a `default` override of the fuzz workspace sets slow-timeout"
+    );
+    assert!(
+        timeout_exceptions(&config, "default").is_empty(),
+        "a `default` override sets slow-timeout, which every profile inherits"
+    );
+
+    // The ci profile has no exception left; the slow profile's first one stands for both.
+    let (binary, test, ceiling) = pinned_exceptions(SLOW_EXCEPTIONS).remove(0);
+    let raised = config.replace(
+        &format!(
+            "filter = \"binary_id({binary}) & test(={test})\"\nslow-timeout = {{ period = \"{ceiling}s\""
+        ),
+        &format!(
+            "filter = \"binary_id({binary}) & test(={test})\"\nslow-timeout = {{ period = \"{}s\"",
+            ceiling + 1
+        ),
+    );
+    assert_ne!(
+        raised, config,
+        "the first slow exception is not where the case expects it"
+    );
+    assert!(
+        std::panic::catch_unwind(|| assert_profile_kills_at_sixty_seconds(
+            &raised,
+            "slow",
+            SLOW_EXCEPTIONS
+        ))
+        .is_err(),
+        "a raised exception went unnoticed"
+    );
+    let added = format!(
+        "{config}\n[[profile.ci.overrides]]\nfilter = \"binary_id(ess-cli::new) & test(=a_new_slow_test)\"\nslow-timeout = {{ period = \"90s\", terminate-after = 1 }}\n"
+    );
+    assert!(
+        std::panic::catch_unwind(|| assert_profile_kills_at_sixty_seconds(
+            &added,
+            "ci",
+            CI_EXCEPTIONS
+        ))
+        .is_err(),
+        "a new exception went unnoticed"
+    );
+}
+
+// Adversary pass on the test budget: what the steps above do not hold.
+
+/// The test-running tasks a gated `ci.yml` lane reaches, outside [`OUTSIDE_THE_TEST_STEP`], each
+/// with the lines of it that run tests.
+fn lane_test_steps(taskfile: &Value) -> BTreeMap<String, Vec<String>> {
+    let ci = yaml(".github/workflows/ci.yml");
+    let mut covered = BTreeSet::new();
+    for lane in lane_invocations(&ci) {
+        reached(taskfile, &lane.task, &mut covered);
+    }
+    let outside: BTreeSet<&str> = OUTSIDE_THE_TEST_STEP
+        .iter()
+        .map(|(task, _)| *task)
+        .collect();
+    test_running_lines(taskfile)
+        .into_iter()
+        .filter(|(task, _)| covered.contains(task) && !outside.contains(task.as_str()))
+        .collect()
+}
+
+/// The story's acceptance: "`test-xtask` and `test-doc` run under the same limit. A test that
+/// sleeps 61 s fails its step." A test is killed at 60 s by the `ci` profile, or its whole step
+/// has no more than 60 s; a `cargo test` step of 120 s lets a 61 s test pass.
+#[test]
+fn adversary_budget_every_lane_test_step_fails_a_test_of_sixty_one_seconds() {
+    let taskfile = yaml("Taskfile.yml");
+    let mut unbounded = Vec::new();
+    for (task, lines) in lane_test_steps(&taskfile) {
+        for line in lines {
+            let killed_by_ci_profile =
+                line.contains("cargo nextest run") && passes(&line, "--profile", "ci");
+            let step_within_sixty = test_step_of(&line).is_some_and(|(_, limit)| limit <= 60);
+            if !(killed_by_ci_profile || step_within_sixty) {
+                unbounded.push(format!("{task}: {line}"));
+            }
+        }
+    }
+    assert!(
+        unbounded.is_empty(),
+        "a test of 61 s passes in these lane steps, neither killed at 60 s nor in a step of 60 s: \
+         {unbounded:#?}"
+    );
+}
+
+/// The story's acceptance: "Every test-running step prints its ten slowest tests with their
+/// times."
+#[test]
+fn adversary_budget_every_lane_test_step_prints_its_ten_slowest_tests() {
+    let taskfile = yaml("Taskfile.yml");
+    let silent: Vec<String> = lane_test_steps(&taskfile)
+        .into_keys()
+        .filter(|task| {
+            !taskfile["tasks"][task.as_str()]["cmds"]
+                .as_sequence()
+                .into_iter()
+                .flatten()
+                .any(|entry| {
+                    entry["defer"]["task"].as_str() == Some("test-slowest")
+                        || entry["task"].as_str() == Some("test-slowest")
+                        || entry
+                            .as_str()
+                            .is_some_and(|command| command.contains("task test-slowest"))
+                })
+        })
+        .collect();
+    assert!(
+        silent.is_empty(),
+        "these lane steps run tests and print no ten slowest: {silent:?}"
+    );
+}
+
+/// The ratchet must see every override nextest reads. Each spelling below is valid TOML that
+/// nextest applies, and each gives every test without an exception 900 s.
+#[test]
+fn adversary_budget_an_added_override_is_caught_however_it_is_spelled() {
+    let config =
+        fs::read_to_string(workspace_root().join(".config/nextest.toml")).expect("nextest.toml");
+    let spellings = [
+        "[[profile.ci.overrides]] # story:the-test-step-meets-the-test-budget\nfilter = \"all()\"\nslow-timeout = { period = \"900s\", terminate-after = 1 }\n",
+        "[[ profile.ci.overrides ]]\nfilter = \"all()\"\nslow-timeout = { period = \"900s\", terminate-after = 1 }\n",
+        "[[profile.ci.overrides]]\nfilter = \"all()\"\nslow-timeout={ period = \"900s\", terminate-after = 1 }\n",
+        "[[profile.ci.overrides]]\nfilter = \"all()\"\nslow-timeout.period = \"900s\"\nslow-timeout.terminate-after = 1\n",
+    ];
+    let unnoticed: Vec<&str> = spellings
+        .into_iter()
+        .filter(|added| {
+            let config = format!("{config}\n{added}");
+            std::panic::catch_unwind(|| {
+                assert_profile_kills_at_sixty_seconds(&config, "ci", CI_EXCEPTIONS);
+            })
+            .is_ok()
+        })
+        .collect();
+    assert!(
+        unnoticed.is_empty(),
+        "an override giving every test 900 s passed the ratchet: {unnoticed:#?}"
+    );
+}
+
+/// A shard job runs `test-shard`, then `test-feature-off` in the same checkout, and both write
+/// `target/nextest/ci/junit.xml`. When the feature-off run fails before nextest writes its report
+/// (an archive that does not extract, nextest killed by `--kill-after`), the deferred
+/// `test-slowest` prints the earlier step's tests as "the ten slowest tests of this run".
+#[test]
+fn adversary_budget_a_feature_off_step_that_wrote_no_report_prints_no_earlier_one() {
+    let taskfile = yaml("Taskfile.yml");
+    let function = test_step_function(&taskfile);
+    fs::create_dir_all(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ci_lanes_adversary_stale_report");
+    let _ = fs::remove_dir_all(&root);
+    let report = root.join("target/nextest/ci/junit.xml");
+    fs::create_dir_all(report.parent().unwrap()).unwrap();
+    fs::write(
+        &report,
+        "<testsuites>\n<testsuite name=\"ess-cli::earlier\">\n\
+         <testcase name=\"a_test_of_the_earlier_step\" classname=\"ess-cli::earlier\" time=\"99.000\"/>\n\
+         </testsuite>\n</testsuites>\n",
+    )
+    .unwrap();
+    let run = |line: &str, printed: &mut String| -> bool {
+        let line = line.replace(TEST_STEP, &function);
+        assert!(
+            !line.contains("{{"),
+            "a template this case cannot expand: {line}"
+        );
+        let output = Command::new("sh")
+            .arg("-c")
+            .arg(&line)
+            .current_dir(&root)
+            .output()
+            .expect("sh runs");
+        printed.push_str(&String::from_utf8_lossy(&output.stdout));
+        output.status.success()
+    };
+    let mut printed = String::new();
+    let mut deferred = Vec::new();
+    for entry in taskfile["tasks"]["test-feature-off"]["cmds"]
+        .as_sequence()
+        .expect("test-feature-off has cmds")
+    {
+        if let Some(task) = entry["defer"]["task"].as_str() {
+            deferred.push(task.to_owned());
+            continue;
+        }
+        let line = text(entry);
+        // The nextest run stands in as one that fails before it writes a report.
+        let line = match line.split_once("cargo nextest run") {
+            Some((head, _)) => format!("{head}false"),
+            None => line.to_owned(),
+        };
+        if !run(&line, &mut printed) {
+            break;
+        }
+    }
+    for task in deferred.iter().rev() {
+        for line in shell_commands(&taskfile, task) {
+            run(&line, &mut printed);
+        }
+    }
+    assert!(
+        !printed.contains("a_test_of_the_earlier_step"),
+        "test-feature-off wrote no report and printed an earlier step's as its own:\n{printed}"
+    );
+}
+
+// Adversary pass 2 on the test budget.
+
+/// The slow lane's tests whose longest time in the CI runs of 2026-11-26 and 2026-11-27 was 50 to
+/// 60 s, each with that time in milliseconds (run 45901071526, Slow lane job). AGENTS.md § Gate:
+/// "and so has each test whose longest time there was 50 to 60 s (1.2 times it, at most 72 s),
+/// since tests that close cross 60 s on some runs". The `slow` profile kills at 60 s and gates the
+/// merge (`Gate` needs `slow`); in run 45901071526 every pinned slow-lane test ran 20 % to 57 %
+/// over its longest time in the four runs before. The list is empty since 2026-11-29: the
+/// workbench Rust servers (57,113 ms) left it when their four examples came to share one target,
+/// and `synthesis_suite_bytes_table`'s `every_repository_model_keeps_its_synthesized_bytes`
+/// (55,390 ms) when it came to read the synthesized corpus instead of synthesizing every model.
+const ADVERSARY_SLOW_NEAR_SIXTY: [(&str, &str, u32); 0] = [];
+
+#[test]
+fn adversary_budget_a_slow_lane_test_of_fifty_to_sixty_seconds_has_its_exception() {
+    let config =
+        fs::read_to_string(workspace_root().join(".config/nextest.toml")).expect("nextest.toml");
+    let found = timeout_exceptions(&config, "slow");
+    let mut missing = Vec::new();
+    for (binary, test, longest_ms) in ADVERSARY_SLOW_NEAR_SIXTY {
+        let wanted = longest_ms.saturating_mul(12).div_ceil(10_000).min(72);
+        let have = found
+            .iter()
+            .find(|(b, t, _)| b == binary && t == test)
+            .map(|(_, _, seconds)| *seconds);
+        if have.is_none_or(|seconds| seconds < wanted) {
+            missing.push(format!(
+                "{binary} {test}: {longest_ms} ms on CI, wants {wanted} s, has {have:?}"
+            ));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "slow-lane tests of 50 to 60 s without the exception AGENTS.md promises: {missing:#?}"
+    );
+}
+
+/// A doc-test step killed at its 60 s limit: the crate whose doc-tests were running when the
+/// limit struck has a `Doc-tests` line and no `test result:` line. It is the slowest crate of the
+/// run, and the ten slowest printed must name it.
+#[test]
+fn adversary_budget_a_killed_doc_test_step_names_the_crate_it_was_killed_in() {
+    let taskfile = yaml("Taskfile.yml");
+    let times = text(&taskfile["vars"]["DOC_TEST_TIMES"]).to_owned();
+    fs::create_dir_all(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ci_lanes_adversary_killed_doc_tests");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let output = root.join("output.txt");
+    fs::write(
+        &output,
+        "    Finished `test` profile [unoptimized] target(s) in 0.13s\n   \
+         Doc-tests ess_conformance\n\nrunning 1 test\n\
+         test crates/verify/ess-conformance/src/history.rs - history::History (line 237) ... ok\n\n\
+         test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s\n\n   \
+         Doc-tests ess_domain\n\nrunning 1 test\n\
+         test crates/specify/ess-domain/src/lib.rs - slow (line 10) ... \n\
+         test step test-doc ran 60 s, over its limit of 60 s\n",
+    )
+    .unwrap();
+    let printed = Command::new("sh")
+        .arg("-c")
+        .arg(format!("{times} {}", output.display()))
+        .output()
+        .expect("sh runs");
+    assert!(
+        printed.status.success(),
+        "DOC_TEST_TIMES failed: {printed:?}"
+    );
+    let report = String::from_utf8_lossy(&printed.stdout);
+    assert!(
+        report.contains("classname=\"ess_conformance\""),
+        "the case does not read the report it expects: {report}"
+    );
+    assert!(
+        report.contains("classname=\"ess_domain\""),
+        "the crate the doc-test step was killed in is missing from its ten slowest:\n{report}"
+    );
+}
+
+/// `test-feature-off`'s ceiling is 1.2 times the longest step time seen, and the step now holds
+/// nextest's listing of the extracted binaries as well as its tests: in run 45965268982, shard
+/// 3/20, the listing took 10.7 s (`Extracted` to `Starting`) and the tests 546.2 s (`Summary`),
+/// 556.9 s, so 669 s. AGENTS.md gives the listing up to 11.9 s.
+#[test]
+fn adversary_budget_the_feature_off_ceiling_is_one_point_two_times_its_longest_step() {
+    let taskfile = yaml("Taskfile.yml");
+    let longest_ms: u64 = 546_200 + 10_700;
+    let wanted = longest_ms.saturating_mul(12).div_ceil(10_000);
+    let limits: Vec<u64> = test_running_lines(&taskfile)
+        .remove("test-feature-off")
+        .expect("test-feature-off runs tests")
+        .iter()
+        .filter_map(|line| test_step_of(line).map(|(_, limit)| limit))
+        .collect();
+    assert!(!limits.is_empty(), "test-feature-off runs no test step");
+    for limit in limits {
+        assert!(
+            limit >= wanted,
+            "test-feature-off's ceiling is {limit} s, under 1.2 times its longest step on CI \
+             ({longest_ms} ms, so {wanted} s)"
+        );
+    }
+}
+
+/// The concurrent-explorer packages ess-cli's tests run are compiled by `task explore-lanes` before
+/// the tests, never by the first test that needs one: on a cold CI shard that test paid up to eight
+/// Go and TypeScript package builds inside its 60 s, and one was killed beside two others doing
+/// the same (run 46309980721, 2026-11-29). Both archive jobs build them beside the archives they
+/// upload, with the compilers the shards use; every task that runs the tests builds them first and
+/// names their directory; and every test file that reads one has the generator the task runs.
+#[test]
+fn the_explorer_packages_are_compiled_before_the_tests_and_reach_every_shard() {
+    let ci = yaml(".github/workflows/ci.yml");
+    let taskfile = yaml("Taskfile.yml");
+
+    let lanes = text(&taskfile["vars"]["EXPLORE_LANES"]);
+    assert!(
+        lanes.starts_with("{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/"),
+        "EXPLORE_LANES is `{lanes}`, outside the directory the archive jobs upload"
+    );
+    for task in ["test", "test-packages", "test-shard", "test-feature-off"] {
+        assert_eq!(
+            text(&taskfile["tasks"][task]["env"]["ESS_EXPLORE_LANES"]),
+            "{{.EXPLORE_LANES}}",
+            "`{task}` runs the explorer tests without naming the packages' directory"
+        );
+    }
+
+    // The workspace archive job builds them right after its archives; the feature-off one does
+    // whenever its archive holds the explorer tests.
+    assert!(
+        direct_subtasks(&taskfile, "test-archive-workspace").contains(&"explore-lanes".to_owned()),
+        "`test-archive-workspace` does not run `explore-lanes`"
+    );
+    let feature_off = shell_commands(&taskfile, "test-archive-feature-off");
+    assert!(
+        feature_off.iter().any(|command| command
+            == r#"[ "{{.FEATURE_OFF}}" = number-semantics ] || task explore-lanes BUILD=feature-off"#),
+        "`test-archive-feature-off` does not run `explore-lanes BUILD=feature-off` when its \
+         archive holds the explorer tests: {feature_off:?}"
+    );
+    let mut reach = BTreeSet::new();
+    reached(&taskfile, "test-packages", &mut reach);
+    assert!(
+        reach.contains("explore-lanes"),
+        "`test-packages` does not run `explore-lanes`"
+    );
+
+    assert_task_test_builds_the_explorer_packages_first(&taskfile);
+    assert_every_explorer_reader_has_the_generator_the_task_runs(&taskfile);
+    assert_the_archive_jobs_have_the_shards_compilers(&ci);
+}
+
+/// `task test` builds the explorer packages for each build before the `cargo test` that runs it.
+fn assert_task_test_builds_the_explorer_packages_first(taskfile: &Value) {
+    let commands: Vec<&Value> = taskfile["tasks"]["test"]["cmds"]
+        .as_sequence()
+        .into_iter()
+        .flatten()
+        .collect();
+    let position = |found: &dyn Fn(&Value) -> bool, what: &str| {
+        commands
+            .iter()
+            .position(|command| found(command))
+            .unwrap_or_else(|| panic!("`test` has no {what}"))
+    };
+    let workspace_lanes = position(
+        &|command| text(&command["task"]) == "explore-lanes" && command["vars"].is_null(),
+        "`explore-lanes`",
+    );
+    let feature_off_lanes = position(
+        &|command| {
+            text(&command["task"]) == "explore-lanes"
+                && text(&command["vars"]["BUILD"]) == "feature-off"
+        },
+        "`explore-lanes` with BUILD=feature-off",
+    );
+    let workspace_tests = position(
+        &|command| text(command).starts_with("cargo test --workspace"),
+        "workspace `cargo test`",
+    );
+    let feature_off_tests = position(
+        &|command| text(command).starts_with("cargo test --locked {{.FEATURE_OFF_PACKAGES}}"),
+        "feature-off `cargo test`",
+    );
+    assert!(
+        workspace_lanes < workspace_tests && workspace_tests < feature_off_lanes,
+        "`test` does not build the workspace build's explorer packages before its tests"
+    );
+    assert!(
+        feature_off_lanes < feature_off_tests,
+        "`test` does not build the feature-off build's explorer packages before its tests"
+    );
+}
+
+/// Every ess-cli test file that reads an explorer package has the generator, and the task runs it.
+fn assert_every_explorer_reader_has_the_generator_the_task_runs(taskfile: &Value) {
+    let task_tests = text(&taskfile["tasks"]["explore-lanes"]["vars"]["TESTS"]);
+    let named: BTreeSet<&str> = task_tests
+        .split_whitespace()
+        .filter(|word| *word != "--test")
+        .collect();
+    let tests = workspace_root().join("crates/edge/ess-cli/tests");
+    let mut readers = BTreeSet::new();
+    for entry in fs::read_dir(&tests).expect("ess-cli's tests directory") {
+        let path = entry.expect("an entry").path();
+        if path.extension().is_none_or(|extension| extension != "rs") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("a test file reads");
+        if !source.contains("explore_lanes::") {
+            continue;
+        }
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        assert!(
+            source.contains("fn write_the_explore_lanes()"),
+            "{stem}.rs reads explorer packages and has no `write_the_explore_lanes`"
+        );
+        readers.insert(stem);
+    }
+    assert!(
+        !readers.is_empty(),
+        "no ess-cli test reads an explorer package"
+    );
+    assert_eq!(
+        readers.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+        named,
+        "`explore-lanes` runs the generators of other test files than those reading its packages"
+    );
+    assert!(
+        shell_commands(taskfile, "explore-lanes")
+            .iter()
+            .any(|command| command
+                .contains("--run-ignored only -E 'test(=write_the_explore_lanes)'")),
+        "`explore-lanes` does not run the generators"
+    );
+}
+
+/// Both archive jobs have the Go and the TypeScript compiler the shards use before the step that
+/// builds the explorer packages.
+fn assert_the_archive_jobs_have_the_shards_compilers(ci: &Value) {
+    let typescript_of = |job: &Value| -> Option<String> {
+        job["steps"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .filter_map(|step| step["run"].as_str())
+            .flat_map(str::split_whitespace)
+            .find(|word| word.starts_with("typescript@"))
+            .map(str::to_owned)
+    };
+    let shards = &ci["jobs"]["test"];
+    let shard_typescript = typescript_of(shards).expect("the test shards install TypeScript");
+    let shard_go = text(
+        &step_using(shards, "actions/setup-go")
+            .expect("the shards install Go")
+            .1["with"]["go-version"],
+    )
+    .to_owned();
+    for (job, task) in [
+        ("build-tests", "test-archive-workspace"),
+        ("build-feature-off", "test-archive-feature-off"),
+    ] {
+        let job = &ci["jobs"][job];
+        let builds = job["steps"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .position(|step| text(&step["run"]) == format!("task {task}"))
+            .unwrap_or_else(|| panic!("no step of the job runs `task {task}`"));
+        let (go, setup) = step_using(job, "actions/setup-go")
+            .unwrap_or_else(|| panic!("the job of `{task}` installs no Go"));
+        assert!(go < builds, "the job of `{task}` installs Go after it");
+        assert_eq!(
+            text(&setup["with"]["go-version"]),
+            shard_go,
+            "the job of `{task}` compiles the Go packages with another Go than the shards"
+        );
+        let (node, _) = step_using(job, "actions/setup-node")
+            .unwrap_or_else(|| panic!("the job of `{task}` installs no Node"));
+        assert!(node < builds, "the job of `{task}` installs Node after it");
+        assert_eq!(
+            typescript_of(job).as_deref(),
+            Some(shard_typescript.as_str()),
+            "the job of `{task}` compiles the TypeScript packages with another compiler than the \
+             shards install"
+        );
+    }
 }

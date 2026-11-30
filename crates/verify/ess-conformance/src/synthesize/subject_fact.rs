@@ -748,13 +748,17 @@ fn count_bound(fields: usize) {
     FIELDS_BOUND.with(|count| count.set(count.get().saturating_add(fields)));
 }
 
-/// The rows bound for one model ([`bound_row`]).
+/// The rows bound for one model ([`bound_row`]), and the inputs [`hinted`] offered for it, kept
+/// with the memory [`super::made`] keeps for the model ([`row_memory`]).
+///
+/// It was one memory per thread, for the model asked last, started again whenever another model
+/// was asked: a caller reading and the readings beside it are models of their own, and synthesis
+/// moves between them. On a downstream specification of 782 scenarios it started again 559 times,
+/// dropping 56,045 bound rows and the inputs of 3,083 branches, and the inputs were made afresh
+/// 28,295 times, each a witness search. Kept with the model's own memory, it lasts as long as that
+/// memory does, parked with it between two syntheses of a reading, and no model reads another's.
 #[derive(Default)]
 struct RowMemory {
-    /// The handle `made` keeps under [`ANCHOR`] for the model remembered innermost, held so its
-    /// address is no other model's while this memory lives: a model rewritten for a caller reading
-    /// may be built at the address of one dropped before it, and its rows bind otherwise.
-    anchor: Option<std::rc::Rc<RowPicks>>,
     /// The rows bound so far, by [`row_key`].
     rows: std::collections::HashMap<u64, Vec<KeptRow>>,
     /// How many rows `rows` holds.
@@ -763,20 +767,12 @@ struct RowMemory {
     hinted: BTreeMap<String, Vec<KeptInputs>>,
 }
 
-impl RowMemory {
-    /// Starts this memory again unless it belongs to the model `anchor` is kept for.
-    fn anchor_on(&mut self, anchor: &std::rc::Rc<RowPicks>) {
-        if !self
-            .anchor
-            .as_ref()
-            .is_some_and(|held| std::rc::Rc::ptr_eq(held, anchor))
-        {
-            *self = Self {
-                anchor: Some(std::rc::Rc::clone(anchor)),
-                ..Self::default()
-            };
-        }
-    }
+/// The [`RowMemory`] of `ir`, kept with what [`super::made`] keeps for it; `None` where `ir` is not
+/// the model remembered innermost.
+fn row_memory(ir: &EssIr) -> Option<std::rc::Rc<std::cell::RefCell<RowMemory>>> {
+    super::made::kept(ir, "bound rows", || {
+        std::cell::RefCell::new(RowMemory::default())
+    })
 }
 
 /// One row [`RowMemory`] keeps: what it was bound from, and the binding.
@@ -807,15 +803,6 @@ impl KeptRow {
     }
 }
 
-thread_local! {
-    /// The rows bound for the model remembered innermost ([`bound_row`]).
-    static ROWS: std::cell::RefCell<RowMemory> = std::cell::RefCell::new(RowMemory::default());
-}
-
-/// The key `made` keeps the handle a [`RowMemory`] is anchored on under. No command's row picks are
-/// kept under it: their keys start with the command's name.
-const ANCHOR: &str = "\u{0}bound rows";
-
 /// At most this many rows are kept for a model; past it the memory starts again.
 const MAX_KEPT_ROWS: usize = 4096;
 
@@ -827,40 +814,37 @@ fn bound_row(
     settled: &BTreeMap<String, super::Determined>,
     unwritten: &BTreeSet<String>,
 ) -> std::rc::Rc<BoundRow> {
-    let Some(anchor) = super::made::row_picks(ir, ANCHOR.to_owned()) else {
+    let Some(memory) = row_memory(ir) else {
         return std::rc::Rc::new(BoundRow::new(ir, entity, settled, unwritten));
     };
     let key = row_key(entity, settled, unwritten);
-    let known = ROWS.with(|memory| {
-        let mut memory = memory.borrow_mut();
-        memory.anchor_on(&anchor);
-        memory
-            .rows
-            .get(&key)?
-            .iter()
-            .find(|kept| kept.holds(entity, settled, unwritten))
-            .map(|kept| std::rc::Rc::clone(&kept.row))
-    });
+    let known = memory
+        .borrow()
+        .rows
+        .get(&key)
+        .and_then(|rows| {
+            rows.iter()
+                .find(|kept| kept.holds(entity, settled, unwritten))
+        })
+        .map(|kept| std::rc::Rc::clone(&kept.row));
     if let Some(known) = known {
         return known;
     }
     let row = std::rc::Rc::new(BoundRow::new(ir, entity, settled, unwritten));
-    ROWS.with(|memory| {
-        let mut memory = memory.borrow_mut();
-        if memory.kept >= MAX_KEPT_ROWS {
-            memory.rows.clear();
-            memory.kept = 0;
-        }
-        memory.kept += 1;
-        memory.rows.entry(key).or_default().push(KeptRow {
-            entity: entity.clone(),
-            settled: settled
-                .iter()
-                .map(|(name, determined)| (name.clone(), determined.value.clone()))
-                .collect(),
-            unwritten: unwritten.clone(),
-            row: std::rc::Rc::clone(&row),
-        });
+    let mut memory = memory.borrow_mut();
+    if memory.kept >= MAX_KEPT_ROWS {
+        memory.rows.clear();
+        memory.kept = 0;
+    }
+    memory.kept += 1;
+    memory.rows.entry(key).or_default().push(KeptRow {
+        entity: entity.clone(),
+        settled: settled
+            .iter()
+            .map(|(name, determined)| (name.clone(), determined.value.clone()))
+            .collect(),
+        unwritten: unwritten.clone(),
+        row: std::rc::Rc::clone(&row),
     });
     row
 }
@@ -2443,10 +2427,16 @@ fn inputs_for(
     // holds on every candidate — a text has no neighbour rule 3 could offer. A further witness
     // starts every leaf from another base value, which is the input a comparison with the row
     // needs for its other side. Only where such a comparison exists: every other command keeps the
-    // candidates, and so the suites, it had.
+    // candidates, and so the suites, it had. Each further witness is tried first with the example
+    // back at every leaf no decision tells apart, as a further creation sends it.
     if !grounded.is_empty() {
         if let Ok(further) = candidates(ir, command, &guards, Distinction::further(1)) {
-            inputs.extend(further);
+            for witness in further {
+                inputs.extend(super::exampled_witness(
+                    ir, entity, command, &guards, &witness,
+                ));
+                inputs.push(witness);
+            }
         }
     }
     Ok(inputs)
@@ -2693,20 +2683,20 @@ fn selected_key(
     entity: &EntityHandle,
     arrangement: &Arrangement,
     order: Order,
-) -> Option<String> {
+) -> Option<super::memo_key::Key> {
     ir.commands()
         .get(&command.name)
         .is_some_and(|declared| std::ptr::eq(declared, command))
         .then(|| {
-            format!(
+            super::memo_key::of(format_args!(
                 "{}|{entity:?}|{order:?}|{arrangement:?}|{}|{:?}|{}|{}|{}",
                 command.name,
                 held_key(ir),
                 super::earlier_runs::captured(),
-                crate::witness::under_test_key(),
+                crate::witness::under_test_read_key(),
                 super::related_guard::open_key(),
                 super::dropped_key(),
-            )
+            ))
         })
 }
 
@@ -2888,8 +2878,8 @@ fn row_under(
     owner_state: &super::StateName,
 ) -> Option<Arrangement> {
     let via = ir.owner_of(entity)?.via;
-    let all = ir.drivers();
-    let drivers = all.get(entity).map_or(&[][..], Vec::as_slice);
+    let all = super::drivers_of(ir, entity);
+    let drivers = all.as_slice();
     drivers
         .iter()
         .filter(|driver| matches!(driver.effect, ResolvedEffect::Creates))
@@ -2914,7 +2904,7 @@ fn row_under(
                 Arrangement {
                     instance: owner.clone(),
                     state: owner_state.clone(),
-                    steps: Vec::new(),
+                    steps: super::Steps::default(),
                     source: BTreeSet::new(),
                     settled: BTreeMap::new(),
                     unwritten: BTreeSet::new(),
@@ -3099,6 +3089,41 @@ pub(super) fn input_selects(
     Ok(pick.is_some_and(|branch| branch.name == outcome.name))
 }
 
+/// The input an identity no row carries is sent with to reach `outcome` of a command whose branches
+/// read stored fields of the addressed row (beyond10x/ess#554): one its own input guard admits,
+/// where it declares one, and every refusal decided by the input alone refutes. The stored halves
+/// decide nothing here, because the addressed row's existence answers before any of them is read.
+pub(super) fn unknown_input(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+) -> Result<BTreeMap<String, Node>, RefusalCause> {
+    let guards: Vec<&Predicate> = command
+        .outcomes
+        .iter()
+        .filter_map(|branch| input_guard(&branch.condition))
+        .collect();
+    let own: Vec<&Predicate> = input_guard(&outcome.condition).into_iter().collect();
+    let refusals: Vec<&Predicate> = command
+        .outcomes
+        .iter()
+        .filter(|branch| branch.name != outcome.name && super::is_input_guarded_refusal(branch))
+        .filter(|branch| stored(&branch.condition).is_none())
+        .filter_map(|branch| input_guard(&branch.condition))
+        .collect();
+    for input in
+        candidates(ir, command, &guards, Distinction::PLAIN).map_err(RefusalCause::NoWitness)?
+    {
+        let facts = flatten(ir, command, &input).map_err(RefusalCause::WitnessRejected)?;
+        if decides(&facts, &own, true)? && decides(&facts, &refusals, false)? {
+            return Ok(input);
+        }
+    }
+    Err(RefusalCause::StrategyWithoutGuard {
+        strategy: outcome.test_strategy,
+    })
+}
+
 /// The row and input a wrong-state scenario sends a command reading stored fields
 /// (beyond10x/ess#173, #192): an input the moving branch `outcome`'s own input guard admits, where
 /// it declares one, sent to a row in `state` on which no sibling branch is selected.
@@ -3222,7 +3247,7 @@ pub(super) fn external_witness(
         let plain = Arrangement {
             instance: instance.clone(),
             state: state.clone(),
-            steps: Vec::new(),
+            steps: super::Steps::default(),
             source: BTreeSet::new(),
             settled: setup.settled.clone(),
             unwritten: BTreeSet::new(),
@@ -3400,7 +3425,7 @@ fn external_setup(
         // state and fields it was left in are kept for its snapshot; below ess/26 nothing is.
         let complete = outcome.complete_refusal;
         return Setup {
-            steps: arrangement.steps,
+            steps: arrangement.steps.into(),
             bound,
             source: arrangement.source,
             unobserved: arrangement.unobserved,
@@ -3422,7 +3447,7 @@ fn external_setup(
     };
     Setup {
         related_row: BTreeMap::new(),
-        steps: arrangement.steps,
+        steps: arrangement.steps.into(),
         instance: Some(arrangement.instance),
         bound,
         source: arrangement.source,
@@ -3624,7 +3649,8 @@ fn answered_before<'c>(
 /// refusal and no accepting `when:` the precedence plan reads before it claims the input; no
 /// branch the stored row selects that the plan reads before it is selected, whatever its
 /// declaration order ([`answered_before`]), a stored guard the row leaves undecided counting as
-/// selected; and the row rests in a state its move starts from.
+/// selected; no branch the held state selects that the plan reads before it admits the row's state
+/// without the input refuting its guard; and the row rests in a state its move starts from.
 fn leaves_external(
     ir: &EssIr,
     command: &ResolvedCommand,
@@ -3683,6 +3709,20 @@ fn leaves_external(
             Truth::True => {}
         }
         let refuted = match input_guard(&branch.condition) {
+            Some(guard) => decides(&facts, &[guard], false)?,
+            None => false,
+        };
+        if !refuted {
+            return Ok(false);
+        }
+    }
+    // A branch the held state selects (`when_subject_state:`, `when_state_changes:`) answers every
+    // row resting in a state it admits before an external branch, whatever its declaration order,
+    // unless the input refutes its own guard (beyond10x/ess#464). It has no stored guard, so the
+    // loop above passed it by, and a row was arranged in its creation's state where such a branch
+    // answered first.
+    for branch in super::held_state_before(ir.format(), command, outcome, &arrangement.state) {
+        let refuted = match super::held_state_guard(branch) {
             Some(guard) => decides(&facts, &[guard], false)?,
             None => false,
         };
@@ -3802,8 +3842,9 @@ pub(super) fn observe_relied(
 /// [`refusal_input`], with every guard in `also` required to hold beside `outcome`'s own.
 ///
 /// Where no candidate serves, the search is run once more with candidates also drawn over every
-/// quantifier across the input that the row must refute, grounded on the row
-/// ([`grounded_over_input`], beyond10x/ess#516): `audience-mismatch: not (exists audience in
+/// quantifier across the input that the row must refute, or that `outcome`'s own stored guard
+/// needs to hold, grounded on the row ([`grounded_over_input`], beyond10x/ess#516,
+/// beyond10x/ess#726): `audience-mismatch: not (exists audience in
 /// input.aud: audience == {fact: client_id})` is refuted only by a list holding the row's
 /// `client_id`, which no candidate drawn from the input guards alone carries. Only then, so a
 /// witness the first search found stays the one it was.
@@ -4055,8 +4096,17 @@ fn refusal_input_from(
     };
     let mut row_guards: Vec<Predicate> = if on_row { halves.clone() } else { Vec::new() };
     row_guards.extend(windowed.iter().cloned());
+    // The retry also grounds the branch's own stored guard on the row, which must hold there:
+    // `admitted: forall c in requires: exists g in input.granted: g == c` refused by the wrong
+    // state is selected only by a `granted` holding every stored element (beyond10x/ess#726).
+    let mut retry_guards = row_guards.clone();
+    if let (true, Some(own)) = (on_row, &own_stored) {
+        if !retry_guards.contains(own) {
+            retry_guards.push(own.clone());
+        }
+    }
     let over_input = match &retried {
-        Some(_) => grounded_over_input(ir, entity, &arrangement.settled, &row_guards),
+        Some(_) => grounded_over_input(ir, entity, &arrangement.settled, &retry_guards),
         None => Vec::new(),
     };
     if let (Some(cause), true) = (&retried, over_input.is_empty()) {
@@ -4065,7 +4115,7 @@ fn refusal_input_from(
     let (mut inputs, mut cut) =
         refusal_candidates(ir, entity, arrangement, command, &row_guards, distinction)?;
     if let Some(cause) = retried {
-        let grounded = grounded(ir, entity, &arrangement.settled, &row_guards);
+        let grounded = grounded(ir, entity, &arrangement.settled, &retry_guards);
         let guards: Vec<&Predicate> = command
             .outcomes
             .iter()
@@ -4617,9 +4667,9 @@ pub(super) fn toward_moves(
 
 /// The stored-field guards of every command moving a row of `entity`, each once, in driver order.
 fn move_guards(ir: &EssIr, entity: &EntityHandle) -> Vec<Predicate> {
-    let all = ir.drivers();
+    let all = super::drivers_of(ir, entity);
     let mut read: Vec<Predicate> = Vec::new();
-    for driver in all.get(entity).map_or(&[][..], Vec::as_slice) {
+    for driver in &all {
         if driver.effect.transition().is_none() || !uses(driver.command) {
             continue;
         }
@@ -4638,9 +4688,9 @@ fn guarded_moves(
     ir: &EssIr,
     entity: &EntityHandle,
 ) -> Vec<(Predicate, BTreeSet<super::StateName>)> {
-    let all = ir.drivers();
+    let all = super::drivers_of(ir, entity);
     let mut read: Vec<(Predicate, BTreeSet<super::StateName>)> = Vec::new();
-    for driver in all.get(entity).map_or(&[][..], Vec::as_slice) {
+    for driver in &all {
         let Some(transition) = driver.effect.transition() else {
             continue;
         };
@@ -4691,23 +4741,14 @@ fn hinted(
             .outcomes
             .iter()
             .any(|outcome| std::ptr::eq(outcome, driver.outcome));
-    let anchor = if declared {
-        super::made::row_picks(ir, ANCHOR.to_owned())
-    } else {
-        None
-    };
-    let Some(anchor) = anchor else {
+    let memory = if declared { row_memory(ir) } else { None };
+    let Some(memory) = memory else {
         return hinted_anew(ir, entity, driver, hints, at);
     };
     let key = format!("{entity}|{}|{}", driver.command.name, driver.outcome.name);
     let copied = crate::witness::copied_under_test(driver.command);
-    let known = ROWS.with(|memory| {
-        let mut memory = memory.borrow_mut();
-        memory.anchor_on(&anchor);
-        memory
-            .hinted
-            .get(&key)?
-            .iter()
+    let known = memory.borrow().hinted.get(&key).and_then(|kept| {
+        kept.iter()
             .find(|(held, distinction, scope, _)| {
                 held.as_slice() == hints && *distinction == at && *scope == copied
             })
@@ -4718,15 +4759,12 @@ fn hinted(
     }
     // No borrow is held while the inputs are made: the witness search below may decide guards.
     let inputs = hinted_anew(ir, entity, driver, hints, at);
-    ROWS.with(|memory| {
-        let mut memory = memory.borrow_mut();
-        memory.anchor_on(&anchor);
-        memory
-            .hinted
-            .entry(key)
-            .or_default()
-            .push((hints.to_vec(), at, copied, inputs.clone()));
-    });
+    memory.borrow_mut().hinted.entry(key).or_default().push((
+        hints.to_vec(),
+        at,
+        copied,
+        inputs.clone(),
+    ));
     inputs
 }
 
@@ -5082,9 +5120,9 @@ pub(super) struct Counter {
 
 /// The stored counters of one entity: every field an arranging branch moves with `{increment: n}`.
 pub(super) fn counters(ir: &EssIr, entity: &EntityHandle) -> BTreeMap<String, Counter> {
-    let all = ir.drivers();
+    let all = super::drivers_of(ir, entity);
     let mut out: BTreeMap<String, Counter> = BTreeMap::new();
-    for driver in all.get(entity).map_or(&[][..], Vec::as_slice) {
+    for driver in &all {
         for set in &driver.outcome.sets {
             let counter = out.entry(set.target.clone()).or_insert_with(|| Counter {
                 amounts: Vec::new(),
@@ -5660,7 +5698,9 @@ fn score(profile: &Profile) -> (usize, usize, usize) {
 }
 
 /// The rows the creating branch can leave ([`make_creations`]), made once per model and context
-/// ([`super::made`]) where the branch is one the model declares.
+/// ([`super::made`]) where the branch is one the model declares. Of the rows held for the runs
+/// advancing them, the context holds only those of an entity the creating command can reach
+/// (`created_memo::reach`), as the key of a created row does.
 fn creations(
     ir: &EssIr,
     entity: &EntityHandle,
@@ -5697,22 +5737,67 @@ fn creations(
         return make();
     };
     let key = || {
-        format!(
-            "{entity:?}|{}|{outcome}|{:?}|{actors:?}|{hints:?}|{distinction:?}|{arranging:?}|{under:?}|{}|{:?}|{}|{}|{}",
+        let within = super::created_memo::reach(ir, creator.command);
+        super::memo_key::of(format_args!(
+            "{entity:?}|{}|{outcome}|{:?}|{actors}|{hints:?}|{distinction:?}|{}|{under:?}|{}|{:?}|{}|{}|{}",
             creator.command.name,
             creator.effect,
-            held_key(ir),
+            super::created_memo::Arranging(arranging, &within),
+            held_key_within(ir, &within),
             super::earlier_runs::captured(),
-            crate::witness::under_test_key(),
-            super::related_guard::open_key(),
+            crate::witness::under_test_read_key_within(&super::created_memo::senders(ir, creator.command)),
+            super::related_guard::open_key_within(&super::created_memo::senders(ir, creator.command)),
             super::dropped_key(),
-        )
+            actors = super::memo_key::Actors(actors),
+        ))
     };
     super::made::made(ir, key, make)
 }
 
+/// The inputs [`make_creations`] tries beside the plain witness, in order.
+fn creation_inputs(
+    ir: &EssIr,
+    entity: &EntityHandle,
+    creator: &Driver<'_>,
+    hints: &[Predicate],
+    distinction: Distinction,
+) -> Result<Vec<BTreeMap<String, Node>>, RefusalCause> {
+    // The rows whose stored collections hold several entries, where a quantifier over one
+    // compares its elements with the input (beyond10x/ess#240).
+    let mut inputs = hinted(ir, entity, creator, hints, distinction)?.unwrap_or_default();
+    inputs.extend(spread(ir, entity, creator, hints, distinction));
+    // And the rows taken toward the stored-field guards of the moves on the way, so a route
+    // through a move its own guards would refuse on the plain row finds a row to take it on.
+    let moves = move_guards(ir, entity);
+    let toward = if moves.is_empty() {
+        Vec::new()
+    } else {
+        hinted(ir, entity, creator, &moves, distinction)
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    };
+    for input in toward {
+        if !inputs.contains(&input) {
+            inputs.push(input);
+        }
+    }
+    // A stored collection a quantifier compares with the input, written from the branch's input,
+    // which no candidate above writes: the branch's own first witness holding entries there,
+    // grounded against its guards by the caller (beyond10x/ess#734).
+    if inputs.is_empty() {
+        inputs.extend(writing_collection(ir, creator, hints, distinction));
+    }
+    Ok(inputs)
+}
+
 /// The rows the creating branch can leave: its plain witness first, then one per input chosen
-/// toward the hints, then one per input chosen toward the stored-field guards of the moves.
+/// toward the hints, then one per input chosen toward the stored-field guards of the moves. Where
+/// none of those writes a stored collection a quantifier of the hints ranges over, the branch's
+/// first witness writing entries there is offered ([`writing_collection`]), and a candidate the
+/// branch's own input guards refuse is grounded against them before it is dropped
+/// ([`grounded_creation`], beyond10x/ess#734).
+#[allow(clippy::too_many_lines)] // Each candidate: the owner-aware `created`, then steered.
 fn make_creations(
     ir: &EssIr,
     entity: &EntityHandle,
@@ -5770,26 +5855,7 @@ fn make_creations(
     {
         return Ok(out);
     }
-    // And the rows whose stored collections hold several entries, where a quantifier over one
-    // compares its elements with the input (beyond10x/ess#240).
-    let mut inputs = hinted(ir, entity, creator, hints, distinction)?.unwrap_or_default();
-    inputs.extend(spread(ir, entity, creator, hints, distinction));
-    // And the rows taken toward the stored-field guards of the moves on the way, so a route
-    // through a move its own guards would refuse on the plain row finds a row to take it on.
-    let moves = move_guards(ir, entity);
-    let toward = if moves.is_empty() {
-        Vec::new()
-    } else {
-        hinted(ir, entity, creator, &moves, distinction)
-            .ok()
-            .flatten()
-            .unwrap_or_default()
-    };
-    for input in toward {
-        if !inputs.contains(&input) {
-            inputs.push(input);
-        }
-    }
+    let inputs = creation_inputs(ir, entity, creator, hints, distinction)?;
     // A candidate a guard is `Unknown` on only for an `Optional` input it left out is passed over
     // like a refuted one (beyond10x/ess#728): another candidate, one that supplies the input or
     // decides the guard `false`, may create the row. The first such cause is the refusal where no
@@ -5804,8 +5870,15 @@ fn make_creations(
             }
             Err(cause) => return Err(cause),
         };
-        if selected {
-            if let Ok(arrangement) = created(
+        // A candidate the branch's own input guards refuse is grounded against them before it is
+        // dropped (beyond10x/ess#734).
+        let input = if selected {
+            Some(input)
+        } else {
+            grounded_creation(ir, creator, &input, distinction)
+        };
+        if let Some(input) = input {
+            let made = created(
                 ir,
                 entity,
                 creator,
@@ -5813,7 +5886,24 @@ fn make_creations(
                 distinction,
                 arranging,
                 Some(&input),
-            ) {
+            );
+            let made = made.ok().or_else(|| {
+                under
+                    .is_none()
+                    .then(|| {
+                        steered_creation(
+                            ir,
+                            entity,
+                            creator,
+                            actors,
+                            distinction,
+                            arranging,
+                            &input,
+                        )
+                    })
+                    .flatten()
+            });
+            if let Some(arrangement) = made {
                 out.push(arrangement);
             }
         }
@@ -5821,7 +5911,9 @@ fn make_creations(
     if let (1, Some(cause)) = (out.len(), left_out) {
         return Err(cause);
     }
-    if under.is_none() && !super::related_guard::routes(creator.command, creator.outcome) {
+    // A creator guarded by a related row copies from it too: the row is arranged first and the
+    // related-row search decides the guards on it ([`copied_creations`]).
+    if under.is_none() {
         out.extend(copied_creations(
             ir,
             entity,
@@ -5833,6 +5925,176 @@ fn make_creations(
         ));
     }
     Ok(out)
+}
+
+/// The row a creating branch guarded by a related row leaves for `input`, chosen toward the hints,
+/// where [`created`] could not send it: the related row searched toward the values `input` holds
+/// ([`super::related_guard::drive_toward`]), as the existence family's creation is steered.
+///
+/// [`created`] arranges a related row of its own and sends `input` against it, so a guard comparing
+/// that row with two or more input fields (`any: [kind != input.kind, scope != input.scope]`) takes
+/// the send wherever the row's creator cannot be steered to every compared value at once, and every
+/// row chosen toward the hints was dropped: only the plain row stayed, and a stored-field branch it
+/// does not select was refused (ESS-SYNTH-003). `None` where the entity has an owner, the branch
+/// reads no related row through its input, or the steered search fails too.
+fn steered_creation(
+    ir: &EssIr,
+    entity: &EntityHandle,
+    creator: &Driver<'_>,
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+    distinction: Distinction,
+    arranging: &[&EntityHandle],
+    input: &BTreeMap<String, Node>,
+) -> Option<Arrangement> {
+    if ir.owner_of(entity).is_some()
+        || !super::related_guard::routes(creator.command, creator.outcome)
+    {
+        return None;
+    }
+    let chain: Vec<&EntityHandle> = arranging.iter().copied().chain([entity]).collect();
+    super::created_by(ir, entity, creator, distinction, None, |bound, steps| {
+        super::related_guard::drive_toward(
+            ir,
+            creator,
+            actors,
+            distinction,
+            (bound, steps),
+            input,
+            &chain,
+        )
+    })
+    .ok()
+}
+
+/// The first witness of `creator`'s own input guards that writes entries into a stored collection
+/// a quantifier of `hints` ranges over, where the branch's `sets:` fills that collection from an
+/// input field (beyond10x/ess#734). A guard comparing the collection's elements with the input
+/// steers nothing through [`hinted`], since its input side is the later command's; this is the
+/// row it needs entries on. `None` where no quantifier ranges over such a collection.
+fn writing_collection(
+    ir: &EssIr,
+    creator: &Driver<'_>,
+    hints: &[Predicate],
+    distinction: Distinction,
+) -> Option<BTreeMap<String, Node>> {
+    let mapping = mapped(creator.outcome);
+    let mut found = Vec::new();
+    for hint in hints {
+        leaves(hint, &mut found);
+    }
+    let written: BTreeSet<&str> = found
+        .iter()
+        .filter_map(|leaf| match leaf {
+            Predicate::Forall(quantified) | Predicate::Exists(quantified) => {
+                let over = quantified.over.fact()?;
+                mapping.get(over.namespace()).copied()
+            }
+            _ => None,
+        })
+        .collect();
+    if written.is_empty() {
+        return None;
+    }
+    let guards: Vec<&Predicate> = creator
+        .command
+        .outcomes
+        .iter()
+        .filter_map(|branch| input_guard(&branch.condition))
+        .collect();
+    candidates(ir, creator.command, &guards, distinction)
+        .ok()?
+        .into_iter()
+        .find(|input| {
+            written.iter().any(|field| match input.get(*field) {
+                Some(Node::Seq(items)) => !items.is_empty(),
+                Some(Node::Map(entries)) => !entries.is_empty(),
+                _ => false,
+            })
+        })
+}
+
+/// A candidate `input` of the creating branch that its own input guards refuse, grounded against
+/// those guards (beyond10x/ess#734): the inputs the branch's `sets:` writes into the row keep the
+/// values the candidate holds, and the others are searched for with every comparison those guards
+/// make with a kept value grounded on it, as a stored-field guard is grounded on the row
+/// ([`ground_leaf`]). A creation checking a stored `parties` against the roles of its `semantics`
+/// input keeps `parties: [x]` and is sent a `semantics` whose roles hold `x`. The first such input
+/// the branch selects, or `None`.
+fn grounded_creation(
+    ir: &EssIr,
+    creator: &Driver<'_>,
+    input: &BTreeMap<String, Node>,
+    distinction: Distinction,
+) -> Option<BTreeMap<String, Node>> {
+    let written: BTreeSet<&str> = mapped(creator.outcome)
+        .into_values()
+        .map(|field| field.split('.').next().unwrap_or(field))
+        .collect();
+    let settled: BTreeMap<String, super::Determined> = creator
+        .command
+        .input
+        .iter()
+        .filter(|field| written.contains(field.name.as_str()))
+        .filter_map(|field| {
+            let value = input.get(&field.name)?.clone();
+            Some((
+                field.name.clone(),
+                super::Determined {
+                    value: ScenarioValue::literal(value),
+                    type_ref: field.type_ref.clone(),
+                },
+            ))
+        })
+        .collect();
+    if settled.is_empty() {
+        return None;
+    }
+    // Every input the candidate does not keep is read as `input.<path>`, as a stored-field guard
+    // reads it, and every kept one as the value held.
+    let free = |path: &FactPath| {
+        let root = path.namespace();
+        if settled.contains_key(root)
+            || !creator.command.input.iter().any(|field| field.name == root)
+        {
+            return path.clone();
+        }
+        let mut segments = vec![ess_domain::command::subject_fact::INPUT_NAMESPACE.to_owned()];
+        segments.extend(path.segments().iter().cloned());
+        FactPath::from_segments(segments)
+    };
+    let guards: Vec<&Predicate> = creator
+        .command
+        .outcomes
+        .iter()
+        .filter_map(|branch| input_guard(&branch.condition))
+        .collect();
+    let mut grounded = Vec::new();
+    for guard in &guards {
+        let mut found = Vec::new();
+        leaves(&map_paths(guard, &free), &mut found);
+        for leaf in &found {
+            ground_leaf(&settled, &[], Some(&[]), leaf, &mut grounded);
+        }
+    }
+    if grounded.is_empty() {
+        return None;
+    }
+    let mut all = guards.clone();
+    all.extend(grounded.iter());
+    candidates(ir, creator.command, &all, distinction)
+        .ok()?
+        .into_iter()
+        .map(|mut candidate| {
+            for name in settled.keys() {
+                if let Some(value) = input.get(name) {
+                    candidate.insert(name.clone(), value.clone());
+                }
+            }
+            candidate
+        })
+        .find(|candidate| {
+            input_selects(ir, creator.command, creator.outcome, candidate).unwrap_or(false)
+        })
 }
 
 /// The copies one creating branch's `sets:` makes through one input naming a related row: the
@@ -5920,6 +6182,7 @@ fn copied_creations(
         .flat_map(Predicate::fact_paths)
         .map(|path| path.namespace().to_owned())
         .collect();
+    let guarded = super::related_guard::routes(creator.command, creator.outcome);
     let mut out = Vec::new();
     for (via, (related, copies)) in copies_by_input(creator.outcome) {
         if !copies.iter().any(|(target, _)| read.contains(*target))
@@ -5964,13 +6227,30 @@ fn copied_creations(
                 distinction,
                 owner.as_ref(),
                 |bound, _| {
-                    let input = super::reach(ir, creator.command, creator.outcome, distinction)?;
                     let mut bound = bound.clone();
                     bound.insert(via.to_owned(), row.instance.clone());
-                    let mut invocation = invoke_with(ir, creator, None, actors, &bound, &input);
+                    // A creator guarded by the row it copies from is sent only with an input on
+                    // which that row, as arranged, selects the creating branch.
+                    let mut invocation = if guarded {
+                        let _held = holding(ir, related, &row);
+                        super::related_guard::drive(
+                            ir,
+                            creator,
+                            None,
+                            actors,
+                            distinction,
+                            (&bound, &[]),
+                            None,
+                            &chain,
+                        )?
+                    } else {
+                        let input =
+                            super::reach(ir, creator.command, creator.outcome, distinction)?;
+                        invoke_with(ir, creator, None, actors, &bound, &input)
+                    };
                     let mut steps = row.steps.clone();
                     steps.append(&mut invocation.steps);
-                    invocation.steps = steps;
+                    invocation.steps = steps.into();
                     invocation.source.extend(row.source.iter().cloned());
                     Ok::<_, RefusalCause>(invocation)
                 },
@@ -6060,6 +6340,41 @@ fn advanced(
     next
 }
 
+/// [`advanced`] for a branch that also reads a related row: the row is arranged and the input
+/// pointed at it by [`super::related_guard::drive`]; `None` where no related row serves.
+fn related_advanced(
+    ir: &EssIr,
+    (entity, driver): (&EntityHandle, &Driver<'_>),
+    arrangement: &Arrangement,
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+    input: &BTreeMap<String, Node>,
+    before: Vec<ScenarioStep>,
+    follow: &Follow,
+) -> Option<Arrangement> {
+    let invoked = super::related_guard::drive(
+        ir,
+        driver,
+        Some(&arrangement.instance),
+        actors,
+        Distinction::PLAIN,
+        (&BTreeMap::new(), &[]),
+        Some(input),
+        &[entity],
+    )
+    .ok()?;
+    let mut next = arrangement.clone();
+    next.steps.extend(before);
+    next.steps.extend(invoked.steps);
+    next.steps.push(ScenarioStep::ExpectNoError);
+    next.source.extend(invoked.source);
+    next.absorb(driver.outcome, invoked.settled);
+    follow.raise(ir, driver, &arrangement.settled, &mut next.settled);
+    if let Some(transition) = driver.effect.transition() {
+        next.state = transition.to.clone();
+    }
+    Some(next)
+}
+
 /// The rows a branch of a command that itself reads stored fields can leave from `arrangement`:
 /// one per input the row selects it for, the facts it reads observed first as far as a view
 /// publishes them, and the rest carried on the row as unobserved, for the scenario's note to name
@@ -6096,16 +6411,34 @@ fn selected_successors(
         .flatten()
         .is_some_and(|name| name == driver.outcome.name)
         {
-            let mut next = advanced(
-                ir,
-                driver,
-                arrangement,
-                actors,
-                &input,
-                observation.steps.clone(),
-                true,
-                follow,
-            );
+            // A branch that also reads a related row is sent with that row arranged first and the
+            // input pointed at it (beyond10x/ess#554): `sealed` beside `not-approved: when_related:
+            // approved == false` needs an approved review, which a bare send names none of.
+            let next = if super::related_guard::uses(driver.command) {
+                related_advanced(
+                    ir,
+                    (entity, driver),
+                    arrangement,
+                    actors,
+                    &input,
+                    observation.steps.clone(),
+                    follow,
+                )
+            } else {
+                Some(advanced(
+                    ir,
+                    driver,
+                    arrangement,
+                    actors,
+                    &input,
+                    observation.steps.clone(),
+                    true,
+                    follow,
+                ))
+            };
+            let Some(mut next) = next else {
+                continue;
+            };
             next.unobserved
                 .extend(observation.unobserved.iter().cloned());
             out.push(next);
@@ -6135,7 +6468,7 @@ type Picks = Vec<(BTreeMap<String, Node>, Pick)>;
 
 /// A hash of an input a command is sent. Inputs of one hash are told apart by comparing them, so
 /// two equal inputs hashing apart cost a second decision, never a wrong one.
-fn input_key(input: &BTreeMap<String, Node>) -> u64 {
+pub(super) fn input_key(input: &BTreeMap<String, Node>) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::hash::DefaultHasher::new();
     for (name, value) in input {
@@ -6190,10 +6523,10 @@ fn row_picks(
     if !declared || !super::made::remembers(ir) {
         return None;
     }
-    let key = format!(
+    let key = super::memo_key::of(format_args!(
         "{}|{entity:?}|{:?}|{:?}|{:?}",
         command.name, arrangement.state, arrangement.settled, arrangement.unwritten
-    );
+    ));
     super::made::row_picks(ir, key)
 }
 
@@ -6422,8 +6755,8 @@ pub(super) fn search_under<T>(
     under: Under<'_>,
     mut goal: impl FnMut(&Arrangement) -> Result<Option<T>, RefusalCause>,
 ) -> Result<(Arrangement, T), RefusalCause> {
-    let all = ir.drivers();
-    let drivers = all.get(entity).map_or(&[][..], Vec::as_slice);
+    let all = super::drivers_of(ir, entity);
+    let drivers = all.as_slice();
     let mut first: Option<RefusalCause> = None;
     let mut tried: Vec<(OutcomeRef, RefusalCause)> = Vec::new();
     for creator in drivers
@@ -6529,8 +6862,26 @@ fn search_from<T>(
 
 thread_local! {
     /// The rows a search on this thread is advancing, innermost last ([`holding`]).
-    static HELD: std::cell::RefCell<Vec<(*const EssIr, EntityHandle, Arrangement)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+    static HELD: std::cell::RefCell<Vec<Held>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// One row held for the runs advancing it ([`holding`]), and the digest of its rendering in a
+/// memory's key, written the first time a key names it ([`held_key`]).
+struct Held {
+    model: *const EssIr,
+    entity: EntityHandle,
+    row: Arrangement,
+    digest: std::cell::OnceCell<super::memo_key::Key>,
+}
+
+impl Held {
+    /// `entity=row` as a key wrote it whole before, digested once ([`super::memo_key`]).
+    fn digest(&self) -> super::memo_key::Key {
+        *self.digest.get_or_init(|| {
+            let Self { entity, row, .. } = self;
+            super::memo_key::of(format_args!("{entity:?}={row:?}"))
+        })
+    }
 }
 
 /// One row held for the arranging runs advancing it, until dropped ([`holding`]).
@@ -6553,8 +6904,12 @@ impl Drop for Holding {
 /// on it ([`held`], [`held_owner`]) instead of stopping at the cycle.
 pub(super) fn holding(ir: &EssIr, entity: &EntityHandle, row: &Arrangement) -> Holding {
     HELD.with(|held| {
-        held.borrow_mut()
-            .push((std::ptr::from_ref(ir), entity.clone(), row.clone()));
+        held.borrow_mut().push(Held {
+            model: std::ptr::from_ref(ir),
+            entity: entity.clone(),
+            row: row.clone(),
+            digest: std::cell::OnceCell::new(),
+        });
     });
     Holding
 }
@@ -6565,16 +6920,75 @@ pub(super) fn holding_any() -> bool {
 }
 
 /// The rows of `ir` held on this thread ([`holding`]), as the key of what a search under them
-/// made ([`super::made`]).
+/// made ([`super::made`]): the digest of each ([`Held::digest`]), in order.
 pub(super) fn held_key(ir: &EssIr) -> String {
     HELD.with(|held| {
         held.borrow()
             .iter()
-            .filter(|(model, _, _)| std::ptr::eq(*model, ir))
-            .map(|(_, entity, row)| format!("{entity:?}={row:?}"))
+            .filter(|held| std::ptr::eq(held.model, ir))
+            .map(|held| held.digest().to_string())
             .collect::<Vec<_>>()
             .join(";")
     })
+}
+
+/// The rows of `ir` held on this thread ([`holding`]) of an entity in `within`, as [`held_key`]
+/// writes them: the key of what a search reaching no other entity made.
+pub(super) fn held_key_within(ir: &EssIr, within: &BTreeSet<QualifiedName>) -> String {
+    HELD.with(|held| {
+        held.borrow()
+            .iter()
+            .filter(|held| std::ptr::eq(held.model, ir) && within.contains(held.entity.name()))
+            .map(|held| held.digest().to_string())
+            .collect::<Vec<_>>()
+            .join(";")
+    })
+}
+
+/// The rows of `ir` held on this thread ([`holding`]) of an entity that owns another (`owns`), as
+/// [`held_key`] writes them: the held rows a search reads through the owner of a row it arranges.
+/// [`held_owner`] answers only such a row, and [`held`] is asked through the link a row is filed
+/// under its owner by (beyond10x/ess#553); [`held_unowning`] counts the times it was asked for any
+/// other.
+pub(super) fn held_owners_key(ir: &EssIr) -> String {
+    let owning = owning(ir);
+    HELD.with(|held| {
+        held.borrow()
+            .iter()
+            .filter(|held| std::ptr::eq(held.model, ir) && owning.contains(held.entity.name()))
+            .map(|held| held.digest().to_string())
+            .collect::<Vec<_>>()
+            .join(";")
+    })
+}
+
+/// The entities of `ir` that own another (`owns`). Kept per model.
+fn owning(ir: &EssIr) -> std::rc::Rc<BTreeSet<QualifiedName>> {
+    let make = || {
+        ir.entities()
+            .keys()
+            .flat_map(|name| ir.relations_carried_by(name).into_values())
+            .filter(|carried| carried.relation.kind == ess_domain::entity::RelationKind::Owns)
+            .map(|carried| carried.source.clone())
+            .collect::<BTreeSet<QualifiedName>>()
+    };
+    super::made::kept(ir, "owning entities", make).unwrap_or_else(|| std::rc::Rc::new(make()))
+}
+
+thread_local! {
+    /// How many times [`held`] was asked on this thread for a row of an entity that owns none.
+    static HELD_UNOWNING: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times [`held`] was asked on this thread for a row of an entity that owns none, held
+/// or not: a read [`held_owners_key`] does not name.
+pub(super) fn held_unowning() -> u64 {
+    HELD_UNOWNING.with(std::cell::Cell::get)
+}
+
+/// Adds `more` to the count of [`HELD_UNOWNING`] on this thread.
+pub(super) fn add_held_unowning(more: u64) {
+    HELD_UNOWNING.with(|count| count.set(count.get() + more));
 }
 
 /// The held row of `entity` named `instance` ([`holding`]), as the steps so far leave it.
@@ -6583,14 +6997,44 @@ pub(super) fn held(
     entity: &EntityHandle,
     instance: &super::InstanceName,
 ) -> Option<Arrangement> {
+    if !owning(ir).contains(entity.name()) {
+        HELD_UNOWNING.with(|count| count.set(count.get() + 1));
+    }
     HELD.with(|held| {
         held.borrow()
             .iter()
             .rev()
-            .find(|(model, of, row)| {
-                std::ptr::eq(*model, ir) && of == entity && row.instance == *instance
+            .find(|held| {
+                std::ptr::eq(held.model, ir)
+                    && held.entity == *entity
+                    && held.row.instance == *instance
             })
-            .map(|(_, _, row)| row.clone())
+            .map(|held| held.row.clone())
+    })
+}
+
+/// The innermost held row ([`holding`]) of `entity` created under the literal identity `value`
+/// ([`super::related_guard::created_identity`]); `None` where none is, or the identity was minted.
+pub(super) fn held_identified(
+    ir: &EssIr,
+    entity: &EntityHandle,
+    value: &Node,
+) -> Option<Arrangement> {
+    HELD.with(|held| {
+        held.borrow()
+            .iter()
+            .rev()
+            .find(|held| {
+                std::ptr::eq(held.model, ir)
+                    && held.entity == *entity
+                    && super::related_guard::created_identity(
+                        ir,
+                        &held.row.steps,
+                        &held.row.instance,
+                    )
+                    .is_some_and(|identity| identity == *value)
+            })
+            .map(|held| held.row.clone())
     })
 }
 
@@ -6601,8 +7045,8 @@ pub(super) fn held_owner(ir: &EssIr, entity: &EntityHandle) -> Option<Arrangemen
         held.borrow()
             .iter()
             .rev()
-            .find(|(model, of, _)| std::ptr::eq(*model, ir) && *of == owner)
-            .map(|(_, _, row)| row.clone())
+            .find(|held| std::ptr::eq(held.model, ir) && held.entity == owner)
+            .map(|held| held.row.clone())
     })
 }
 
@@ -6628,14 +7072,13 @@ fn search_rows<T>(
         .then(|| reached_key(ir, entity, drivers, actors, hints, field, arranging, &level))
         .flatten();
     let mut reached = key
-        .as_deref()
         .and_then(|key| super::made::reached(ir, key))
         .unwrap_or_default();
     let mut start = Some(level);
     let mut first: Option<RefusalCause> = None;
     for depth in 0.. {
-        if let Some((_, cuts)) = reached.depths.get(depth) {
-            super::related_guard::add_cuts(*cuts);
+        if let Some(kept) = reached.depths.get(depth) {
+            super::related_guard::add_cuts(kept.1);
         } else {
             let before = super::related_guard::cuts();
             let Reached { depths, nested, .. } = &mut reached;
@@ -6662,9 +7105,9 @@ fn search_rows<T>(
                 &mut reached,
             );
             let cuts = super::related_guard::cuts().saturating_sub(before);
-            reached.depths.push((met, cuts));
+            reached.depths.push(std::rc::Rc::new((met, cuts)));
             if let Some(key) = &key {
-                super::made::reach(ir, key.clone(), reached.clone());
+                super::made::reach(ir, *key, reached.clone());
             }
         }
         let (fresh, scores) = match &reached.depths[depth].0 {
@@ -6729,8 +7172,9 @@ fn search_rows<T>(
 #[derive(Clone, Default)]
 pub(super) struct Reached {
     /// Each depth, and how many searches for a row beside were cut while it was made
-    /// ([`super::related_guard::cuts`]), counted as cut again when it is read back.
-    depths: Vec<(Depth, usize)>,
+    /// ([`super::related_guard::cuts`]), counted as cut again when it is read back. Shared, so the
+    /// copy kept after each depth ([`super::made::reach`]) copies no row.
+    depths: Vec<std::rc::Rc<(Depth, usize)>>,
     /// The profiles of every row met so far: a row met again is no new node.
     seen: BTreeSet<Profile>,
     /// Whether a row met so far lies past the followed counter bound.
@@ -6855,7 +7299,7 @@ fn reached_key(
     field: &str,
     arranging: &[&EntityHandle],
     level: &[Arrangement],
-) -> Option<String> {
+) -> Option<super::memo_key::Key> {
     let mut named = Vec::with_capacity(drivers.len());
     for driver in drivers {
         let declared = ir
@@ -6873,14 +7317,15 @@ fn reached_key(
             driver.command.name, driver.effect
         ));
     }
-    Some(format!(
-        "{entity:?}|{named:?}|{actors:?}|{hints:?}|{field}|{arranging:?}|{level:?}|{}|{:?}|{}|{}|{}",
+    Some(super::memo_key::of(format_args!(
+        "{entity:?}|{named:?}|{actors}|{hints:?}|{field}|{arranging:?}|{level:?}|{}|{:?}|{}|{}|{}",
         held_key(ir),
         super::earlier_runs::captured(),
-        crate::witness::under_test_key(),
+        crate::witness::under_test_read_key(),
         super::related_guard::open_key(),
         super::dropped_key(),
-    ))
+        actors = super::memo_key::Actors(actors),
+    )))
 }
 
 /// Delete the actual row a create-or-refuse segment already stored. No creation or deletion is
@@ -6892,8 +7337,8 @@ pub(super) fn delete_existing(
     mut arrangement: Arrangement,
     actors: &BTreeMap<QualifiedName, ActorRef>,
 ) -> Result<Option<Arrangement>, RefusalCause> {
-    let all = ir.drivers();
-    let drivers = all.get(entity).map_or(&[][..], Vec::as_slice);
+    let all = super::drivers_of(ir, entity);
+    let drivers = all.as_slice();
     let deleting: Vec<_> = drivers
         .iter()
         .filter(|driver| *driver.effect == ResolvedEffect::Deletes)
@@ -7019,8 +7464,8 @@ fn unarrangeable(
     entity: &EntityHandle,
     fields: &BTreeSet<String>,
 ) -> Option<RefusalCause> {
-    let all = ir.drivers();
-    let drivers = all.get(entity).map_or(&[][..], Vec::as_slice);
+    let all = super::drivers_of(ir, entity);
+    let drivers = all.as_slice();
     for field in fields {
         let written = drivers.iter().any(|driver| {
             driver.outcome.sets.iter().any(|set| {
@@ -7070,10 +7515,8 @@ pub(super) fn now_uncarried(
     creating: bool,
 ) -> Option<RefusalCause> {
     let declared = ir.entity(entity);
-    let all = ir.drivers();
+    let all = super::drivers_of(ir, entity);
     let drivers: Vec<&Driver<'_>> = all
-        .get(entity)
-        .map_or(&[][..], Vec::as_slice)
         .iter()
         .filter(|driver| !creating || matches!(driver.effect, ResolvedEffect::Creates))
         .collect();
@@ -7438,28 +7881,31 @@ fn refused_writes_apart(
         if held.is_none() || ess_compiler::ir::read_input(&input, field) != held.as_ref() {
             continue;
         }
-        for nth in 1..=super::FRESH_WITNESSES {
-            let Some(moved) = candidates(ir, command, &[], Distinction::further(nth))
+        // The fewest leaves of an exampled input move (`fewest_moved`).
+        'witnesses: for nth in 1..=super::FRESH_WITNESSES {
+            let Some(further) = candidates(ir, command, &[], Distinction::further(nth))
                 .ok()
                 .and_then(|inputs| inputs.into_iter().next())
                 .and_then(|further| ess_compiler::ir::read_input(&further, field).cloned())
             else {
                 continue;
             };
-            if Some(&moved) == held.as_ref() {
-                continue;
-            }
-            let mut next = input.clone();
-            if !super::set_at(&mut next, field, Some(moved)) {
-                continue;
-            }
-            let still = selects(ir, command, entity, arrangement, &next, order)
-                .ok()
-                .flatten()
-                .is_some_and(|branch| branch.name == outcome.name);
-            if super::admitted(ir, command, &next) && still {
-                input = next;
-                break;
+            for moved in super::fewest_moved(ir, command, &input, field, &further) {
+                if Some(&moved) == held.as_ref() {
+                    continue;
+                }
+                let mut next = input.clone();
+                if !super::set_at(&mut next, field, Some(moved)) {
+                    continue;
+                }
+                let still = selects(ir, command, entity, arrangement, &next, order)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|branch| branch.name == outcome.name);
+                if super::admitted(ir, command, &next) && still {
+                    input = next;
+                    break 'witnesses;
+                }
             }
         }
     }
@@ -7581,7 +8027,7 @@ pub(super) fn prepare(
     };
     Ok((
         Setup {
-            steps: arrangement.steps,
+            steps: arrangement.steps.into(),
             instance: Some(arrangement.instance),
             bound,
             source: arrangement.source,
@@ -7609,6 +8055,12 @@ pub(super) fn step(
     actors: &BTreeMap<QualifiedName, ActorRef>,
 ) -> Option<Arrangement> {
     let inputs = inputs_for(ir, driver.command, entity, arrangement).ok()?;
+    // A command that refuses a missing related row its input names (`when_related: {via:
+    // input.by, exists: false}`) answers that refusal, at step 4, for the plain witness, which
+    // names no row: the row is arranged first and the input pointed at it, as the search does
+    // ([`selected_successors`]). `Claim` driving an item to `Claimed` for `Withdraw`'s held-state
+    // refusal was sent a claimer nobody registered.
+    let related = refuses_missing_related(driver.command);
     inputs.into_iter().find_map(|input| {
         selects(
             ir,
@@ -7620,20 +8072,45 @@ pub(super) fn step(
         )
         .ok()
         .flatten()
-        .filter(|branch| branch.name == driver.outcome.name)
-        .map(|_| {
-            advanced(
+        .filter(|branch| branch.name == driver.outcome.name)?;
+        if related {
+            return related_advanced(
                 ir,
-                driver,
+                (entity, driver),
                 arrangement,
                 actors,
                 &input,
                 Vec::new(),
-                false,
                 &Follow::default(),
+            );
+        }
+        Some(advanced(
+            ir,
+            driver,
+            arrangement,
+            actors,
+            &input,
+            Vec::new(),
+            false,
+            &Follow::default(),
+        ))
+    })
+}
+
+/// Whether `command` refuses a missing row an input names (`when_related: {via: input.<field>,
+/// exists: false}`).
+fn refuses_missing_related(command: &ResolvedCommand) -> bool {
+    super::related_guard::uses(command)
+        && command.outcomes.iter().any(|outcome| {
+            matches!(
+                &outcome.condition,
+                ResolvedCondition::Related {
+                    via: ess_compiler::ir::ResolvedRelatedVia::Input { .. },
+                    test: ess_compiler::ir::ResolvedRelatedTest::Absent,
+                    ..
+                }
             )
         })
-    })
 }
 
 /// A row resting in `target`, reached through branches every row on the way selects.
@@ -7647,8 +8124,8 @@ pub(super) fn reach_state(
     actors: &BTreeMap<QualifiedName, ActorRef>,
     distinction: Distinction,
 ) -> Result<Arrangement, RefusalCause> {
-    let all = ir.drivers();
-    let drivers = all.get(entity).map_or(&[][..], Vec::as_slice);
+    let all = super::drivers_of(ir, entity);
+    let drivers = all.as_slice();
     let mut hints = Vec::new();
     for driver in drivers.iter().filter(|driver| uses(driver.command)) {
         for hint in self::hints(driver.command) {
@@ -8021,13 +8498,15 @@ pub(super) fn absent(
                 "the command has no witness input",
             )
         })?;
-    let identity = input.get(&field.name).cloned().ok_or_else(|| {
-        missing(
-            &subject.entity,
-            &field.name,
-            "the witness names no identity",
-        )
-    })?;
+    let identity = ess_compiler::ir::read_input(&input, &field.name)
+        .cloned()
+        .ok_or_else(|| {
+            missing(
+                &subject.entity,
+                &field.name,
+                "the witness names no identity",
+            )
+        })?;
     let view = observer(ir, &subject.entity, &BTreeSet::new(), Reading::Immediate);
     let command_ref = CommandRef::new(command.name.clone());
     let mut steps = vec![ScenarioStep::ExecuteCommand {
@@ -8108,7 +8587,7 @@ fn unknown_identity_refusal(
     let branch = OutcomeRef::new(command_ref.clone(), outcome.name.clone());
     let forbidden = not_emitted(ir, &[]);
     for mut input in inputs {
-        input.insert(field.name.clone(), identity.clone());
+        super::set_at(&mut input, &field.name, Some(identity.clone()));
         let answers = flatten(ir, command, &input).is_ok_and(|facts| {
             decides(&facts, &[own], true).unwrap_or(false)
                 && decides(&facts, &earlier, false).unwrap_or(false)
@@ -8421,7 +8900,7 @@ fn claimed_row(
     models.mark(super::caller::InvocationPhase::Act, &mut act);
     steps.extend(act);
     Ok(Claimed {
-        steps,
+        steps: steps.into(),
         source,
         refused: Vec::new(),
         unobserved,
@@ -8522,7 +9001,7 @@ fn around_row(
     let arrangement = Arrangement {
         instance: instance.clone(),
         state: state.clone(),
-        steps: Vec::new(),
+        steps: super::Steps::default(),
         source: BTreeSet::new(),
         settled: left,
         unwritten: BTreeSet::new(),
@@ -9070,6 +9549,39 @@ fn isolating(
 /// The most further rows the default of one command is witnessed against.
 const MAX_BOUNDARIES: usize = 8;
 
+/// `input` as a further row of [`boundaries`] sends it, where `command` also reads a related row
+/// through its input: with every such reference left out, so no row is read and no `when_related`
+/// branch is selected, as the interpreter reads an absent Optional reference. A further row arranges
+/// no related row, and a reference it sent would name none, so the branch over a missing row
+/// answered instead of the one the boundary expects. `None` where a reference is required; `input`
+/// unchanged for a command reading no related row, or one through a stored field.
+fn no_related_row(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    mut input: BTreeMap<String, Node>,
+) -> Option<BTreeMap<String, Node>> {
+    let rows = super::related_guard::rows(command);
+    if !super::related_guard::uses(command)
+        || rows
+            .iter()
+            .any(|(via, _)| !matches!(via, ess_compiler::ir::ResolvedRelatedVia::Input { .. }))
+    {
+        return Some(input);
+    }
+    if !super::related_guard::optional(command) {
+        return None;
+    }
+    for (via, _) in rows {
+        let field = via.field();
+        let left_out = super::optional_prefixes(ir, command, field)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| field.to_owned());
+        super::set_at(&mut input, &left_out, None);
+    }
+    Some(input)
+}
+
 /// Further rows the default branch is witnessed against, one per conjunct of a guarded sibling.
 ///
 /// One row refuting a conjunctive guard shows only that *some* conjunct is read: `Express` at
@@ -9178,19 +9690,32 @@ pub(super) fn boundaries(
                 {
                     return Ok(None);
                 }
-                if limit {
-                    return answer_at(ir, command, entity, node);
-                }
-                return Ok(
+                let found = if limit {
+                    answer_at(ir, command, entity, node)?
+                } else {
                     reach_at(ir, command, outcome, entity, node)?.map(|input| (input, outcome))
-                );
+                };
+                let Some((input, answering)) = found else {
+                    return Ok(None);
+                };
+                let Some(sent) = no_related_row(ir, command, input) else {
+                    return Ok(None);
+                };
+                let still = selects(ir, command, entity, node, &sent, Order::Unique)?;
+                return Ok(still
+                    .is_some_and(|branch| branch.name == answering.name)
+                    .then_some((sent, answering)));
             }
             let mut unsure = undecided.get();
+            let inputs = linked_inputs(ir, command, entity, node)?
+                .into_iter()
+                .filter_map(|input| no_related_row(ir, command, input))
+                .collect();
             let found = goal_input(
                 ir,
                 (command, outcome),
                 (entity, node),
-                (linked_inputs(ir, command, entity, node)?, &|_| Ok(true)),
+                (inputs, &|_| Ok(true)),
                 (&refuted, &held),
                 &mut unsure,
             );
@@ -10385,7 +10910,7 @@ pub(super) fn prepare_seeded(
     Ok(Ok((
         Setup {
             related_row: BTreeMap::new(),
-            steps: arrangement.steps,
+            steps: arrangement.steps.into(),
             instance: Some(arrangement.instance),
             bound,
             source: arrangement.source,
@@ -10537,7 +11062,8 @@ fn seed_arrangement(
             identity: seed.identity.clone(),
             fields: seed.fields.clone(),
             state: seed.state.clone(),
-        }],
+        }]
+        .into(),
         source,
         settled: declared
             .fields

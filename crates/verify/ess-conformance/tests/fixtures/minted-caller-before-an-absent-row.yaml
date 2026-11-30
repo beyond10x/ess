@@ -1,0 +1,151 @@
+format: ess/37
+system: demo
+version: v1
+domain: demo.gate
+types:
+  - {name: demo.gate.ScopeId, kind: newtype, of: Uuid}
+  - {name: demo.gate.BoxId, kind: newtype, of: Uuid}
+  - {name: demo.gate.DoorId, kind: newtype, of: Uuid}
+entities:
+  - name: demo.gate.Scope
+    identity: {name: scope_id, type: demo.gate.ScopeId}
+    fields:
+      - {name: name, type: String}
+    lifecycle:
+      initial: Open
+      states: [Open, Closed]
+      terminal: [Closed]
+      transitions:
+        - {name: close, from: [Open], to: Closed}
+  - name: demo.gate.Box
+    identity: {name: box_id, type: demo.gate.BoxId}
+    fields:
+      - {name: scope_id, type: demo.gate.ScopeId}
+    relations:
+      - {name: scope, kind: references, target: demo.gate.Scope, cardinality: one, via: scope_id}
+    lifecycle:
+      initial: Ready
+      states: [Ready]
+      terminal: [Ready]
+      transitions: []
+  - name: demo.gate.Door
+    identity: {name: door_id, type: demo.gate.DoorId}
+    fields:
+      - {name: scope_id, type: demo.gate.ScopeId}
+      - {name: box_id, type: Optional<demo.gate.BoxId>}
+    relations:
+      - {name: scope, kind: references, target: demo.gate.Scope, cardinality: one, via: scope_id}
+      - {name: box, kind: references, target: demo.gate.Box, cardinality: one, via: box_id}
+    lifecycle:
+      initial: Active
+      states: [Active]
+      terminal: [Active]
+      transitions: []
+errors:
+  - {name: demo.gate.NoSuchScope, summary: No such scope., fields: []}
+  - {name: demo.gate.NoSuchBox, summary: No such box., fields: []}
+  - {name: demo.gate.ScopeClosed, summary: The scope is closed., fields: []}
+events:
+  - name: demo.gate.ScopeOpened
+    fields:
+      - {name: scope_id, type: demo.gate.ScopeId}
+  - name: demo.gate.ScopeClosedEvent
+    fields:
+      - {name: scope_id, type: demo.gate.ScopeId}
+  - name: demo.gate.BoxMade
+    fields:
+      - {name: box_id, type: demo.gate.BoxId}
+  - name: demo.gate.DoorAdded
+    fields:
+      - {name: door_id, type: demo.gate.DoorId}
+actors:
+  - name: demo.gate.Operator
+    may: [demo.gate.OpenScope, demo.gate.CloseScope]
+  - name: demo.gate.Member
+    attributes:
+      - {name: scope_id, type: demo.gate.ScopeId}
+    may: [demo.gate.MakeBox, demo.gate.AddDoor]
+commands:
+  - name: demo.gate.OpenScope
+    input:
+      - {name: name, type: String}
+    outcomes:
+      - name: opened
+        creates: demo.gate.Scope
+        instance: scope_id
+        sets:
+          name: input.name
+        emits: [demo.gate.ScopeOpened]
+        payload:
+          demo.gate.ScopeOpened: {scope_id: {generated: true}}
+  - name: demo.gate.CloseScope
+    input:
+      - {name: scope_id, type: demo.gate.ScopeId}
+    outcomes:
+      - name: no-such-scope
+        unknown_instance: true
+        error: demo.gate.NoSuchScope
+      - name: closed
+        moves: demo.gate.Scope.close
+        instance: scope_id
+        emits: [demo.gate.ScopeClosedEvent]
+        payload:
+          demo.gate.ScopeClosedEvent: {scope_id: input.scope_id}
+      - {name: wrong-state, wrong_state: true, error: demo.gate.ScopeClosed}
+  - name: demo.gate.MakeBox
+    input:
+      - {name: scope_id, type: demo.gate.ScopeId}
+    outcomes:
+      - name: not-callers-scope
+        when: scope_id != caller.scope_id
+        error: demo.gate.NoSuchScope
+      - name: no-such-scope
+        when_related: {via: input.scope_id, exists: false}
+        error: demo.gate.NoSuchScope
+      - name: scope-open
+        when_related: {via: input.scope_id, predicate: state == Open}
+        error: demo.gate.ScopeClosed
+      - name: scope-shut
+        when_related: {via: input.scope_id, predicate: state == Closed}
+        error: demo.gate.ScopeClosed
+      - name: made
+        creates: demo.gate.Box
+        instance: box_id
+        sets:
+          scope_id: input.scope_id
+        emits: [demo.gate.BoxMade]
+        payload:
+          demo.gate.BoxMade: {box_id: {generated: true}}
+  - name: demo.gate.AddDoor
+    input:
+      - {name: scope_id, type: demo.gate.ScopeId}
+      - {name: box_id, type: Optional<demo.gate.BoxId>}
+    outcomes:
+      - name: not-callers-scope
+        when: scope_id != caller.scope_id
+        error: demo.gate.NoSuchScope
+      - name: no-such-scope
+        when_related: {via: input.scope_id, exists: false}
+        error: demo.gate.NoSuchScope
+      - name: box-missing
+        when_related: {via: input.box_id, exists: false}
+        error: demo.gate.NoSuchBox
+      - name: scope-closed
+        when_related: {via: input.scope_id, predicate: state == Closed}
+        error: demo.gate.ScopeClosed
+      - name: added
+        creates: demo.gate.Door
+        instance: door_id
+        sets:
+          scope_id: input.scope_id
+          box_id: input.box_id
+        emits: [demo.gate.DoorAdded]
+        payload:
+          demo.gate.DoorAdded: {door_id: {generated: true}}
+views:
+  - name: demo.gate.Doors
+    source: demo.gate.Door
+    consistency: read_your_writes
+    fields:
+      - {name: door_id, type: demo.gate.DoorId}
+      - {name: scope_id, type: demo.gate.ScopeId}

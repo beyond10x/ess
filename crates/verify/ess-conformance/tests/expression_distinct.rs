@@ -857,7 +857,7 @@ fn distinct_a_model_without_distinct_keeps_its_suite_format() {
         ),
         (
             "when: {not: {distinct: {in: stamps, as: stamp}}}",
-            "when: {exists: {in: stamps, as: stamp, that: stamp == y}}",
+            "when: {exists: {in: stamps, as: stamp, that: \"stamp == '2020-01-01T00:00:00Z'\"}}",
         ),
     ] {
         assert!(plain.contains(distinct), "the model writes `{distinct}`");

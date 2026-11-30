@@ -1,0 +1,196 @@
+format: ess/37
+system: demo
+version: v1
+domain: demo.plans
+summary: Areas opened under a minted identity, plans created in the caller's area over a list of sites, requests and slots against a plan.
+types:
+  - {name: demo.plans.AreaId, kind: newtype, of: Uuid}
+  - {name: demo.plans.PlanId, kind: newtype, of: Uuid}
+  - {name: demo.plans.RequestId, kind: newtype, of: Uuid}
+  - {name: demo.plans.SlotId, kind: newtype, of: Uuid}
+  - {name: demo.plans.SiteName, kind: newtype, of: String}
+entities:
+  - name: demo.plans.Area
+    identity: {name: area_id, type: demo.plans.AreaId}
+    fields:
+      - {name: name, type: String}
+    lifecycle:
+      initial: Open
+      states: [Open]
+      terminal: [Open]
+  - name: demo.plans.Site
+    identity: {name: site, type: demo.plans.SiteName}
+    fields:
+      - {name: label, type: String}
+    lifecycle:
+      initial: Open
+      states: [Open]
+      terminal: [Open]
+  - name: demo.plans.Plan
+    identity: {name: plan_id, type: demo.plans.PlanId}
+    fields:
+      - {name: area_id, type: demo.plans.AreaId}
+      - {name: name, type: String}
+      - {name: sites, type: List<demo.plans.SiteName>}
+    lifecycle:
+      initial: Active
+      states: [Active]
+      terminal: [Active]
+  - name: demo.plans.Request
+    identity: {name: request_id, type: demo.plans.RequestId}
+    fields:
+      - {name: area_id, type: demo.plans.AreaId}
+      - {name: plan_id, type: demo.plans.PlanId}
+    lifecycle:
+      initial: Pending
+      states: [Pending]
+      terminal: [Pending]
+  - name: demo.plans.Slot
+    identity: {name: slot_id, type: demo.plans.SlotId}
+    fields:
+      - {name: plan_id, type: demo.plans.PlanId}
+      - {name: site, type: demo.plans.SiteName}
+    lifecycle:
+      initial: Held
+      states: [Held]
+      terminal: [Held]
+actors:
+  - name: demo.plans.Operator
+    may: [demo.plans.OpenArea, demo.plans.DeclareSite]
+  - name: demo.plans.Member
+    attributes:
+      - {name: area_id, type: demo.plans.AreaId}
+    may: [demo.plans.CreatePlan, demo.plans.Submit, demo.plans.HoldSlot]
+errors:
+  - name: demo.plans.NotFound
+  - name: demo.plans.SiteExists
+  - name: demo.plans.SiteNotInPlan
+commands:
+  - name: demo.plans.OpenArea
+    input:
+      - {name: name, type: String}
+    outcomes:
+      - name: opened
+        creates: demo.plans.Area
+        instance: area_id
+        sets:
+          name: input.name
+        emits: [demo.plans.AreaOpened]
+        payload:
+          demo.plans.AreaOpened:
+            area_id: {generated: true}
+  - name: demo.plans.DeclareSite
+    input:
+      - {name: site, type: demo.plans.SiteName}
+      - {name: label, type: String}
+    outcomes:
+      - name: already-declared
+        existing_instance: true
+        error: demo.plans.SiteExists
+      - name: declared
+        creates: demo.plans.Site
+        instance: site
+        sets:
+          label: input.label
+        emits: [demo.plans.SiteDeclared]
+        payload:
+          demo.plans.SiteDeclared:
+            site: input.site
+  - name: demo.plans.CreatePlan
+    input:
+      - {name: area_id, type: demo.plans.AreaId}
+      - {name: name, type: String}
+      - {name: sites, type: List<demo.plans.SiteName>}
+    outcomes:
+      - name: not-callers-area
+        when: area_id != caller.area_id
+        error: demo.plans.NotFound
+      - name: created
+        creates: demo.plans.Plan
+        instance: plan_id
+        sets:
+          area_id: input.area_id
+          name: input.name
+          sites: input.sites
+        emits: [demo.plans.PlanCreated]
+        payload:
+          demo.plans.PlanCreated:
+            plan_id: {generated: true}
+            area_id: input.area_id
+  - name: demo.plans.Submit
+    input:
+      - {name: area_id, type: demo.plans.AreaId}
+      - {name: plan_id, type: demo.plans.PlanId}
+    outcomes:
+      - name: unknown-area
+        when_related: {via: input.area_id, exists: false}
+        error: demo.plans.NotFound
+      - name: unknown-plan
+        when_related: {via: input.plan_id, exists: false}
+        error: demo.plans.NotFound
+      - name: plan-of-other-area
+        when_related: {via: input.plan_id, predicate: area_id != input.area_id}
+        error: demo.plans.NotFound
+      - name: requested
+        creates: demo.plans.Request
+        instance: request_id
+        sets:
+          area_id: input.area_id
+          plan_id: input.plan_id
+        emits: [demo.plans.Requested]
+        payload:
+          demo.plans.Requested:
+            request_id: {generated: true}
+            area_id: input.area_id
+  - name: demo.plans.HoldSlot
+    input:
+      - {name: area_id, type: demo.plans.AreaId}
+      - {name: plan_id, type: demo.plans.PlanId}
+      - {name: site, type: demo.plans.SiteName}
+    outcomes:
+      - name: not-callers-area
+        when: area_id != caller.area_id
+        error: demo.plans.NotFound
+      - name: unknown-plan
+        when_related: {via: input.plan_id, exists: false}
+        error: demo.plans.NotFound
+      - name: unknown-site
+        when_related: {via: input.site, exists: false}
+        error: demo.plans.NotFound
+      - name: site-not-in-plan
+        when_related:
+          via: input.plan_id
+          predicate:
+            not:
+              exists: {in: sites, as: s, that: s == input.site}
+        error: demo.plans.SiteNotInPlan
+      - name: held
+        creates: demo.plans.Slot
+        instance: slot_id
+        sets:
+          plan_id: input.plan_id
+          site: input.site
+        emits: [demo.plans.SlotHeld]
+        payload:
+          demo.plans.SlotHeld:
+            slot_id: {generated: true}
+            plan_id: input.plan_id
+events:
+  - name: demo.plans.AreaOpened
+    fields:
+      - {name: area_id, type: demo.plans.AreaId}
+  - name: demo.plans.SiteDeclared
+    fields:
+      - {name: site, type: demo.plans.SiteName}
+  - name: demo.plans.PlanCreated
+    fields:
+      - {name: plan_id, type: demo.plans.PlanId}
+      - {name: area_id, type: demo.plans.AreaId}
+  - name: demo.plans.Requested
+    fields:
+      - {name: request_id, type: demo.plans.RequestId}
+      - {name: area_id, type: demo.plans.AreaId}
+  - name: demo.plans.SlotHeld
+    fields:
+      - {name: slot_id, type: demo.plans.SlotId}
+      - {name: plan_id, type: demo.plans.PlanId}

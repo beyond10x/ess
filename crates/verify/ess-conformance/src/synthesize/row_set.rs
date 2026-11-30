@@ -196,6 +196,85 @@ pub(super) fn beside_named(
         && super::related_guard::named_refusal(outcome)
 }
 
+/// The refusal that answers a second row of `entity` under one owner, where every creator filing a
+/// row under its owner through `via` declares, before its creating branch, one that refuses when a
+/// row of `entity` under the owner it names exists (`when_related: {entity, where: <via> ==
+/// input.<field>, exists: true}`, beyond10x/ess#795); the first creator's, `None` where a creator
+/// declares none. With `alone`, only where that link is the whole selector, so the rows the scenario
+/// leaves decide the refusal for every second row ([`contradictions`]).
+pub(super) fn answers_second(
+    ir: &EssIr,
+    entity: &EntityHandle,
+    via: &str,
+    alone: bool,
+) -> Option<ess_compiler::refs::OutcomeRef> {
+    let drivers = ir.drivers_of(entity);
+    let mut answers = drivers
+        .iter()
+        .filter(|driver| matches!(driver.effect, ResolvedEffect::Creates))
+        .filter_map(|driver| {
+            let field = driver
+                .outcome
+                .sets
+                .iter()
+                .find_map(|set| match &set.value {
+                    ResolvedPayloadValue::InputField { field, .. } if set.target == via => {
+                        Some(field)
+                    }
+                    _ => None,
+                })?;
+            Some((driver, field))
+        })
+        .map(|(driver, field)| {
+            driver
+                .command
+                .outcomes
+                .iter()
+                .take_while(|branch| branch.name != driver.outcome.name)
+                .find(|branch| {
+                    branch.error.is_some()
+                        && matches!(&branch.condition, ResolvedCondition::RelatedSet {
+                            selection,
+                            test: ess_compiler::ir::ResolvedRowSetTest::Exists(true),
+                            input: None,
+                        } if selection.entity == *entity && links(&selection.filter, via, field, alone))
+                })
+                .map(|branch| {
+                    ess_compiler::refs::OutcomeRef::new(
+                        ess_compiler::refs::CommandRef::new(driver.command.name.clone()),
+                        branch.name.clone(),
+                    )
+                })
+        });
+    let first = answers.next()??;
+    answers.all(|answer| answer.is_some()).then_some(first)
+}
+
+/// Whether `filter` holds the conjunct `<via> == input.<field>`, either way round; with `alone`,
+/// as its only conjunct.
+fn links(filter: &Predicate, via: &str, field: &str, alone: bool) -> bool {
+    let mut conjuncts: Vec<&Predicate> = Vec::new();
+    conjoined(filter, &mut conjuncts);
+    if alone && conjuncts.len() != 1 {
+        return false;
+    }
+    conjuncts.into_iter().any(|conjunct| {
+        let Predicate::Compare {
+            left: Operand::Fact(left),
+            op: CompareOp::Eq,
+            right: Operand::Fact(right),
+            ..
+        } = conjunct
+        else {
+            return false;
+        };
+        let pair = |row: &FactPath, sent: &FactPath| {
+            matches!(row.segments(), [named] if named == via) && input_field(sent) == Some(field)
+        };
+        pair(left, right) || pair(right, left)
+    })
+}
+
 /// The scenario [`prepare`] arranged for a [`beside_named`] refusal, with the overlaps the related
 /// row's own scenario sends first ([`super::related_guard::overlaps`]): the same input with another
 /// named row, or none, on which the precedence order still answers `outcome`. Kept only where the
@@ -497,17 +576,217 @@ fn scoped_at(
             })
     };
     let reads_any = |path: &FactPath| named(path) || published(path);
-    conjuncts.iter().any(|conjunct| {
-        matches!(
-            conjunct,
-            Predicate::Compare {
+    conjuncts.iter().any(|conjunct| match conjunct {
+        Predicate::Compare {
+            left: Operand::Fact(left),
+            op: CompareOp::Eq,
+            right: Operand::Fact(right),
+            ..
+        } => (field(left) && reads_any(right)) || (field(right) && reads_any(left)),
+        // Membership in an input list, `exists: {in: input.<list>, as: x, that: <field> == x}`,
+        // is that equality with each element the scenario sends.
+        Predicate::Exists(quantified) if members => {
+            let element = |path: &FactPath| path.namespace() == quantified.bind;
+            quantified.over.fact().is_some_and(|over| {
+                over.segments().len() > 1
+                    && over.namespace() == ess_domain::command::subject_fact::INPUT_NAMESPACE
+            }) && matches!(
+                &quantified.body,
+                Predicate::Compare {
+                    left: Operand::Fact(left),
+                    op: CompareOp::Eq,
+                    right: Operand::Fact(right),
+                    ..
+                } if (field(left) && element(right)) || (field(right) && element(left))
+            )
+        }
+        _ => false,
+    })
+}
+
+/// What [`listed`] asks of the send's input lists, as the command's own guards read the input.
+#[derive(Default)]
+struct Listing {
+    /// Each list holds each literal: one guard per literal.
+    holding: Vec<Predicate>,
+    /// Each list holds an element none of its literals is: one guard per list.
+    other: Vec<Predicate>,
+    /// The input fields those lists are, where a list is a whole field.
+    fields: Vec<String>,
+}
+
+/// What an input list a selector reads by membership, `exists: {in: input.<list>, as: x, that:
+/// <field> == x}`, holds where the selector also pins that field to a literal, `<field> ==
+/// "<value>"`: every such literal, and an element that is none of them. A row the literal names can
+/// then be selected, and a row holding the other element is a decoy refuting the literal alone.
+fn listed(ir: &EssIr, selections: &[&ResolvedRowSelection]) -> Listing {
+    let mut listing = Listing::default();
+    if !subject_fact::identity_selectors(ir) {
+        return listing;
+    }
+    for selection in selections {
+        let conjuncts: Vec<&Predicate> = match &selection.filter {
+            Predicate::All(children) => children.iter().collect(),
+            other => vec![other],
+        };
+        let pinned = |field: &FactPath| -> Vec<Operand> {
+            conjuncts
+                .iter()
+                .filter_map(|conjunct| match conjunct {
+                    Predicate::Compare {
+                        left,
+                        op: CompareOp::Eq,
+                        right,
+                        ..
+                    } => [(left, right), (right, left)]
+                        .into_iter()
+                        .find_map(|(fact, value)| {
+                            (matches!(fact, Operand::Fact(path) if path == field)
+                                && matches!(value, Operand::Literal(_)))
+                            .then(|| value.clone())
+                        }),
+                    _ => None,
+                })
+                .collect()
+        };
+        for conjunct in &conjuncts {
+            let Predicate::Exists(quantified) = conjunct else {
+                continue;
+            };
+            // The input as the command's own guards read it, the input namespace left off.
+            let Some(over) = quantified.over.fact().and_then(|over| {
+                let (root, rest) = over.segments().split_first()?;
+                (root == ess_domain::command::subject_fact::INPUT_NAMESPACE && !rest.is_empty())
+                    .then(|| FactPath::from_segments(rest))
+            }) else {
+                continue;
+            };
+            let element = FactPath::from_segments([quantified.bind.as_str()]);
+            let Predicate::Compare {
                 left: Operand::Fact(left),
                 op: CompareOp::Eq,
                 right: Operand::Fact(right),
                 ..
-            } if (field(left) && reads_any(right)) || (field(right) && reads_any(left))
-        )
-    })
+            } = &quantified.body
+            else {
+                continue;
+            };
+            let field = if *right == element {
+                left
+            } else if *left == element {
+                right
+            } else {
+                continue;
+            };
+            let values = pinned(field);
+            if values.is_empty() {
+                continue;
+            }
+            let compare = |op: CompareOp, value: &Operand| Predicate::Compare {
+                left: Operand::Fact(element.clone()),
+                op,
+                right: value.clone(),
+                kind: ess_primitives::predicate::CompareKind::Value,
+            };
+            let holding = |body: Predicate| {
+                Predicate::Exists(Box::new(ess_primitives::predicate::Quantified {
+                    over: ess_primitives::predicate::Collection::Fact(over.clone()),
+                    bind: quantified.bind.clone(),
+                    body,
+                }))
+            };
+            for value in &values {
+                listing.holding.push(holding(compare(CompareOp::Eq, value)));
+            }
+            if let [field] = over.segments() {
+                listing.fields.push(field.clone());
+            }
+            listing.other.push(holding(Predicate::All(
+                values
+                    .iter()
+                    .map(|value| compare(CompareOp::Ne, value))
+                    .collect(),
+            )));
+        }
+    }
+    listing
+}
+
+/// `predicate` with every quantifier over an input list the send holds written out element by
+/// element, each element's value in place of the name the body reads it under: `exists` as `any`,
+/// `forall` as `all`. A row's truth then reads no input. A quantifier whose body reads an element
+/// it cannot write in, or over a list the send does not hold, is kept.
+fn elementwise_input(predicate: &Predicate, input: &BTreeMap<String, Node>) -> Predicate {
+    let each = |children: &[Predicate]| {
+        children
+            .iter()
+            .map(|child| elementwise_input(child, input))
+            .collect::<Vec<_>>()
+    };
+    match predicate {
+        Predicate::All(children) => Predicate::All(each(children)),
+        Predicate::Any(children) => Predicate::Any(each(children)),
+        Predicate::Not(inner) => Predicate::Not(Box::new(elementwise_input(inner, input))),
+        Predicate::Exists(quantified) | Predicate::Forall(quantified) => {
+            let items = quantified
+                .over
+                .fact()
+                .filter(|path| {
+                    path.namespace() == ess_domain::command::subject_fact::INPUT_NAMESPACE
+                })
+                .and_then(|path| {
+                    let (_, rest) = path.segments().split_first()?;
+                    let (first, rest) = rest.split_first()?;
+                    let mut node = input.get(first)?;
+                    for segment in rest {
+                        let Node::Map(entries) = node else {
+                            return None;
+                        };
+                        node = entries.get(segment)?;
+                    }
+                    match node {
+                        Node::Seq(items) => Some(items),
+                        _ => None,
+                    }
+                });
+            let Some(items) = items else {
+                return predicate.clone();
+            };
+            let bind = &quantified.bind;
+            let written = items
+                .iter()
+                .map(|item| {
+                    let body = written_in(&quantified.body, &|path| {
+                        let (root, rest) = path.segments().split_first()?;
+                        if root != bind {
+                            return None;
+                        }
+                        let mut node = item;
+                        for segment in rest {
+                            let Node::Map(entries) = node else {
+                                return None;
+                            };
+                            node = entries.get(segment)?;
+                        }
+                        super::fact_value(node)
+                    });
+                    (!body
+                        .fact_paths()
+                        .iter()
+                        .any(|path| path.namespace() == bind))
+                    .then_some(body)
+                })
+                .collect::<Option<Vec<_>>>();
+            match written {
+                Some(written) if matches!(predicate, Predicate::Exists(_)) => {
+                    Predicate::Any(written)
+                }
+                Some(written) => Predicate::All(written),
+                None => predicate.clone(),
+            }
+        }
+        other => other.clone(),
+    }
 }
 
 /// Whether the selector reads a member of a struct identity no declared creation publishes from
@@ -629,6 +908,45 @@ pub(super) fn input_for(
     outcome: &ResolvedOutcome,
     distinction: Distinction,
 ) -> Result<BTreeMap<String, Node>, RefusalCause> {
+    input_toward(ir, command, outcome, distinction, &[])
+}
+
+/// [`input_for`], on which every one of `steer` holds too.
+fn input_toward(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    distinction: Distinction,
+    steer: &[Predicate],
+) -> Result<BTreeMap<String, Node>, RefusalCause> {
+    let (own, refute) = input_guards(ir, command, outcome);
+    let mut guards: Vec<&Predicate> = own.into_iter().collect();
+    guards.extend(refute.iter().copied());
+    guards.extend(steer);
+    let inputs = candidates(ir, command, &guards, distinction).map_err(RefusalCause::NoWitness)?;
+    let tried = inputs.len();
+    for input in inputs {
+        if reaches(ir, command, outcome, &input, steer)? {
+            return Ok(input);
+        }
+    }
+    Err(RefusalCause::GuardUnsatisfiable {
+        predicate: guards
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", "),
+        tried,
+        cut: 0,
+    })
+}
+
+/// The input guard [`input_for`] holds for `outcome`, and those it refutes.
+fn input_guards<'c>(
+    ir: &EssIr,
+    command: &'c ResolvedCommand,
+    outcome: &'c ResolvedOutcome,
+) -> (Option<&'c Predicate>, Vec<&'c Predicate>) {
     let own: Option<&Predicate> = match &outcome.condition {
         ResolvedCondition::When { predicate } => Some(predicate),
         // The `when:` beside a row set, or beside a refusal over a row the input names
@@ -643,28 +961,65 @@ pub(super) fn input_for(
         .into_iter()
         .filter_map(when)
         .collect();
-    let mut guards: Vec<&Predicate> = own.into_iter().collect();
-    guards.extend(refute.iter().copied());
-    let inputs = candidates(ir, command, &guards, distinction).map_err(RefusalCause::NoWitness)?;
-    let tried = inputs.len();
-    for input in inputs {
-        let facts = flatten(ir, command, &input).map_err(RefusalCause::WitnessRejected)?;
-        let holds = own.is_none_or(|guard| facts.decide(guard) == Decision::Satisfied);
-        let refuted = refute
-            .iter()
-            .all(|guard| matches!(facts.decide(guard), Decision::Refuted(_)));
-        if holds && refuted {
-            return Ok(input);
+    (own, refute)
+}
+
+/// Whether `input` reaches `outcome` as far as its input decides it ([`input_for`]), every one of
+/// `steer` holding too.
+fn reaches(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    input: &BTreeMap<String, Node>,
+    steer: &[Predicate],
+) -> Result<bool, RefusalCause> {
+    let (own, refute) = input_guards(ir, command, outcome);
+    let facts = flatten(ir, command, input).map_err(RefusalCause::WitnessRejected)?;
+    let holds = own
+        .into_iter()
+        .chain(steer)
+        .all(|guard| facts.decide(guard) == Decision::Satisfied);
+    let refuted = refute
+        .iter()
+        .all(|guard| matches!(facts.decide(guard), Decision::Refuted(_)));
+    Ok(holds && refuted)
+}
+
+/// The input of a [`Arranging::LISTED`] attempt: one whose lists hold the literals [`listed`]
+/// names, each list then given the elements none of them is that an input holding such an element
+/// carries, where the input still reaches the branch with them.
+fn listed_input(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    listing: &Listing,
+) -> Result<BTreeMap<String, Node>, RefusalCause> {
+    let input = input_toward(ir, command, outcome, Distinction::PLAIN, &listing.holding)?;
+    let Ok(more) = input_toward(ir, command, outcome, Distinction::PLAIN, &listing.other) else {
+        return Ok(input);
+    };
+    let mut merged = input.clone();
+    for field in &listing.fields {
+        if let (Some(Node::Seq(items)), Some(Node::Seq(extra))) =
+            (merged.get_mut(field), more.get(field))
+        {
+            for item in extra {
+                if !items.contains(item) {
+                    items.push(item.clone());
+                }
+            }
         }
     }
-    Err(RefusalCause::GuardUnsatisfiable {
-        predicate: guards
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", "),
-        tried,
-        cut: 0,
+    let both: Vec<Predicate> = listing
+        .holding
+        .iter()
+        .chain(&listing.other)
+        .cloned()
+        .collect();
+    Ok(if reaches(ir, command, outcome, &merged, &both)? {
+        merged
+    } else {
+        input
     })
 }
 
@@ -909,6 +1264,11 @@ impl<'a> Reading<'a> {
         // beyond10x/ess#429) — leaves the rest of the input unflattened, and the literal it compares
         // with would read nothing. From `ess/23` only: an older document keeps the suite it had.
         let literal_input = subject_fact::identity_selectors(self.ir);
+        let predicate = &if literal_input {
+            elementwise_input(predicate, &self.input)
+        } else {
+            predicate.clone()
+        };
         let written = written_in(predicate, &|path| {
             subject_value(path, subject).or_else(|| {
                 literal_input
@@ -2619,10 +2979,32 @@ struct Plan<'p> {
     /// Whether an attempt found no arrangement ranking a head above the rows its selector already
     /// selected (beyond10x/ess#618).
     crowded: std::cell::Cell<bool>,
+    /// What the selectors arranged so far left, one level per selector, for the counts and the
+    /// refuted `forall` of the attempt that arranged them ([`Plan::arrange`]).
+    levels: std::cell::RefCell<Vec<Level>>,
 }
 
 /// What one attempt of [`Plan::arrange`] arranges: the steps, the rows and the witness gaps.
 type Attempt = (Vec<ScenarioStep>, Vec<Arrangement>, Vec<RefusalCause>);
+
+/// What [`Plan::arrange`] left after one selector: the count and the refuted `forall` it was
+/// arranged for, what the next selector starts from, or the index of the selector whose rows could
+/// not be arranged, and how many beside searches arranging it cut.
+struct Level {
+    key: (usize, Option<usize>),
+    left: Result<Left, usize>,
+    cuts: usize,
+}
+
+/// The state [`Plan::arrange`] carries from one selector to the next.
+#[derive(Clone)]
+struct Left {
+    steps: Vec<ScenarioStep>,
+    taken: BTreeSet<InstanceName>,
+    arranged: Vec<Arrangement>,
+    gaps: Vec<RefusalCause>,
+    failing: Vec<(usize, Vec<related_rows::Test>, Predicate)>,
+}
 
 /// How [`Plan::new`] closes a predicate over the input and subject, and the values the send
 /// supplies.
@@ -2719,6 +3101,7 @@ impl<'p> Plan<'p> {
                 .map(|selection| head_order(outcome, selection))
                 .collect(),
             crowded: std::cell::Cell::new(false),
+            levels: std::cell::RefCell::new(Vec::new()),
         }
     }
 
@@ -2759,99 +3142,58 @@ impl<'p> Plan<'p> {
         before: &[ScenarioStep],
         supplied: &BTreeMap<String, ScenarioValue>,
     ) -> Result<Attempt, usize> {
-        let mut taken = captured(before);
-        let mut gaps: Vec<RefusalCause> = Vec::new();
-        let mut steps = before.to_vec();
-        let mut arranged: Vec<Arrangement> = Vec::new();
-        let mut failing: Vec<(usize, Vec<related_rows::Test>, Predicate)> = Vec::new();
-        for (at, selection) in self.selections.iter().enumerate() {
-            // A selector reading values this branch does not publish is another branch's to read.
-            if !publishes(self.outcome, selection) {
-                continue;
-            }
-            // Its published operands, as the rows arranged so far supply them (ess/27,
-            // beyond10x/ess#549): the selectors supplying them come first.
-            let filters = self.resolved(ir, supplied, &steps);
-            if reads_published(&filters[at], &selection.reads) {
-                return Err(at);
-            }
-            // A selector testing each candidate's related rows (ess/27, beyond10x/ess#551) selects
-            // its candidates by the rest of its `where:`, and the related rows are arranged after.
-            let tests = related_rows::tests(&filters[at]).map_err(|()| at)?;
-            let own = related_rows::stripped(&filters[at]);
-            let others: Vec<Predicate> = self
-                .selections
-                .iter()
-                .zip(&filters)
-                .enumerate()
-                .filter(|(other, (sibling, _))| {
-                    *other != at
-                        && sibling.entity == selection.entity
-                        && publishes(self.outcome, sibling)
-                })
-                .map(|(_, (_, filter))| related_rows::stripped(filter))
-                .collect();
-            let (under, subject) = self.owner(at);
-            let rows = arrange_rows(
-                ir,
-                &selection.entity,
-                &own,
-                &self.foralls[at],
-                (
-                    counts[at],
-                    violate.filter(|(of, _)| *of == at).map(|(_, index)| index),
-                ),
-                &self.copied[at],
-                Siblings {
-                    filters: &others,
-                    arranged: &arranged,
-                },
-                &mut Head {
-                    order_by: self.heads[at],
-                    gaps: &mut gaps,
-                    crowded: &self.crowded,
-                },
-                actors,
-                &mut taken,
-                (&steps, under, self.links[at].as_ref(), subject),
+        // The selectors an earlier attempt arranged for the same counts and refuted `forall`, from
+        // the first, left what they left then: what a selector arranges reads only what the
+        // selectors before it left, its own count and a `violate` naming it, and `before`,
+        // `supplied` and `actors` are the same for every attempt of this plan. The next attempt
+        // differs from the last in the counts of its later selectors only, so the earlier ones are
+        // not arranged again. The beside searches they cut count as cut again, as a search
+        // answered from memory counts them ([`super::made`]).
+        let key = |at: usize| {
+            (
+                counts[at],
+                violate.filter(|(of, _)| *of == at).map(|(_, index)| index),
             )
-            .ok_or(at)?;
-            for row in &rows {
-                steps.extend(row.steps.iter().cloned());
-            }
-            let related = if tests.is_empty() {
-                Vec::new()
-            } else {
-                let mut context = self.context(ir, supplied, actors, (&mut taken, &mut steps));
-                let related = related_rows::for_selected(
-                    &mut context,
-                    &tests,
-                    &selection.entity,
-                    &own,
-                    &rows,
-                )
-                .ok_or(at)?;
-                failing.push((at, tests, own));
-                related
-            };
-            arranged.extend(rows);
-            arranged.extend(related);
-            if let Some(order_by) = self.heads[at].filter(|_| counts[at] >= 2) {
-                if !selection.reads.is_empty() {
-                    let decoys = self.cross_decoys(
-                        ir,
-                        (at, order_by),
-                        supplied,
-                        (&filters[at], &others),
-                        actors,
-                        &mut taken,
-                        (&mut steps, &arranged),
-                        &mut gaps,
-                    );
-                    arranged.extend(decoys);
-                }
-            }
+        };
+        let mut levels = self.levels.borrow_mut();
+        let kept = levels
+            .iter()
+            .enumerate()
+            .take_while(|(at, level)| level.key == key(*at))
+            .count();
+        levels.truncate(kept);
+        super::related_guard::add_cuts(levels.iter().map(|level| level.cuts).sum());
+        let mut left = match levels.last().map(|level| &level.left) {
+            Some(Err(at)) => return Err(*at),
+            Some(Ok(left)) => left.clone(),
+            None => Left {
+                steps: before.to_vec(),
+                taken: captured(before),
+                arranged: Vec::new(),
+                gaps: Vec::new(),
+                failing: Vec::new(),
+            },
+        };
+        for at in kept..self.selections.len() {
+            SELECTORS.with(|count| count.set(count.get() + 1));
+            let cut = super::related_guard::cuts();
+            let made =
+                self.arrange_selector(ir, at, (counts, violate), actors, supplied, &mut left);
+            levels.push(Level {
+                key: key(at),
+                left: made.map(|()| left.clone()),
+                cuts: super::related_guard::cuts().saturating_sub(cut),
+            });
+            made?;
         }
+        drop(levels);
+        let Left {
+            mut steps,
+            mut taken,
+            mut arranged,
+            mut gaps,
+            failing,
+        } = left;
         // Last, so that no row arranged for another selector makes it pass: one candidate per test
         // failing it, above the head where the branch reads one.
         for (at, tests, own) in failing {
@@ -2865,6 +3207,109 @@ impl<'p> Plan<'p> {
             arranged.extend(made);
         }
         Ok((steps, arranged, gaps))
+    }
+
+    /// Selector `at`'s rows arranged after what `left` holds, as [`Self::arrange`] arranges them,
+    /// and added to it; the selector's index where they cannot be arranged.
+    fn arrange_selector(
+        &self,
+        ir: &EssIr,
+        at: usize,
+        (counts, violate): (&[usize], Option<(usize, usize)>),
+        actors: &BTreeMap<QualifiedName, ActorRef>,
+        supplied: &BTreeMap<String, ScenarioValue>,
+        left: &mut Left,
+    ) -> Result<(), usize> {
+        let Left {
+            steps,
+            taken,
+            arranged,
+            gaps,
+            failing,
+        } = left;
+        let selection = self.selections[at];
+        // A selector reading values this branch does not publish is another branch's to read.
+        if !publishes(self.outcome, selection) {
+            return Ok(());
+        }
+        // Its published operands, as the rows arranged so far supply them (ess/27,
+        // beyond10x/ess#549): the selectors supplying them come first.
+        let filters = self.resolved(ir, supplied, steps);
+        if reads_published(&filters[at], &selection.reads) {
+            return Err(at);
+        }
+        // A selector testing each candidate's related rows (ess/27, beyond10x/ess#551) selects
+        // its candidates by the rest of its `where:`, and the related rows are arranged after.
+        let tests = related_rows::tests(&filters[at]).map_err(|()| at)?;
+        let own = related_rows::stripped(&filters[at]);
+        let others: Vec<Predicate> = self
+            .selections
+            .iter()
+            .zip(&filters)
+            .enumerate()
+            .filter(|(other, (sibling, _))| {
+                *other != at
+                    && sibling.entity == selection.entity
+                    && publishes(self.outcome, sibling)
+            })
+            .map(|(_, (_, filter))| related_rows::stripped(filter))
+            .collect();
+        let (under, subject) = self.owner(at);
+        let rows = arrange_rows(
+            ir,
+            &selection.entity,
+            &own,
+            &self.foralls[at],
+            (
+                counts[at],
+                violate.filter(|(of, _)| *of == at).map(|(_, index)| index),
+            ),
+            &self.copied[at],
+            Siblings {
+                filters: &others,
+                arranged: &*arranged,
+            },
+            &mut Head {
+                order_by: self.heads[at],
+                gaps: &mut *gaps,
+                crowded: &self.crowded,
+            },
+            actors,
+            &mut *taken,
+            (&*steps, under, self.links[at].as_ref(), subject),
+        )
+        .ok_or(at)?;
+        for row in &rows {
+            steps.extend(row.steps.iter().cloned());
+        }
+        let related = if tests.is_empty() {
+            Vec::new()
+        } else {
+            let mut context = self.context(ir, supplied, actors, (&mut *taken, &mut *steps));
+            let related =
+                related_rows::for_selected(&mut context, &tests, &selection.entity, &own, &rows)
+                    .ok_or(at)?;
+            failing.push((at, tests, own));
+            related
+        };
+        arranged.extend(rows);
+        arranged.extend(related);
+        if let Some(order_by) = self.heads[at].filter(|_| counts[at] >= 2) {
+            if !selection.reads.is_empty() {
+                let decoys = self.cross_decoys(
+                    ir,
+                    (at, order_by),
+                    supplied,
+                    (&filters[at], &others),
+                    actors,
+                    &mut *taken,
+                    (&mut *steps, &*arranged),
+                    &mut *gaps,
+                );
+                arranged.extend(decoys);
+            }
+        }
+        Ok(())
     }
 
     /// What arranging related rows for this branch reads (ess/27, beyond10x/ess#551).
@@ -3230,12 +3675,68 @@ pub(super) type Prepared = (Setup, BTreeMap<String, Node>, Vec<RefusalCause>);
 /// Where that fails too, a refusal for want of an arrangement names the creator's guard that
 /// refused instead: the one refusing a missing row where no such row could be arranged, and
 /// otherwise the ones over its stored fields that the arranged row does not refute.
-pub(super) fn prepare(
-    models: &super::caller::InvocationModels<'_>,
-    command: &ResolvedCommand,
-    outcome: &ResolvedOutcome,
-    actors: &BTreeMap<QualifiedName, ActorRef>,
+///
+/// Prepared once per model, branch, actors and context while the model is remembered, and shared
+/// by every later request ([`super::prepare_memo`]).
+pub(super) fn prepare(preparing: &Preparing<'_>) -> super::prepare_memo::Shared {
+    super::prepare_memo::prepare(preparing, || prepared(preparing))
+}
+
+/// What [`prepare`] reads: the model it arranges on, the branch and the actors. Every request
+/// names the arrangement model only, the one model of
+/// [`InvocationModels`](super::caller::InvocationModels) a preparation reads; a field added here
+/// is a part of the memory's key ([`super::prepare_memo`]).
+pub(super) struct Preparing<'p> {
+    pub(super) arrangement: &'p EssIr,
+    pub(super) command: &'p ResolvedCommand,
+    pub(super) outcome: &'p ResolvedOutcome,
+    pub(super) actors: &'p BTreeMap<QualifiedName, ActorRef>,
+}
+
+/// [`prepare`], made afresh: where no arrangement stands with a row for every reference the
+/// input names, once more with every Optional input reference left out
+/// ([`super::related_guard::without_optional_references`]). An absent Optional reference reads no
+/// row and selects no `when_related` branch over it, so the `when:` guards over it are met with it
+/// absent: weft's `CreateSecret/created` in the `Account` scope beside `name-taken` (2026-11-26).
+fn prepared(preparing: &Preparing<'_>) -> Result<Prepared, RefusalCause> {
+    let refused = match prepared_with_every_reference(preparing) {
+        Err(refused) => refused,
+        prepared => return prepared,
+    };
+    let Some(reduced) = super::related_guard::uses(preparing.command)
+        .then(|| {
+            super::related_guard::without_optional_references(preparing.command, preparing.outcome)
+        })
+        .flatten()
+    else {
+        return Err(refused);
+    };
+    let Some(own) = reduced
+        .outcomes
+        .iter()
+        .find(|branch| branch.name == preparing.outcome.name)
+    else {
+        return Err(refused);
+    };
+    prepared_with_every_reference(&Preparing {
+        arrangement: preparing.arrangement,
+        command: &reduced,
+        outcome: own,
+        actors: preparing.actors,
+    })
+    .map_err(|_| refused)
+}
+
+/// [`prepared`] with the command as `preparing` names it.
+fn prepared_with_every_reference(
+    &Preparing {
+        arrangement,
+        command,
+        outcome,
+        actors,
+    }: &Preparing<'_>,
 ) -> Result<Prepared, RefusalCause> {
+    let models = &super::caller::InvocationModels::plain(arrangement);
     // Beside rows the input names (ess/32, beyond10x/ess#554) the rows are created naming those
     // rows first, so a refusal over them is witnessed beside rows the row set selects wherever
     // the precedence order lets them stand.
@@ -3275,6 +3776,14 @@ pub(super) fn prepare(
                 .find_map(|selection| related_link(models.arrangement, command, selection))
         })
     };
+    // The send's input lists filled toward the literals a selector pins its membership to, where
+    // one does ([`listed`]): a branch the plain input selects no row on.
+    let listing = || {
+        selections_of(command)
+            .ok()
+            .filter(|selections| !listed(models.arrangement, selections).holding.is_empty())
+            .map(|_| prepare_with(models, command, outcome, actors, Arranging::LISTED))
+    };
     let refused = match prepare_with(models, command, outcome, actors, Arranging::default()) {
         Ok((prepared, true)) => return Ok(prepared),
         // Standing only where the selector selects no row, it is kept unless the related rows
@@ -3299,11 +3808,17 @@ pub(super) fn prepare(
                     }
                 }
             }
+            if let Some(Ok((listed, true))) = listing() {
+                return Ok(listed);
+            }
             return Ok(unselected.unwrap_or(prepared));
         }
         Err(refused) => match unselected {
             Some(prepared) => return Ok(prepared),
-            None => refused,
+            None => match listing() {
+                Some(Ok((listed, _))) => return Ok(listed),
+                _ => refused,
+            },
         },
     };
     let Some(link) = link() else {
@@ -3389,6 +3904,20 @@ struct Arranging {
     /// Which rows the creator of a selector's rows names in every other field it sets from an input
     /// naming a row ([`linked`]).
     others: Others,
+    /// What the send's input lists hold.
+    lists: Lists,
+}
+
+/// What the send's input lists hold in one arrangement of [`prepare_with`].
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Lists {
+    /// What the plain input holds ([`input_for`]).
+    #[default]
+    Plain,
+    /// Every input list a selector reads by membership holds the literals the selector pins its
+    /// compared field to, beside an element that is none of them ([`listed`]). Tried after the
+    /// plain input stood with no selected row, or not at all.
+    Literals,
 }
 
 /// The rows a selector's rows name in every field their creator sets from an input naming a row,
@@ -3420,6 +3949,14 @@ impl Arranging {
         eager: false,
         held_under: false,
         others: Others::Own,
+        lists: Lists::Plain,
+    };
+
+    /// The plain arrangement, the send's input lists filled toward a selector's literals.
+    const LISTED: Self = Self {
+        link: false,
+        lists: Lists::Literals,
+        ..Self::LINKED
     };
 
     /// [`Self::LINKED`], the rows under the addressed subject steered on it.
@@ -3457,6 +3994,7 @@ fn beside_attempts(
             eager: true,
             held_under: false,
             others: Others::Own,
+            lists: Lists::Plain,
         }));
     }
     if outcome.error.is_some() && matches!(outcome.condition, ResolvedCondition::RelatedSet { .. })
@@ -3469,6 +4007,7 @@ fn beside_attempts(
                 eager: false,
                 held_under: false,
                 others: Others::Own,
+                lists: Lists::Plain,
             }));
             attempts.push(Arranging {
                 later,
@@ -3638,7 +4177,11 @@ fn prepare_with(
         decidable(ir, command, selection).map_err(|reason| gap(at(), reason))?;
         related_rows::untied(ir, &at(), &selection.filter)?;
     }
-    let mut input = input_for(ir, command, outcome, Distinction::PLAIN)?;
+    let mut input = if attempt.lists == Lists::Literals {
+        listed_input(ir, command, outcome, &listed(ir, &selections))?
+    } else {
+        input_for(ir, command, outcome, Distinction::PLAIN)?
+    };
     let mut setup = subject_setup(ir, command, outcome, actors)?;
     // A row the branch refuses as missing is named by an identity no row carries (ess/32).
     if let Some(via) =
@@ -3658,6 +4201,14 @@ fn prepare_with(
                 setup.source.extend(row.source.iter().cloned());
             }
             setup.bound.insert((*via).to_owned(), row.instance.clone());
+            // A value the branch copies from a row the input names is that row's, not the one
+            // the subject's arrangement pointed the input at before.
+            if let Some((_, entity)) = super::related_guard::rows(command)
+                .into_iter()
+                .find(|(read, _)| read.field() == *via)
+            {
+                super::related::settle(ir, outcome, &mut setup, (via, entity), row);
+            }
         }
         named
             .into_iter()
@@ -3709,7 +4260,14 @@ fn prepare_with(
     if !sends_when(ir, command, outcome, &input, &supplied) {
         return Err(gap(at(), WHEN_UNSENT));
     }
+    // As the reader decides the send ([`Reader::closed`]), from `ess/23`.
+    let elementwise = subject_fact::identity_selectors(ir);
     let closed = |predicate: &Predicate| {
+        let predicate = &if elementwise {
+            elementwise_input(predicate, &input)
+        } else {
+            predicate.clone()
+        };
         written_in(predicate, &|path| {
             input_value(path, &input).or_else(|| subject_value(path, &setup.settled))
         })
@@ -3984,7 +4542,7 @@ fn under_subject(
     let row = Arrangement {
         instance: instance.clone(),
         state,
-        steps: setup.steps.clone(),
+        steps: setup.steps.clone().into(),
         source: setup.source.clone(),
         settled,
         unwritten,
@@ -4693,7 +5251,7 @@ fn addressed_related(
     Some(Arrangement {
         instance: instance.clone(),
         state,
-        steps: Vec::new(),
+        steps: super::Steps::default(),
         source: BTreeSet::new(),
         settled,
         unwritten,
@@ -4857,12 +5415,38 @@ pub(super) fn contradictions(
     suite: &mut ConformanceSuite,
     refusals: &mut Vec<Refusal>,
 ) {
+    contradictions_among(ir, suite, refusals, |_| true);
+}
+
+/// [`contradictions`] over the one-time disclosure scenarios alone, which `disclosure::augment`
+/// arranges after the per-reading check. Every other scenario was checked in its own caller
+/// reading, whose model has the caller's values written in; walked again over the model as
+/// declared, a row field written from the caller (`sets: {owner: {caller: user_id}}`) is read as
+/// unknown and a branch its rows decided is refused (`caller_arranged_rows`, 2026-11-26).
+pub(super) fn disclosure_contradictions(
+    ir: &EssIr,
+    suite: &mut ConformanceSuite,
+    refusals: &mut Vec<Refusal>,
+) {
+    contradictions_among(ir, suite, refusals, |id| {
+        matches!(id, crate::scenario::ScenarioId::Disclosure { .. })
+    });
+}
+
+/// [`contradictions`] over the scenarios whose id `among` keeps.
+fn contradictions_among(
+    ir: &EssIr,
+    suite: &mut ConformanceSuite,
+    refusals: &mut Vec<Refusal>,
+    among: impl Fn(&crate::scenario::ScenarioId) -> bool,
+) {
     if !ir.commands().values().any(uses) {
         return;
     }
     let refused: Vec<(crate::scenario::ScenarioId, String)> = suite
         .scenarios
         .iter()
+        .filter(|(id, _)| among(id))
         .filter(|(_, scenario)| {
             scenario.steps.iter().any(|step| {
                 matches!(step, ScenarioStep::ExecuteCommand { command, .. }
@@ -5057,4 +5641,28 @@ pub(super) fn taken_tried() -> u64 {
 /// Adds `more` to the count of [`TRIED`] on this thread.
 pub(super) fn add_tried(more: u64) {
     TRIED.with(|it| it.set(it.get() + more));
+}
+
+thread_local! {
+    /// How many selectors [`Plan::arrange`] has arranged on this thread, rather than taken from what
+    /// an earlier attempt of the same branch arranged for the same counts.
+    static SELECTORS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// What `run` returns, and how many selectors [`Plan::arrange`] arranged on this thread while it
+/// ran, rather than taking them from what an earlier attempt arranged.
+pub(super) fn selectors_counting<R>(run: impl FnOnce() -> R) -> (R, u64) {
+    let before = SELECTORS.with(std::cell::Cell::get);
+    let out = run();
+    (out, SELECTORS.with(std::cell::Cell::get) - before)
+}
+
+/// The count of [`SELECTORS`] on this thread.
+pub(super) fn taken_selectors() -> u64 {
+    SELECTORS.with(std::cell::Cell::get)
+}
+
+/// Adds `more` to the count of [`SELECTORS`] on this thread.
+pub(super) fn add_selectors(more: u64) {
+    SELECTORS.with(|it| it.set(it.get() + more));
 }

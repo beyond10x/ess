@@ -14,7 +14,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::OnceLock;
+
+#[path = "support/explore_lanes.rs"]
+mod explore_lanes;
+
+use explore_lanes::{Checker, Language, Source};
 
 use serde_json::Value;
 
@@ -128,131 +132,98 @@ fn read_lane(out: &Path, cases: &Value, log: String) -> Lane {
     }
 }
 
-/// The Go lane: the emitted package as a module of its own, run with `go test`.
-fn go(root: &Path, spec: &str, cases: &Value) -> Lane {
-    let module = root.join("go");
-    let package = emit(spec, "go", &module);
-    std::fs::write(
-        module.join("go.mod"),
-        "module example.invalid/concurrent\n\ngo 1.24\n",
-    )
-    .unwrap();
-    for (from, to) in [
-        ("explore_target.go", "explore_target_test.go"),
+/// The emitted package with the fixture targets and the driver placed in it: Go runs it as the
+/// test binary of a module of its own, TypeScript compiles it with `tsc --noCheck` and runs it
+/// with `node --test`. Each case runs once per test run (`support/explore_lanes.rs`).
+const RUNNER: explore_lanes::Runner = explore_lanes::Runner {
+    name: "explore-concurrent",
+    go_module: "example.invalid/concurrent",
+    go_files: &[
         (
-            "explore_concurrent_billing_target.go",
+            "explore_target_test.go",
+            Source::Fixture("explore_target.go"),
+        ),
+        (
             "explore_concurrent_billing_target_test.go",
+            Source::Fixture("explore_concurrent_billing_target.go"),
         ),
         (
-            "explore_concurrent_retry_target.go",
             "explore_concurrent_retry_target_test.go",
+            Source::Fixture("explore_concurrent_retry_target.go"),
         ),
         (
-            "explore_concurrent_pair_target.go",
             "explore_concurrent_pair_target_test.go",
+            Source::Fixture("explore_concurrent_pair_target.go"),
         ),
         (
             "explore_concurrent_driver_test.go",
-            "explore_concurrent_driver_test.go",
+            Source::Fixture("explore_concurrent_driver_test.go"),
         ),
-    ] {
-        std::fs::copy(fixture(from), package.join(to)).expect("the fixture copies");
+    ],
+    go_run: "TestExploreConcurrent",
+    ts_files: &[
+        ("explore-target.mjs", Source::Fixture("explore-target.mjs")),
+        (
+            "explore-concurrent-billing-target.mjs",
+            Source::Fixture("explore-concurrent-billing-target.mjs"),
+        ),
+        (
+            "explore-concurrent-retry-target.mjs",
+            Source::Fixture("explore-concurrent-retry-target.mjs"),
+        ),
+        (
+            "explore-concurrent-pair-target.mjs",
+            Source::Fixture("explore-concurrent-pair-target.mjs"),
+        ),
+        (
+            "explore-concurrent-driver.mjs",
+            Source::Fixture("explore-concurrent-driver.mjs"),
+        ),
+    ],
+    ts_driver: "explore-concurrent-driver.mjs",
+    env_cases: "ESS_CONCURRENT_CASES",
+    env_out: "ESS_CONCURRENT_OUT",
+    env_spec: "ESS_CONCURRENT_SPEC",
+};
+
+/// One lane: `cases` of `spec` in `language`, each run as the only case of its driver run.
+fn lane(spec: &str, language: Language, cases: &Value, checker: Checker) -> Lane {
+    let cases = cases.as_array().expect("a case list");
+    if cases.is_empty() {
+        return Lane {
+            results: BTreeMap::new(),
+            problems: BTreeMap::new(),
+            histories: BTreeMap::new(),
+            splitmix64: String::new(),
+            log: String::new(),
+        };
     }
-    let out = root.join("out-go");
-    std::fs::create_dir_all(&out).unwrap();
-    let run = Command::new("go")
-        .args(["test", "./essconform", "-run", "TestExploreConcurrent"])
-        .args(["-count=1", "-v", "-timeout", "30m"])
-        .env("ESS_CONCURRENT_CASES", cases.to_string())
-        .env("ESS_CONCURRENT_OUT", &out)
-        .env("ESS_CONCURRENT_SPEC", root_of(spec))
-        .env("PATH", path_with_ess())
-        .env("GOWORK", "off")
-        .env_remove("ESS_EXPLORE_MUTANT")
-        .env_remove("ESS_EXPLORE_GRADE")
-        .current_dir(&module)
-        .output()
-        .expect("`go` is on PATH: the concurrent lane does not skip");
-    let log = printed(&run);
-    assert!(run.status.success(), "{log}");
-    for case in cases.as_array().unwrap() {
-        let line = format!(
-            "--- PASS: TestExploreConcurrent/{}",
-            case["name"].as_str().unwrap()
-        );
+    let ran = explore_lanes::run_with(&RUNNER, &root_of(spec), language, cases, checker);
+    let log = ran.log();
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let line = match language {
+            Language::Go => format!("--- PASS: TestExploreConcurrent/{name}"),
+            Language::TypeScript => format!("ok 1 - {name}"),
+        };
         assert!(
             log.lines().any(|it| it.trim_start().starts_with(&line)),
-            "`{line}` is not in the go log:\n{log}"
+            "`{line}` is not in the {language:?} log:\n{log}"
         );
     }
-    read_lane(&out, cases, log)
-}
-
-/// The TypeScript lane: the emitted package, compiled with `tsc --noCheck`, run with `node --test`.
-fn typescript(root: &Path, spec: &str, cases: &Value) -> Lane {
-    let package = emit(spec, "typescript", &root.join("typescript"));
-    for name in [
-        "explore-target.mjs",
-        "explore-concurrent-billing-target.mjs",
-        "explore-concurrent-retry-target.mjs",
-        "explore-concurrent-pair-target.mjs",
-        "explore-concurrent-driver.mjs",
-    ] {
-        std::fs::copy(fixture(name), package.join(name)).expect("the fixture copies");
-    }
-    std::fs::write(
-        package.join("runtime-test.tsconfig.json"),
-        r#"{"extends":"./tsconfig.json","compilerOptions":{"types":[],"noCheck":true}}"#,
-    )
-    .unwrap();
-    let compiled = Command::new("tsc")
-        .args(["--project", "runtime-test.tsconfig.json"])
-        .current_dir(&package)
-        .output()
-        .expect("`tsc` is on PATH: the concurrent lane does not skip");
-    assert!(compiled.status.success(), "{}", printed(&compiled));
-    let out = root.join("out-typescript");
-    std::fs::create_dir_all(&out).unwrap();
-    let run = Command::new("node")
-        .args(["--test", "explore-concurrent-driver.mjs"])
-        .env("ESS_CONCURRENT_CASES", cases.to_string())
-        .env("ESS_CONCURRENT_OUT", &out)
-        .env("ESS_CONCURRENT_SPEC", root_of(spec))
-        .env("PATH", path_with_ess())
-        .env_remove("ESS_EXPLORE_MUTANT")
-        .env_remove("ESS_EXPLORE_GRADE")
-        .current_dir(&package)
-        .output()
-        .expect("`node` is on PATH: the concurrent lane does not skip");
-    let log = printed(&run);
-    assert!(run.status.success(), "{log}");
-    for (index, case) in cases.as_array().unwrap().iter().enumerate() {
-        let line = format!("ok {} - {}", index + 1, case["name"].as_str().unwrap());
-        assert!(
-            log.lines().any(|it| it == line),
-            "`{line}` is not in the node log:\n{log}"
-        );
-    }
-    read_lane(&out, cases, log)
+    read_lane(&ran.out, &Value::Array(cases.clone()), log)
 }
 
 fn root_of(spec: &str) -> PathBuf {
     root().join(spec)
 }
 
-/// An empty directory, standing for a `PATH` on which there is no `ess`.
-fn no_ess(scratch: &Path) -> PathBuf {
-    let empty = scratch.join("empty-path");
-    std::fs::create_dir_all(&empty).unwrap();
-    empty
-}
-
-fn explore_cases(scratch: &Path) -> Value {
+fn explore_cases() -> Value {
     serde_json::json!([
         {"name": "correct", "target": "explore", "options": {"seeds": SEEDS}},
         {"name": "correct-again", "target": "explore", "options": {"seeds": SEEDS}},
         {"name": "lost-update", "target": "explore", "mutant": "lost-update", "options": {"seeds": SEEDS}},
-        {"name": "no-ess", "target": "explore", "pathEnv": no_ess(scratch), "options": {"seeds": 1}},
+        {"name": "no-ess", "target": "explore", "pathEnv": explore_lanes::EMPTY_PATH, "options": {"seeds": 1}},
         {"name": "answer-lost", "target": "explore", "mutant": "answer-lost", "options": {"seeds": SEEDS}},
         {"name": "stale-read", "target": "explore", "mutant": "stale-read", "options": {"seeds": SEEDS}},
         {"name": "close-unsupported", "target": "explore", "mutant": "close-unsupported", "options": {"seeds": 20}},
@@ -292,7 +263,8 @@ fn pair_cases() -> Value {
     ])
 }
 
-/// Every lane pair — explore, billing, retry and pair — run once for every test below.
+/// The (TypeScript, Go) lane pairs of explore, billing, retry and pair, each holding only the
+/// cases a test names, run side by side and each case once per test run.
 struct Lanes {
     explore: (Lane, Lane),
     billing: (Lane, Lane),
@@ -300,37 +272,76 @@ struct Lanes {
     pair: (Lane, Lane),
 }
 
-fn lanes() -> &'static Lanes {
-    static LANES: OnceLock<Lanes> = OnceLock::new();
-    LANES.get_or_init(|| {
-        let scratch = tempfile::tempdir().expect("a scratch directory");
-        let cases = explore_cases(scratch.path());
-        let explore = (
-            typescript(&scratch.path().join("explore"), EXPLORE, &cases),
-            go(&scratch.path().join("explore"), EXPLORE, &cases),
+/// The cases of `all` named in `names`, in the order of `all`.
+fn named(all: &Value, names: &[&str]) -> Value {
+    let all = all.as_array().expect("a case list");
+    for name in names {
+        assert!(
+            all.iter().any(|case| case["name"] == *name),
+            "no case is named `{name}`"
         );
-        let cases = billing_cases();
-        let billing = (
-            typescript(&scratch.path().join("billing"), BILLING, &cases),
-            go(&scratch.path().join("billing"), BILLING, &cases),
-        );
-        let cases = retry_cases();
-        let retry = (
-            typescript(&scratch.path().join("retry"), RETRY, &cases),
-            go(&scratch.path().join("retry"), RETRY, &cases),
-        );
-        let cases = pair_cases();
-        let pair = (
-            typescript(&scratch.path().join("pair"), PAIR, &cases),
-            go(&scratch.path().join("pair"), PAIR, &cases),
-        );
-        Lanes {
-            explore,
-            billing,
-            retry,
-            pair,
-        }
-    })
+    }
+    Value::Array(
+        all.iter()
+            .filter(|case| names.contains(&case["name"].as_str().unwrap()))
+            .cloned()
+            .collect(),
+    )
+}
+
+fn lanes(explore: &[&str], billing: &[&str], retry: &[&str], pair: &[&str]) -> Lanes {
+    lanes_under(Checker::Ess, explore, billing, retry, pair)
+}
+
+/// [`lanes`] with `true` for `ess` ([`Checker::True`]): the same histories, and no verdict, for a test
+/// that reads only histories.
+fn histories(explore: &[&str], billing: &[&str], retry: &[&str], pair: &[&str]) -> Lanes {
+    lanes_under(Checker::True, explore, billing, retry, pair)
+}
+
+fn lanes_under(
+    checker: Checker,
+    explore: &[&str],
+    billing: &[&str],
+    retry: &[&str],
+    pair: &[&str],
+) -> Lanes {
+    let groups = [
+        (EXPLORE, named(&explore_cases(), explore)),
+        (BILLING, named(&billing_cases(), billing)),
+        (RETRY, named(&retry_cases(), retry)),
+        (PAIR, named(&pair_cases(), pair)),
+    ];
+    let mut pairs = std::thread::scope(|scope| {
+        let handles: Vec<_> = groups
+            .iter()
+            .map(|(spec, cases)| {
+                (
+                    scope.spawn(move || lane(spec, Language::TypeScript, cases, checker)),
+                    scope.spawn(move || lane(spec, Language::Go, cases, checker)),
+                )
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|(typescript, go)| {
+                let joined = |handle: std::thread::ScopedJoinHandle<'_, Lane>| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                };
+                (joined(typescript), joined(go))
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+    });
+    let mut next = || pairs.next().expect("one pair per group");
+    Lanes {
+        explore: next(),
+        billing: next(),
+        retry: next(),
+        pair: next(),
+    }
 }
 
 fn result<'a>(lane: &'a Lane, name: &str) -> &'a Value {
@@ -350,7 +361,8 @@ fn count(value: &Value, key: &str) -> u64 {
 
 #[test]
 fn the_correct_explore_target_gives_no_violation_and_no_unknown_over_200_seeds() {
-    for lane in [&lanes().explore.0, &lanes().explore.1] {
+    let lanes = lanes(&["correct"], &[], &[], &[]);
+    for lane in [&lanes.explore.0, &lanes.explore.1] {
         let correct = result(lane, "correct");
         println!(
             "correct: {} violation(s), {} unknown, {} linearizable of {SEEDS}",
@@ -371,7 +383,8 @@ fn the_correct_explore_target_gives_no_violation_and_no_unknown_over_200_seeds()
 
 #[test]
 fn the_lost_update_mutant_gives_a_violation_under_at_least_one_of_200_seeds() {
-    for lane in [&lanes().explore.0, &lanes().explore.1] {
+    let lanes = lanes(&["lost-update"], &[], &[], &[]);
+    for lane in [&lanes.explore.0, &lanes.explore.1] {
         let lost = result(lane, "lost-update");
         println!(
             "lost-update: {} violation(s), {} unknown, {} linearizable of {SEEDS}; first failing seed {}",
@@ -400,7 +413,8 @@ fn the_lost_update_mutant_gives_a_violation_under_at_least_one_of_200_seeds() {
 
 #[test]
 fn the_lost_update_violations_are_checked_again_by_ess_and_are_violations() {
-    let lane = &lanes().explore.1;
+    let lanes = lanes(&["lost-update"], &[], &[], &[]);
+    let lane = &lanes.explore.1;
     let lost = result(lane, "lost-update");
     let seed = lost["failure"]["seed"].as_u64().unwrap();
     let scratch = tempfile::tempdir().unwrap();
@@ -420,7 +434,8 @@ fn the_lost_update_violations_are_checked_again_by_ess_and_are_violations() {
 
 #[test]
 fn the_same_seed_writes_the_same_history_bytes_on_two_runs_in_each_language() {
-    for lane in [&lanes().explore.0, &lanes().explore.1] {
+    let lanes = lanes(&["correct", "correct-again"], &[], &[], &[]);
+    for lane in [&lanes.explore.0, &lanes.explore.1] {
         let first = &lane.histories["correct"];
         let second = &lane.histories["correct-again"];
         assert_eq!(first.len() as u64, SEEDS);
@@ -438,7 +453,8 @@ fn the_same_seed_writes_the_same_history_bytes_on_two_runs_in_each_language() {
 
 #[test]
 fn both_languages_write_the_same_explore_histories_and_verdicts() {
-    let (typescript, go) = &lanes().explore;
+    let lanes = lanes(&["correct", "lost-update"], &[], &[], &[]);
+    let (typescript, go) = &lanes.explore;
     for name in ["correct", "lost-update"] {
         assert_eq!(
             typescript.histories[name], go.histories[name],
@@ -450,7 +466,8 @@ fn both_languages_write_the_same_explore_histories_and_verdicts() {
 
 #[test]
 fn go_and_typescript_write_equal_bytes_from_the_same_seed_over_examples_billing() {
-    let (typescript, go) = &lanes().billing;
+    let lanes = lanes(&[], &["billing"], &[], &[]);
+    let (typescript, go) = &lanes.billing;
     let ts = &typescript.histories["billing"];
     assert_eq!(ts.len() as u64, BILLING_SEEDS);
     assert_eq!(ts, &go.histories["billing"]);
@@ -498,20 +515,31 @@ fn go_and_typescript_write_equal_bytes_from_the_same_seed_over_examples_billing(
 
 #[test]
 fn every_written_history_is_admitted_and_is_the_readers_own_spelling() {
-    let lanes = lanes();
+    let written = histories(
+        &[
+            "correct",
+            "lost-update",
+            "answer-lost",
+            "close-unsupported",
+            "stale-read",
+        ],
+        &["billing", "billing-injected", "double-apply-injected"],
+        &["retry", "retry-injected", "unretained-injected"],
+        &[],
+    );
     for (lane, name, spec) in [
-        (&lanes.explore.0, "correct", EXPLORE),
-        (&lanes.explore.1, "lost-update", EXPLORE),
-        (&lanes.explore.0, "answer-lost", EXPLORE),
-        (&lanes.explore.1, "close-unsupported", EXPLORE),
-        (&lanes.explore.0, "stale-read", EXPLORE),
-        (&lanes.explore.1, "stale-read", EXPLORE),
-        (&lanes.billing.0, "billing", BILLING),
-        (&lanes.billing.1, "double-apply-injected", BILLING),
-        (&lanes.retry.0, "retry", RETRY),
-        (&lanes.billing.1, "billing-injected", BILLING),
-        (&lanes.retry.0, "retry-injected", RETRY),
-        (&lanes.retry.1, "unretained-injected", RETRY),
+        (&written.explore.0, "correct", EXPLORE),
+        (&written.explore.1, "lost-update", EXPLORE),
+        (&written.explore.0, "answer-lost", EXPLORE),
+        (&written.explore.1, "close-unsupported", EXPLORE),
+        (&written.explore.0, "stale-read", EXPLORE),
+        (&written.explore.1, "stale-read", EXPLORE),
+        (&written.billing.0, "billing", BILLING),
+        (&written.billing.1, "double-apply-injected", BILLING),
+        (&written.retry.0, "retry", RETRY),
+        (&written.billing.1, "billing-injected", BILLING),
+        (&written.retry.0, "retry-injected", RETRY),
+        (&written.retry.1, "unretained-injected", RETRY),
     ] {
         let digest = spec_digest(spec);
         for (seed, bytes) in &lane.histories[name] {
@@ -526,6 +554,26 @@ fn every_written_history_is_admitted_and_is_the_readers_own_spelling() {
             );
         }
     }
+    // The histories above were written with `true` for `ess`: they are the bytes this tree's `ess`
+    // judging each one leaves, a case without and a case with violations among them.
+    let judged = lanes(&["close-unsupported"], &[], &["unretained-injected"], &[]);
+    let unjudged = histories(&["close-unsupported"], &[], &["unretained-injected"], &[]);
+    for (judged, unjudged, name) in [
+        (&judged.explore, &unjudged.explore, "close-unsupported"),
+        (&judged.retry, &unjudged.retry, "unretained-injected"),
+    ] {
+        for (judged, unjudged) in [(&judged.0, &unjudged.0), (&judged.1, &unjudged.1)] {
+            assert!(
+                !judged.histories[name].is_empty(),
+                "`{name}` wrote no history"
+            );
+            assert_eq!(
+                judged.histories[name], unjudged.histories[name],
+                "`{name}`: a verdict changed what was written"
+            );
+        }
+    }
+    assert!(count(result(&judged.retry.1, "unretained-injected"), "violations") >= 1);
 }
 
 fn spec_digest(spec: &str) -> ess_conformance::history::SpecDigest {
@@ -555,16 +603,17 @@ fn splitmix64(seed: u64, count: usize) -> Vec<u64> {
 
 #[test]
 fn seed_one_schedules_with_the_same_splitmix64_outputs_in_rust_typescript_and_go() {
+    let lanes = lanes(&["clients-one"], &["billing"], &[], &[]);
     let expected = splitmix64(1, 5)
         .iter()
         .map(u64::to_string)
         .collect::<Vec<_>>()
         .join(" ");
     for lane in [
-        &lanes().explore.0,
-        &lanes().explore.1,
-        &lanes().billing.0,
-        &lanes().billing.1,
+        &lanes.explore.0,
+        &lanes.explore.1,
+        &lanes.billing.0,
+        &lanes.billing.1,
     ] {
         assert_eq!(lane.splitmix64, expected);
     }
@@ -574,7 +623,8 @@ fn seed_one_schedules_with_the_same_splitmix64_outputs_in_rust_typescript_and_go
 
 #[test]
 fn without_ess_on_path_the_concurrent_mode_fails_naming_ess() {
-    for lane in [&lanes().explore.0, &lanes().explore.1] {
+    let lanes = lanes(&["no-ess"], &[], &[], &[]);
+    for lane in [&lanes.explore.0, &lanes.explore.1] {
         let refusal = lane.results["no-ess"]
             .as_ref()
             .expect_err("the concurrent mode fails without `ess`");
@@ -585,7 +635,7 @@ fn without_ess_on_path_the_concurrent_mode_fails_naming_ess() {
             "nothing ran: {refusal}"
         );
     }
-    let (typescript, go) = &lanes().explore;
+    let (typescript, go) = &lanes.explore;
     assert_eq!(typescript.results["no-ess"], go.results["no-ess"]);
 }
 
@@ -720,7 +770,8 @@ fn operations(lane: &Lane, name: &str) -> Vec<Value> {
 
 #[test]
 fn a_call_whose_answer_was_lost_is_written_indeterminate_counted_and_passes() {
-    for lane in [&lanes().explore.0, &lanes().explore.1] {
+    let lanes = lanes(&["answer-lost"], &[], &[], &[]);
+    for lane in [&lanes.explore.0, &lanes.explore.1] {
         let lost = result(lane, "answer-lost");
         let written = operations(lane, "answer-lost")
             .iter()
@@ -740,7 +791,7 @@ fn a_call_whose_answer_was_lost_is_written_indeterminate_counted_and_passes() {
         assert_eq!(count(lost, "unknown"), 0, "{lost}");
         assert_eq!(lane.problems["answer-lost"], "none");
     }
-    let (typescript, go) = &lanes().explore;
+    let (typescript, go) = &lanes.explore;
     assert_eq!(
         typescript.histories["answer-lost"],
         go.histories["answer-lost"]
@@ -752,8 +803,14 @@ fn a_call_whose_answer_was_lost_is_written_indeterminate_counted_and_passes() {
 
 #[test]
 fn an_unsupported_command_is_left_out_and_fails_the_check_unless_accepted() {
+    let lanes = lanes(
+        &["close-unsupported", "close-unsupported-allowed"],
+        &[],
+        &[],
+        &[],
+    );
     let reason = "the target does not expose it: CloseTicket is not exposed";
-    for lane in [&lanes().explore.0, &lanes().explore.1] {
+    for lane in [&lanes.explore.0, &lanes.explore.1] {
         let refused = result(lane, "close-unsupported");
         assert_eq!(
             refused["excluded"],
@@ -779,7 +836,7 @@ fn an_unsupported_command_is_left_out_and_fails_the_check_unless_accepted() {
         );
         assert_eq!(lane.problems["close-unsupported-allowed"], "none");
     }
-    let (typescript, go) = &lanes().explore;
+    let (typescript, go) = &lanes.explore;
     assert_eq!(
         typescript.histories["close-unsupported"],
         go.histories["close-unsupported"]
@@ -790,7 +847,8 @@ fn an_unsupported_command_is_left_out_and_fails_the_check_unless_accepted() {
 
 #[test]
 fn a_client_count_outside_two_to_four_is_refused_with_one_message_in_both_languages() {
-    let (typescript, go) = &lanes().explore;
+    let lanes = lanes(&["clients-five", "clients-one"], &[], &[], &[]);
+    let (typescript, go) = &lanes.explore;
     for (name, clients) in [("clients-five", 5), ("clients-one", 1)] {
         let refusal = typescript.results[name]
             .as_ref()
@@ -811,7 +869,13 @@ fn a_client_count_outside_two_to_four_is_refused_with_one_message_in_both_langua
 
 #[test]
 fn a_negative_seed_count_seed_or_call_count_is_refused_with_one_message_in_both_languages() {
-    let (typescript, go) = &lanes().explore;
+    let lanes = lanes(
+        &["seeds-negative", "seed-negative", "calls-negative"],
+        &[],
+        &[],
+        &[],
+    );
+    let (typescript, go) = &lanes.explore;
     for (name, message) in [
         (
             "seeds-negative",
@@ -856,7 +920,8 @@ fn injected_total(result: &Value, kind: &str) -> u64 {
 #[test]
 fn injection_over_examples_billing_writes_equal_bytes_in_go_and_typescript_and_stays_linearizable()
 {
-    let (typescript, go) = &lanes().billing;
+    let lanes = lanes(&[], &["billing", "billing-injected"], &[], &[]);
+    let (typescript, go) = &lanes.billing;
     let ts = &typescript.histories["billing-injected"];
     assert_eq!(ts.len() as u64, BILLING_SEEDS);
     assert_eq!(ts, &go.histories["billing-injected"]);
@@ -903,7 +968,18 @@ fn injection_over_examples_billing_writes_equal_bytes_in_go_and_typescript_and_s
 #[test]
 fn a_client_retry_of_a_command_declaring_replays_is_written_equally_and_catches_an_unretained_target(
 ) {
-    let (typescript, go) = &lanes().retry;
+    let lanes = lanes(
+        &[],
+        &[],
+        &[
+            "retry",
+            "retry-injected",
+            "unretained",
+            "unretained-injected",
+        ],
+        &[],
+    );
+    let (typescript, go) = &lanes.retry;
     for name in [
         "retry",
         "retry-injected",
@@ -976,7 +1052,7 @@ const BILLING_VIEWS: [&str; 2] = [
 
 #[test]
 fn the_explorers_read_every_view_and_write_rows_only_on_an_answered_read() {
-    let lanes = lanes();
+    let lanes = lanes(&["correct"], &["billing"], &["retry"], &[]);
     for (lane, name, views) in [
         (&lanes.explore.0, "correct", &EXPLORE_VIEWS[..]),
         (&lanes.explore.1, "correct", &EXPLORE_VIEWS[..]),
@@ -1013,7 +1089,12 @@ fn the_explorers_read_every_view_and_write_rows_only_on_an_answered_read() {
 
 #[test]
 fn a_go_history_and_a_typescript_history_from_one_seed_are_equal_bytes_reads_included() {
-    let lanes = lanes();
+    let lanes = lanes(
+        &["correct", "stale-read"],
+        &["double-apply", "double-apply-injected"],
+        &["retry-injected"],
+        &[],
+    );
     for (pair, name, views) in [
         (&lanes.explore, "correct", &EXPLORE_VIEWS[..]),
         (&lanes.explore, "stale-read", &EXPLORE_VIEWS[..]),
@@ -1036,7 +1117,8 @@ fn a_go_history_and_a_typescript_history_from_one_seed_are_equal_bytes_reads_inc
 
 #[test]
 fn the_stale_read_mutant_gives_a_read_violation_under_at_least_one_of_200_seeds() {
-    for lane in [&lanes().explore.0, &lanes().explore.1] {
+    let lanes = lanes(&["correct", "stale-read"], &[], &[], &[]);
+    for lane in [&lanes.explore.0, &lanes.explore.1] {
         let stale = result(lane, "stale-read");
         println!(
             "stale-read: {} violation(s), {} unknown, {} linearizable of {SEEDS}; first failing seed {}",
@@ -1064,7 +1146,8 @@ fn the_stale_read_mutant_gives_a_read_violation_under_at_least_one_of_200_seeds(
 
 #[test]
 fn double_apply_on_redelivery_is_caught_through_a_view_read_with_injection_and_missed_without() {
-    let (typescript, go) = &lanes().billing;
+    let lanes = lanes(&[], &["double-apply", "double-apply-injected"], &[], &[]);
+    let (typescript, go) = &lanes.billing;
     for lane in [typescript, go] {
         let without = result(lane, "double-apply");
         assert_eq!(count(without, "histories"), SEEDS, "{without}");
@@ -1100,7 +1183,13 @@ fn double_apply_on_redelivery_is_caught_through_a_view_read_with_injection_and_m
 /// shows, and the lost box creations must not hide it.
 #[test]
 fn a_lost_creation_of_one_entity_never_withholds_a_row_of_another_entitys_view() {
-    let (typescript, go) = &lanes().pair;
+    let lanes = lanes(
+        &[],
+        &[],
+        &[],
+        &["pair", "box-lost", "box-lost-phantom-crate"],
+    );
+    let (typescript, go) = &lanes.pair;
     for name in ["pair", "box-lost", "box-lost-phantom-crate"] {
         assert_eq!(
             typescript.histories[name], go.histories[name],
@@ -1452,41 +1541,63 @@ fn a_seed_drawn_inside_a_multi_seed_run_replays_alone_the_same_sequence() {
     );
 }
 
+/// The walk-parity package: the external double and [`WALK_CONCURRENT_GO`] /
+/// [`WALK_CONCURRENT_TS`] placed in it. Each case runs once per test run
+/// (`support/explore_lanes.rs`).
+const WALK_RUNNER: explore_lanes::Runner = explore_lanes::Runner {
+    name: "explore-concurrent-walk",
+    go_module: "example.invalid/walk",
+    go_files: &[
+        (
+            "explore_external_target_test.go",
+            Source::Fixture("explore_external_target.go"),
+        ),
+        (
+            "walk_parity_driver_test.go",
+            Source::Text(WALK_CONCURRENT_GO),
+        ),
+    ],
+    go_run: "TestWalkConcurrent",
+    ts_files: &[
+        (
+            "explore-external-target.mjs",
+            Source::Fixture("explore-external-target.mjs"),
+        ),
+        ("walk-parity-driver.mjs", Source::Text(WALK_CONCURRENT_TS)),
+    ],
+    ts_driver: "walk-parity-driver.mjs",
+    env_cases: "ESS_WALK_CASES",
+    env_out: "ESS_WALK_DIR",
+    env_spec: "ESS_WALK_SPEC",
+};
+
 /// Runs every concurrent case of `cases` against the package emitted for `spec`, in Go and in
 /// TypeScript, through [`WALK_CONCURRENT_GO`] and [`WALK_CONCURRENT_TS`].
-fn walk_concurrent(scratch: &Path, spec: &Path, cases: &Value) -> (Lane, Lane) {
-    let go_out = scratch.join("out-go");
-    let typescript_out = scratch.join("out-typescript");
-    for out in [&go_out, &typescript_out] {
-        std::fs::create_dir_all(out).unwrap();
-    }
-    let log = walk_go(
-        &scratch.join("go-lane"),
+fn walk_concurrent(spec: &Path, cases: &Value) -> (Lane, Lane) {
+    walk_concurrent_under(spec, cases, Checker::Ess)
+}
+
+/// [`walk_concurrent`] under `checker`.
+fn walk_concurrent_under(spec: &Path, cases: &Value, checker: Checker) -> (Lane, Lane) {
+    let (typescript, go) = explore_lanes::both_with(
+        &WALK_RUNNER,
         spec,
-        &[(
-            "explore_external_target.go",
-            "explore_external_target_test.go",
-        )],
-        WALK_CONCURRENT_GO,
-        "TestWalkConcurrent",
-        &[
-            ("ESS_WALK_CASES", cases.to_string()),
-            ("ESS_WALK_DIR", go_out.display().to_string()),
-        ],
+        cases.as_array().expect("a case list"),
+        checker,
     );
-    let go = read_lane(&go_out, cases, log);
-    let log = walk_typescript(
-        &scratch.join("typescript-lane"),
-        spec,
-        &["explore-external-target.mjs"],
-        WALK_CONCURRENT_TS,
-        &[
-            ("ESS_WALK_CASES", cases.to_string()),
-            ("ESS_WALK_DIR", typescript_out.display().to_string()),
-        ],
+    let go_log = go.log();
+    assert!(go_log.contains("--- PASS: TestWalkConcurrent"), "{go_log}");
+    let typescript_log = typescript.log();
+    assert!(
+        typescript_log
+            .lines()
+            .any(|line| line.starts_with("ok 1 - ")),
+        "{typescript_log}"
     );
-    let typescript = read_lane(&typescript_out, cases, log);
-    (typescript, go)
+    (
+        read_lane(&typescript.out, cases, typescript_log),
+        read_lane(&go.out, cases, go_log),
+    )
 }
 
 /// Runs `ExploreConcurrent` once per case in `ESS_WALK_CASES` against the external double or the
@@ -1685,7 +1796,7 @@ fn external_cases() -> Value {
 /// first, so the model never admits `declined` (`amount >= 1000`, `external:`) and synthesis
 /// refuses it; declared first, it is a branch an input from 1000 up may take, which is what a
 /// concurrent history must be able to show.
-fn reachable_external_spec(scratch: &Path) -> PathBuf {
+fn reachable_external_spec() -> PathBuf {
     let declined = "      - name: declined
         when: amount >= 1000
         external: the card network declines
@@ -1699,20 +1810,13 @@ fn reachable_external_spec(scratch: &Path) -> PathBuf {
         &format!("{declined}      - name: authorized\n"),
         1,
     );
-    let path = scratch.join("reachable-external.yaml");
-    std::fs::write(&path, source).unwrap();
-    path
+    explore_lanes::spec_file("reachable-external.yaml", &source)
 }
 
 /// The external lane pair: [`reachable_external_spec`] explored concurrently, once for every test
 /// below.
-fn external_lanes() -> &'static (Lane, Lane) {
-    static LANES: OnceLock<(Lane, Lane)> = OnceLock::new();
-    LANES.get_or_init(|| {
-        let scratch = tempfile::tempdir().expect("a scratch directory");
-        let spec = reachable_external_spec(scratch.path());
-        walk_concurrent(scratch.path(), &spec, &external_cases())
-    })
+fn external_lanes() -> (Lane, Lane) {
+    walk_concurrent(&reachable_external_spec(), &external_cases())
 }
 
 /// beyond10x/ess#576, finding 2: concurrent exploration arranges an `external:` cause through
@@ -1720,7 +1824,7 @@ fn external_lanes() -> &'static (Lane, Lane) {
 /// answer reaches — a capture failure that leaves its payment pending — is caught.
 #[test]
 fn concurrent_exploration_arranges_external_branches_and_catches_a_backend_dependent_defect() {
-    let (typescript, go) = external_lanes();
+    let (typescript, go) = &external_lanes();
     for name in ["external", "fail-keeps-pending", "cannot-arrange"] {
         assert_eq!(
             typescript.histories[name], go.histories[name],
@@ -1840,10 +1944,9 @@ fn an_older_history_reads_and_writes_back_unchanged_and_the_format1_reader_refus
     }
 }
 /// `calc.core`: one command and no entity, the shape of the model beyond10x/ess#576 was found on.
-fn calc_spec(scratch: &Path) -> PathBuf {
-    let path = scratch.join("calc.yaml");
-    std::fs::write(
-        &path,
+fn calc_spec() -> PathBuf {
+    explore_lanes::spec_file(
+        "calc.yaml",
         "format: ess/6
 system: calc
 version: v1
@@ -1890,8 +1993,6 @@ events:
         type: Integer
 ",
     )
-    .unwrap();
-    path
 }
 
 fn calc_cases() -> Value {
@@ -1908,8 +2009,8 @@ fn calc_cases() -> Value {
 #[test]
 fn check_history_holds_each_answer_to_its_recorded_input_and_events_on_a_model_without_entities() {
     let scratch = tempfile::tempdir().expect("a scratch directory");
-    let spec = calc_spec(scratch.path());
-    let (typescript, go) = walk_concurrent(scratch.path(), &spec, &calc_cases());
+    let spec = calc_spec();
+    let (typescript, go) = walk_concurrent(&spec, &calc_cases());
     for name in ["calc", "wrong-outcome", "wrong-events"] {
         assert_eq!(
             typescript.histories[name], go.histories[name],
@@ -2134,12 +2235,11 @@ mod adversary_external_answer_unarranged {
     /// from a correct one, in any of 200 histories.
     #[test]
     fn concurrent_exploration_catches_an_external_answer_nobody_arranged() {
-        let scratch = tempfile::tempdir().expect("a scratch directory");
-        let spec = reachable_external_spec(scratch.path());
+        let spec = reachable_external_spec();
         let cases = serde_json::json!([
             {"name": "declines-unasked", "target": "external", "mutant": "declines-unasked", "options": {"seeds": SEEDS}},
         ]);
-        let (typescript, go) = walk_concurrent(scratch.path(), &spec, &cases);
+        let (typescript, go) = walk_concurrent(&spec, &cases);
         let mut missed = Vec::new();
         for (lane, name) in [(&typescript, "TypeScript"), (&go, "Go")] {
             let planted = result(lane, "declines-unasked");
@@ -2230,8 +2330,40 @@ mod adversary_every_call_records {
 
     #[test]
     fn every_command_call_of_every_lane_records_its_input_and_every_answered_one_its_events() {
-        let all = lanes();
-        let external = external_lanes();
+        // Histories only: written with `true` for `ess` ([`Checker::True`]), no verdict is read.
+        let lanes = histories(
+            &[
+                "correct",
+                "correct-again",
+                "lost-update",
+                "no-ess",
+                "answer-lost",
+                "stale-read",
+                "close-unsupported",
+                "close-unsupported-allowed",
+                "clients-five",
+                "clients-one",
+                "seeds-negative",
+                "seed-negative",
+                "calls-negative",
+            ],
+            &[
+                "billing",
+                "billing-injected",
+                "double-apply",
+                "double-apply-injected",
+            ],
+            &[
+                "retry",
+                "retry-injected",
+                "unretained",
+                "unretained-injected",
+            ],
+            &["pair", "box-lost", "box-lost-phantom-crate"],
+        );
+        let all = lanes;
+        let external =
+            &walk_concurrent_under(&reachable_external_spec(), &external_cases(), Checker::True);
         let mut missing = Vec::new();
         let mut seen = BTreeMap::<&str, u64>::new();
         for (pair, label) in [
@@ -2306,12 +2438,11 @@ mod adversary_wrong_payload {
 
     #[test]
     fn concurrent_exploration_catches_a_payload_the_input_does_not_give() {
-        let scratch = tempfile::tempdir().expect("a scratch directory");
-        let spec = calc_spec(scratch.path());
+        let spec = calc_spec();
         let cases = serde_json::json!([
             {"name": "wrong-payload", "target": "calc", "mutant": "wrong-payload", "options": {"seeds": SEEDS}},
         ]);
-        let (typescript, go) = walk_concurrent(scratch.path(), &spec, &cases);
+        let (typescript, go) = walk_concurrent(&spec, &cases);
         let mut missed = Vec::new();
         for (lane, name) in [(&typescript, "TypeScript"), (&go, "Go")] {
             let planted = result(lane, "wrong-payload");
@@ -2325,4 +2456,13 @@ mod adversary_wrong_payload {
         }
         assert!(missed.is_empty(), "{}", missed.join("\n"));
     }
+}
+
+/// Emits every package this file's tests run, for `task explore-lanes` to compile before them.
+/// A step of that task, never a test of the suite.
+#[test]
+#[ignore = "generator: `task explore-lanes` runs it before the tests"]
+fn write_the_explore_lanes() {
+    explore_lanes::write(&RUNNER, &[EXPLORE, BILLING, RETRY, PAIR].map(root_of));
+    explore_lanes::write(&WALK_RUNNER, &[reachable_external_spec(), calc_spec()]);
 }

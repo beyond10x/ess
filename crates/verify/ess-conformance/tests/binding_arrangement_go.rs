@@ -9,6 +9,7 @@
 
 mod support_binding_arrangement;
 mod support_go;
+mod support_go_once;
 
 use std::collections::BTreeMap;
 
@@ -65,39 +66,30 @@ fn go_fails_a_dispatcher_without_the_binding_and_a_destination_left_ineligible()
 
 #[test]
 fn go_fails_every_drop_control() {
-    let suite = suite();
+    let package = support_go_once::Package::new("drop", &suite());
     for (label, verdicts) in [
         (
             "zero",
-            support_go::assert_parity("drop-zero", &suite, interpreted(&without_kicked_starts())),
+            package.assert_parity("drop-zero", interpreted(&without_kicked_starts())),
         ),
         (
             "retry",
-            support_go::assert_parity("drop-retry", &suite, interpreted(&kicked_retries())),
+            package.assert_parity("drop-retry", interpreted(&kicked_retries())),
         ),
         (
             "malformed",
-            support_go::assert_parity(
+            package.assert_parity(
                 "drop-malformed",
-                &suite,
                 Faulty::new(FIXTURE, Fault::MalformedRetry),
             ),
         ),
         (
             "success",
-            support_go::assert_parity(
-                "drop-success",
-                &suite,
-                Faulty::new(FIXTURE, Fault::SwallowForce),
-            ),
+            package.assert_parity("drop-success", Faulty::new(FIXTURE, Fault::SwallowForce)),
         ),
         (
             "late",
-            support_go::assert_parity(
-                "drop-late",
-                &suite,
-                Faulty::new(FIXTURE, Fault::LateRetry(90)),
-            ),
+            package.assert_parity("drop-late", Faulty::new(FIXTURE, Fault::LateRetry(90))),
         ),
     ] {
         assert_eq!(verdicts[DROP], "failed", "{label}: {:?}", failed(&verdicts));

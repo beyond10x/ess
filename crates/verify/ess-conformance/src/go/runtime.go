@@ -58,7 +58,7 @@ import (
 // whose effect is check_not_emitted (ess_conformance's synthesize::CHECK_NOT_EMITTED).
 // tests/coverage_refusal_catalogue.rs holds all three to the Rust catalogues, vector by vector.
 const (
-	newestGeneratedRefusal = 25
+	newestGeneratedRefusal = 26
 	newestAuthoredRefusal  = 47
 )
 
@@ -101,7 +101,7 @@ func suiteReference(value any) error {
 //
 // Keep this aligned with the emitter's capability boundary. New majors require admission,
 // execution and report parity; changing this number alone supplies none of those semantics.
-const newestSuiteMajor = 65
+const newestSuiteMajor = 67
 
 // suiteMajorsNotRead are the majors below newestSuiteMajor that other work has allocated and this
 // runtime has no reader for yet. A suite labelled with one is refused by version, never read as
@@ -1909,7 +1909,7 @@ func Run(t *testing.T, newTarget func() Target) {
 		t.Fatalf("suite admission: %v", err)
 	}
 	if suiteMajor(suite.Provenance.SuiteVersion) >= 8 && config.version != "2" {
-		t.Fatalf("suite/8 through /65 require explicit ESS_REPORT_FORMAT=2 before execution")
+		t.Fatalf("suite/8 through /67 require explicit ESS_REPORT_FORMAT=2 before execution")
 	}
 	if (suite.Provenance.SuiteVersion == "ess-conformance/5" || suite.Provenance.SuiteVersion == "ess-conformance/6" || suite.Provenance.SuiteVersion == "ess-conformance/7") && config.version != "2" {
 		t.Fatalf("suite/5, /6 and /7 require explicit ESS_REPORT_FORMAT=2 before execution")
@@ -4936,6 +4936,10 @@ func admitSuiteDocument(raw string, explicit bool) (Suite, error) {
 				// An input that breaks an entity invariant (beyond10x/ess#738).
 				if row, ok := item.(map[string]any); ok && row["code"] == "ESS-SYNTH-025" && major < 65 {
 					return suite, fmt.Errorf("invariant input refusals require suite/65")
+				}
+				// A guard comparing a minted identity with a literal of the suite (0.99.16).
+				if row, ok := item.(map[string]any); ok && row["code"] == "ESS-SYNTH-026" && major < 65 {
+					return suite, fmt.Errorf("minted identity refusals require suite/65")
 				}
 			}
 		}

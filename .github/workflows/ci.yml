@@ -60,6 +60,9 @@ jobs:
   # those the merge commit Actions tests changes against its first parent, the base; anything the
   # step cannot read decides `false`. The path patterns are written once, at the top of the
   # `plan-only` step. `ci_lanes.rs` runs the step against real Git histories.
+  # On the same runs its `synthesis` step decides whether the slow lane runs the synthesis sweeps:
+  # `false` when the synthesis sources stamp is the base's and no file holding a sweep changed;
+  # anything it cannot read decides `true`, and every other run leaves it empty and runs them.
   diff:
     name: Changed paths
     runs-on: ubuntu-latest
@@ -69,6 +72,7 @@ jobs:
     outputs:
       plan-only: ${{ steps.plan-only.outputs.plan-only }}
       slow: ${{ steps.slow.outputs.slow }}
+      synthesis: ${{ steps.synthesis.outputs.synthesis }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: ${{ env.PLAN_ONLY_CANDIDATE == 'true' }}
@@ -134,7 +138,7 @@ jobs:
         run: |
           set -euo pipefail
           skippable=('.engineering/?*' 'docs/*' 'website/*' '*.md' 'release-notes/*' 'crates/ui/*' 'crates/infra/*' 'crates/edge/ess-xtask/*')
-          needed=('.engineering/repro/*' 'website/docs/start/*' 'website/docs/getting-started.md' 'crates/edge/ess-xtask/src/slow_lane.rs')
+          needed=('.engineering/repro/*' 'website/docs/start/*' 'website/docs/getting-started.md' 'crates/edge/ess-xtask/src/slow_lane.rs' 'crates/edge/ess-xtask/src/main.rs' 'crates/edge/ess-xtask/Cargo.toml')
           decide() {
             echo "$2"
             echo "slow=$1" >> "$GITHUB_OUTPUT"
@@ -172,6 +176,42 @@ jobs:
           done < "$list"
           [ "$count" -gt 0 ] || decide true "running the slow lane: the pull request changes no path"
           decide false "skipping the slow lane: all $count changed paths match ${skippable[*]} and none ${needed[*]}"
+
+      - name: Decide whether the synthesis sources or the synthesis sweeps changed
+        id: synthesis
+        if: ${{ env.PLAN_ONLY_CANDIDATE == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The slow lane's synthesis sweeps (`slow lane: synthesis sweep:`) run unless the stamp of
+          # the synthesis sources is the base's and no file that holds a sweep changed. The stamp
+          # moves with every source of synthesis and every model, held by the test step's
+          # `the_synthesis_sources_digest_matches_the_committed_stamp`. Blobs are compared by id.
+          stamp='crates/verify/ess-conformance/tests/fixtures/synthesis-sources.digest'
+          sweeps=('crates/verify/ess-conformance/tests/adversary_u22_pass1.rs' 'crates/verify/ess-conformance/tests/adversary_u22_pass2.rs' 'crates/verify/ess-conformance/tests/adversary_u22_pass3.rs')
+          decide() {
+            echo "$2"
+            echo "synthesis=$1" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          parents=$(git rev-list --parents --max-count=1 HEAD 2> /dev/null) \
+            || decide true "running the synthesis sweeps: HEAD cannot be read"
+          read -r -a commits <<< "$parents"
+          [ "${#commits[@]}" -eq 3 ] \
+            || decide true "running the synthesis sweeps: HEAD is not the two-parent merge commit of a pull request"
+          base=$(git rev-parse --verify --quiet "HEAD^1:$stamp") \
+            || decide true "running the synthesis sweeps: the base holds no $stamp"
+          head=$(git rev-parse --verify --quiet "HEAD:$stamp") \
+            || decide true "running the synthesis sweeps: HEAD holds no $stamp"
+          [ "$base" = "$head" ] \
+            || decide true "running the synthesis sweeps: $stamp differs from the base's"
+          list="$RUNNER_TEMP/changed-paths-synthesis"
+          git diff --no-renames --name-only -z "HEAD^1" HEAD -- "${sweeps[@]}" > "$list" \
+            || decide true "running the synthesis sweeps: the paths HEAD changes against its base cannot be listed"
+          while IFS= read -r -d '' path; do
+            decide true "running the synthesis sweeps: $path holds a sweep and changed"
+          done < "$list"
+          decide false "skipping the synthesis sweeps: $stamp is the base's and no file that holds a sweep changed"
 
   checks:
     name: Checks
@@ -364,14 +404,24 @@ jobs:
             /usr/local/share/chromium /usr/local/julia* /opt/microsoft /opt/google /opt/az
           df -h /
 
-      # The Go the generated Go server `body-cap-go-server` is built with: it is built here once
-      # and archived beside the test archives. Installed after the disk is freed, which deletes
+      # The Go the generated Go servers of `body-cap-go-server` and `http-binding-servers` are built
+      # with: they are built here once and archived beside the test archives. Installed after the disk is freed, which deletes
       # /opt/hostedtoolcache, where setup-go puts it. The generated modules intentionally have no
       # go.sum, so setup-go's automatic cache would only warn.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version: "1.25.10"
           cache: false
+
+      # `task explore-lanes` compiles the concurrent-explorer packages ess-cli's tests run, with the
+      # Go above and the TypeScript compiler the test shards install, and archives them beside
+      # the test archives.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+
+      - name: Install the TypeScript compiler the explorer packages build with
+        run: npm install --global typescript@6.0.3
 
       - name: Fetch locked dependencies
         run: cargo fetch --locked
@@ -465,6 +515,21 @@ jobs:
             /usr/local/.ghcup /usr/lib/jvm /usr/share/swift /usr/local/share/powershell \
             /usr/local/share/chromium /usr/local/julia* /opt/microsoft /opt/google /opt/az
           df -h /
+
+      # The Go and the TypeScript compiler `task explore-lanes` compiles the concurrent-explorer
+      # packages with, as the feature-off `ess` emits them, when this archive holds their tests.
+      # Installed after the disk is freed, which deletes /opt/hostedtoolcache.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: "1.25.10"
+          cache: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+
+      - name: Install the TypeScript compiler the explorer packages build with
+        run: npm install --global typescript@6.0.3
 
       - name: Fetch locked dependencies
         run: cargo fetch --locked
@@ -805,6 +870,9 @@ jobs:
         run: cargo fetch --locked
 
       - name: Slow lane
+        env:
+          # `false` leaves out the synthesis sweeps; empty, on every run that may not skip, runs them.
+          SYNTHESIS_SWEEPS: ${{ needs.diff.outputs.synthesis }}
         run: task test-slow
 
   transport-network:

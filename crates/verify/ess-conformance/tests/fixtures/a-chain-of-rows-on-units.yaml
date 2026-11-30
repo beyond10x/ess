@@ -1,0 +1,234 @@
+format: ess/37
+system: demo
+version: v1
+domain: demo.depot
+summary: Units defined on pools in the caller's scope, and a chain of rows placed on units, each row naming the one before it.
+types:
+  - {name: demo.depot.ScopeId, kind: newtype, of: Uuid}
+  - {name: demo.depot.PoolId, kind: newtype, of: Uuid}
+  - {name: demo.depot.UnitId, kind: newtype, of: Uuid}
+  - {name: demo.depot.Row1Id, kind: newtype, of: Uuid}
+  - {name: demo.depot.Row2Id, kind: newtype, of: Uuid}
+  - {name: demo.depot.Row3Id, kind: newtype, of: Uuid}
+  - {name: demo.depot.Row4Id, kind: newtype, of: Uuid}
+  - {name: demo.depot.Kind, kind: enum, variants: [Small, Large, Bulk]}
+  - {name: demo.depot.Level, kind: enum, variants: [Open, Guarded, Sealed]}
+  - name: demo.depot.Note
+    kind: struct
+    fields:
+      - {name: text, type: Optional<String>}
+      - {name: count, type: Optional<Integer>}
+entities:
+  - name: demo.depot.Pool
+    identity: {name: pool_id, type: demo.depot.PoolId}
+    fields:
+      - {name: kinds, type: "List<demo.depot.Kind>"}
+      - {name: minimum, type: demo.depot.Level}
+    lifecycle:
+      initial: Active
+      states: [Active, Retired]
+      terminal: [Retired]
+      transitions:
+        - {name: retire, from: [Active], to: Retired}
+  - name: demo.depot.Unit
+    identity: {name: unit_id, type: demo.depot.UnitId}
+    fields:
+      - {name: scope_id, type: demo.depot.ScopeId}
+      - {name: pool_id, type: demo.depot.PoolId}
+      - {name: kind, type: demo.depot.Kind}
+      - {name: level, type: demo.depot.Level}
+      - {name: note, type: Optional<demo.depot.Note>}
+    relations:
+      - {name: pool, kind: references, target: demo.depot.Pool, cardinality: one, via: pool_id}
+    lifecycle: {initial: Defined, states: [Defined], terminal: [Defined]}
+  - name: demo.depot.Row1
+    identity: {name: row_id, type: demo.depot.Row1Id}
+    fields:
+      - {name: unit_id, type: demo.depot.UnitId}
+    relations:
+      - {name: unit, kind: references, target: demo.depot.Unit, cardinality: one, via: unit_id}
+    lifecycle: {initial: Placed, states: [Placed], terminal: [Placed]}
+  - name: demo.depot.Row2
+    identity: {name: row_id, type: demo.depot.Row2Id}
+    fields:
+      - {name: unit_id, type: demo.depot.UnitId}
+      - {name: prev_id, type: demo.depot.Row1Id}
+    relations:
+      - {name: unit, kind: references, target: demo.depot.Unit, cardinality: one, via: unit_id}
+      - {name: prev, kind: references, target: demo.depot.Row1, cardinality: one, via: prev_id}
+    lifecycle: {initial: Placed, states: [Placed], terminal: [Placed]}
+  - name: demo.depot.Row3
+    identity: {name: row_id, type: demo.depot.Row3Id}
+    fields:
+      - {name: unit_id, type: demo.depot.UnitId}
+      - {name: prev_id, type: demo.depot.Row2Id}
+    relations:
+      - {name: unit, kind: references, target: demo.depot.Unit, cardinality: one, via: unit_id}
+      - {name: prev, kind: references, target: demo.depot.Row2, cardinality: one, via: prev_id}
+    lifecycle: {initial: Placed, states: [Placed], terminal: [Placed]}
+  - name: demo.depot.Row4
+    identity: {name: row_id, type: demo.depot.Row4Id}
+    fields:
+      - {name: unit_id, type: demo.depot.UnitId}
+      - {name: prev_id, type: demo.depot.Row3Id}
+    relations:
+      - {name: unit, kind: references, target: demo.depot.Unit, cardinality: one, via: unit_id}
+      - {name: prev, kind: references, target: demo.depot.Row3, cardinality: one, via: prev_id}
+    lifecycle: {initial: Placed, states: [Placed], terminal: [Placed]}
+actors:
+  - name: demo.depot.Operator
+    may: [demo.depot.RegisterPool, demo.depot.RetirePool]
+  - name: demo.depot.Owner
+    attributes:
+      - {name: scope_id, type: demo.depot.ScopeId}
+    may: [demo.depot.DefineUnit, demo.depot.Place1, demo.depot.Place2, demo.depot.Place3, demo.depot.Place4]
+errors:
+  - name: demo.depot.NotFound
+  - name: demo.depot.Conflict
+commands:
+  - name: demo.depot.RegisterPool
+    input:
+      - {name: kinds, type: "List<demo.depot.Kind>"}
+      - {name: minimum, type: demo.depot.Level}
+    outcomes:
+      - name: registered
+        creates: demo.depot.Pool
+        instance: pool_id
+        sets: {kinds: input.kinds, minimum: input.minimum}
+        emits: [demo.depot.PoolRegistered]
+        payload: {demo.depot.PoolRegistered: {pool_id: {generated: true}}}
+  - name: demo.depot.RetirePool
+    input:
+      - {name: pool_id, type: demo.depot.PoolId}
+    outcomes:
+      - name: retired
+        moves: demo.depot.Pool.retire
+        instance: pool_id
+        emits: [demo.depot.PoolRetired]
+        payload: {demo.depot.PoolRetired: {pool_id: input.pool_id}}
+      - name: wrong-state
+        wrong_state: true
+        error: demo.depot.Conflict
+  - name: demo.depot.DefineUnit
+    input:
+      - {name: scope_id, type: demo.depot.ScopeId}
+      - {name: pool_id, type: demo.depot.PoolId}
+      - {name: kind, type: demo.depot.Kind}
+      - {name: level, type: demo.depot.Level}
+      - {name: note, type: Optional<demo.depot.Note>}
+    outcomes:
+      - name: not-callers-scope
+        when: scope_id != caller.scope_id
+        error: demo.depot.NotFound
+      - name: no-pool
+        when_related: {via: input.pool_id, exists: false}
+        error: demo.depot.NotFound
+      - name: pool-retired
+        when_related: {via: input.pool_id, predicate: state == Retired}
+        error: demo.depot.Conflict
+      - name: pool-kind
+        when_related:
+          via: input.pool_id
+          predicate:
+            not:
+              exists: {in: kinds, as: k, that: k == input.kind}
+        error: demo.depot.Conflict
+      - name: below-minimum
+        when_related:
+          via: input.pool_id
+          predicate:
+            any:
+              - all: [minimum == Sealed, input.level != Sealed]
+              - all: [minimum == Guarded, input.level == Open]
+        error: demo.depot.Conflict
+      - name: defined
+        creates: demo.depot.Unit
+        instance: unit_id
+        sets:
+          scope_id: input.scope_id
+          pool_id: input.pool_id
+          kind: input.kind
+          level: input.level
+          note: input.note
+        emits: [demo.depot.UnitDefined]
+        payload: {demo.depot.UnitDefined: {unit_id: {generated: true}, scope_id: input.scope_id}}
+  - name: demo.depot.Place1
+    input:
+      - {name: unit_id, type: demo.depot.UnitId}
+    outcomes:
+      - name: no-unit
+        when_related: {via: input.unit_id, exists: false}
+        error: demo.depot.NotFound
+      - name: placed
+        creates: demo.depot.Row1
+        instance: row_id
+        sets: {unit_id: input.unit_id}
+        emits: [demo.depot.Placed1]
+        payload: {demo.depot.Placed1: {row_id: {generated: true}, unit_id: input.unit_id}}
+  - name: demo.depot.Place2
+    input:
+      - {name: unit_id, type: demo.depot.UnitId}
+      - {name: prev_id, type: demo.depot.Row1Id}
+    outcomes:
+      - name: no-unit
+        when_related: {via: input.unit_id, exists: false}
+        error: demo.depot.NotFound
+      - name: no-prev
+        when_related: {via: input.prev_id, exists: false}
+        error: demo.depot.NotFound
+      - name: placed
+        creates: demo.depot.Row2
+        instance: row_id
+        sets: {unit_id: input.unit_id, prev_id: input.prev_id}
+        emits: [demo.depot.Placed2]
+        payload: {demo.depot.Placed2: {row_id: {generated: true}, unit_id: input.unit_id}}
+  - name: demo.depot.Place3
+    input:
+      - {name: unit_id, type: demo.depot.UnitId}
+      - {name: prev_id, type: demo.depot.Row2Id}
+    outcomes:
+      - name: no-unit
+        when_related: {via: input.unit_id, exists: false}
+        error: demo.depot.NotFound
+      - name: no-prev
+        when_related: {via: input.prev_id, exists: false}
+        error: demo.depot.NotFound
+      - name: placed
+        creates: demo.depot.Row3
+        instance: row_id
+        sets: {unit_id: input.unit_id, prev_id: input.prev_id}
+        emits: [demo.depot.Placed3]
+        payload: {demo.depot.Placed3: {row_id: {generated: true}, unit_id: input.unit_id}}
+  - name: demo.depot.Place4
+    input:
+      - {name: unit_id, type: demo.depot.UnitId}
+      - {name: prev_id, type: demo.depot.Row3Id}
+    outcomes:
+      - name: no-unit
+        when_related: {via: input.unit_id, exists: false}
+        error: demo.depot.NotFound
+      - name: no-prev
+        when_related: {via: input.prev_id, exists: false}
+        error: demo.depot.NotFound
+      - name: placed
+        creates: demo.depot.Row4
+        instance: row_id
+        sets: {unit_id: input.unit_id, prev_id: input.prev_id}
+        emits: [demo.depot.Placed4]
+        payload: {demo.depot.Placed4: {row_id: {generated: true}, unit_id: input.unit_id}}
+events:
+  - {name: demo.depot.PoolRegistered, fields: [{name: pool_id, type: demo.depot.PoolId}]}
+  - {name: demo.depot.PoolRetired, fields: [{name: pool_id, type: demo.depot.PoolId}]}
+  - name: demo.depot.UnitDefined
+    fields: [{name: unit_id, type: demo.depot.UnitId}, {name: scope_id, type: demo.depot.ScopeId}]
+  - {name: demo.depot.Placed1, fields: [{name: row_id, type: demo.depot.Row1Id}, {name: unit_id, type: demo.depot.UnitId}]}
+  - {name: demo.depot.Placed2, fields: [{name: row_id, type: demo.depot.Row2Id}, {name: unit_id, type: demo.depot.UnitId}]}
+  - {name: demo.depot.Placed3, fields: [{name: row_id, type: demo.depot.Row3Id}, {name: unit_id, type: demo.depot.UnitId}]}
+  - {name: demo.depot.Placed4, fields: [{name: row_id, type: demo.depot.Row4Id}, {name: unit_id, type: demo.depot.UnitId}]}
+views:
+  - name: demo.depot.Units
+    source: demo.depot.Unit
+    consistency: read_your_writes
+    fields:
+      - {name: unit_id, type: demo.depot.UnitId}
+      - {name: scope_id, type: demo.depot.ScopeId}

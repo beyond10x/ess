@@ -203,6 +203,7 @@
 //! for [`UnknownState`](ValidationCode::UnknownState), which an AEP workflow and an ESS lifecycle
 //! have shared since wave 1.
 
+pub mod absent_comparison;
 pub(crate) mod absent_input;
 pub mod append_list;
 pub mod caller_value;
@@ -3576,7 +3577,12 @@ impl CommandSpec {
             let Some(subject) = &outcome.subject else {
                 continue;
             };
-            if subject.surface() == InstanceSurface::CommandInput && root == subject.instance {
+            let segments: Vec<&str> = path.segments().iter().map(String::as_str).collect();
+            if subject.surface() == InstanceSurface::CommandInput
+                && (root == subject.instance
+                    || (input_path::is_path(&subject.instance)
+                        && input_path::reads_member(&segments, &subject.instance)))
+            {
                 errors.push(
                     ValidationError::at(
                         location.clone().key("when"),
@@ -3663,11 +3669,14 @@ impl CommandSpec {
         }
         if let Some(subject) = &outcome.subject {
             if subject.surface() == InstanceSurface::CommandInput {
-                for read in checked
-                    .reads
-                    .iter()
-                    .filter(|read| read.free && read.path.namespace() == subject.instance)
-                {
+                for read in checked.reads.iter().filter(|read| {
+                    let segments: Vec<&str> =
+                        read.path.segments().iter().map(String::as_str).collect();
+                    read.free
+                        && (read.path.namespace() == subject.instance
+                            || (input_path::is_path(&subject.instance)
+                                && input_path::reads_member(&segments, &subject.instance)))
+                }) {
                     errors.push(ValidationError::at(
                         owner.clone(),
                         ValidationCode::UnobservableFact,
@@ -4002,6 +4011,20 @@ impl CommandSpec {
                     .step_in(format)
                     .map_or_else(|| phase.to_string(), |step| step.to_string())
             };
+            let mut hint = format!(
+                "declare `{}` before `{}`: step {} answers first in either order",
+                outcome.name,
+                earlier.name,
+                step(place.phase)
+            );
+            Self::step_order_idioms(
+                &mut hint,
+                outcome,
+                earlier,
+                place.phase,
+                format,
+                &step(precedence::Phase::InputRefusal),
+            );
             errors.push(
                 ValidationError::at(
                     self.site().key("outcomes").named(outcome.name.as_str()),
@@ -4016,15 +4039,56 @@ impl CommandSpec {
                         step(read.phase)
                     ),
                 )
-                .with_hint(format!(
-                    "declare `{}` before `{}`: step {} answers first in either order",
-                    outcome.name,
-                    earlier.name,
-                    step(place.phase)
-                )),
+                .with_hint(hint),
             );
         }
         errors
+    }
+
+    /// The idioms that keep the declared order, appended to the hint of
+    /// [`Self::validate_step_order`] (beyond10x/ess#554). `input_step` is the step label of the
+    /// input refusal phase.
+    fn step_order_idioms(
+        hint: &mut String,
+        outcome: &Outcome,
+        earlier: &Outcome,
+        phase: precedence::Phase,
+        format: crate::system::FormatVersion,
+        input_step: &str,
+    ) {
+        // An input refusal below a related-row refusal keeps the declared order when it is
+        // narrowed to the rows the refusal above does not take.
+        if phase == precedence::Phase::InputRefusal
+            && earlier.error.is_some()
+            && matches!(
+                earlier.condition,
+                OutcomeCondition::Related { .. } | OutcomeCondition::RelatedSet { .. }
+            )
+        {
+            let _ = write!(
+                hint,
+                "; or keep the order and narrow `{}` with `when_related: {{…, exists: false}}`",
+                outcome.name
+            );
+        }
+        // A plain external refusal declared above a branch an earlier step answers keeps the
+        // declared order when it is answered from the request alone.
+        if earlier.error.is_some()
+            && !earlier.before_row
+            && matches!(
+                earlier.condition,
+                OutcomeCondition::External { .. } | OutcomeCondition::ExternalWhen { .. }
+            )
+            && phase.position() > precedence::Phase::InputRefusal.position()
+            && format.major() >= crate::system::FormatVersion::V25.major()
+        {
+            let _ = write!(
+                hint,
+                "; or mark `{}` `before_row: true`: it then answers from the request alone, \
+                 at step {input_step}",
+                earlier.name
+            );
+        }
     }
 
     /// Refuses an `exists: false` over one row, declared below a present-row refusal over another,
@@ -7552,6 +7616,8 @@ pub struct RawOutcome {
     ///
     /// Required beside `creates`, `moves` and `updates`, and meaningless without one. The verb
     /// decides which surface the name is read from — see [`Subject::surface`].
+    /// From `ess/38` an `updates:`, `moves:` or `deletes:` may name a member of a struct input,
+    /// `instance: target.parcel_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<String>,
     /// Every stored row a filter selects, instead of `instance:` (ess/16, beyond10x/ess#167):

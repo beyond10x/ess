@@ -22,13 +22,14 @@
 //! with the reference left out where that selects its branch ([`step`]), so a row of an entity
 //! whose own rows block each other is driven without arranging a second row first.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ess_compiler::ir::{
     EntityHandle, EssIr, ResolvedCommand, ResolvedEffect, ResolvedOutcome, ResolvedPayloadValue,
 };
 use ess_domain::name::QualifiedName;
 use ess_primitives::node::Node;
+use ess_primitives::predicate::Truth;
 
 use super::{
     absent_input, acting, block_start, candidates, decides, entity_ref, flatten, input_guard,
@@ -36,7 +37,7 @@ use super::{
     surround, unarranged, with_row, with_row_where, ActorRef, Arrangement, Distinction, Goal,
     RefusalCause, Setup, OWN,
 };
-use crate::scenario::{InstanceName, ScenarioStep, ScenarioValue};
+use crate::scenario::{EssSemanticRef, InstanceName, ScenarioStep, ScenarioValue};
 use ess_compiler::ir::{ResolvedCondition, ResolvedRelatedTest, ResolvedRelatedVia};
 
 /// The stored field of the addressed subject the command's related guards read, and the entity
@@ -53,7 +54,7 @@ enum Link<'a> {
     /// Left out: an Optional reference the subject does not hold.
     Absent,
     /// The row the scenario arranged.
-    Row(&'a InstanceName),
+    Row(&'a Arrangement),
     /// An identity no row of the entity carries.
     Fresh(&'a EntityHandle),
 }
@@ -92,6 +93,152 @@ fn checks(ir: &EssIr, command: &ResolvedCommand, writer: &ResolvedOutcome, input
                 } if field == input
             )
         })
+}
+
+/// Whether `command` reads, before `writer` stores it, the row `input` names together with another
+/// input, or another row together with `input`: a `when_related:` predicate over a row named by
+/// another input that reads `input.<input>`, or one over the row `input` names that reads any input.
+/// A creating act sent with `input` rewritten to name another row is then answered by that guard
+/// against rows its own arrangement related to the old value (the clerk filed under one desk, the
+/// grant sent for another), and may be refused where the scenario expects it to store the row.
+fn relates(ir: &EssIr, command: &ResolvedCommand, writer: &ResolvedOutcome, input: &str) -> bool {
+    let reads_input = |predicate: &ess_primitives::predicate::Predicate, any: bool| {
+        predicate.fact_paths().into_iter().any(|path| {
+            path.namespace() == ess_domain::command::subject_fact::INPUT_NAMESPACE
+                && (any || path.segments().get(1).is_some_and(|named| named == input))
+        })
+    };
+    let relating = |via: &ResolvedRelatedVia, predicate: &ess_primitives::predicate::Predicate| {
+        let names_input = matches!(via, ResolvedRelatedVia::Input { field, .. } if field == input);
+        reads_input(predicate, names_input)
+    };
+    crate::synthesize::precedence::answers_before(ir.format(), command, writer)
+        .into_iter()
+        .any(|outcome| match &outcome.condition {
+            ResolvedCondition::Related {
+                via, test, also, ..
+            } => {
+                matches!(test, ResolvedRelatedTest::Holds { predicate } if relating(via, predicate))
+                    || also.iter().any(|row| relating(&row.via, &row.predicate))
+            }
+            _ => false,
+        })
+}
+
+/// Whether the act `sent`, creating the subject through `writer`, may be sent with `input` naming
+/// `row`: it relates no row to `input` before storing it ([`relates`]), or [`still_taken`] decides
+/// every such branch.
+fn relinkable(
+    ir: &EssIr,
+    (command, writer): (&ResolvedCommand, &ResolvedOutcome),
+    input: &str,
+    row: &Arrangement,
+    sent: &ScenarioStep,
+) -> bool {
+    !relates(ir, command, writer, input) || still_taken(ir, (command, writer), input, row, sent)
+}
+
+/// Whether the act `sent` (of `command`, taking `writer`) still takes `writer` once `input` names
+/// `row` ([`relates`]): every branch answered before it over the row `input` names is decided not to
+/// hold over what `row` holds and the literals the act is sent, and no branch over another row reads
+/// `input.<input>`. A party guard (`all: [party_a != input.from, party_b != input.from]`) over a row
+/// the caller created with `party_a: {caller: party}`, sent `from` that same party, is decided so.
+/// Anything undecided keeps the refusal.
+fn still_taken(
+    ir: &EssIr,
+    (command, writer): (&ResolvedCommand, &ResolvedOutcome),
+    input: &str,
+    row: &Arrangement,
+    sent: &ScenarioStep,
+) -> bool {
+    let ScenarioStep::ExecuteCommand { input: sent, .. } = sent else {
+        return false;
+    };
+    let literals: BTreeMap<String, Node> = sent
+        .iter()
+        .filter(|(name, _)| name.as_str() != input)
+        .filter_map(|(name, value)| match value {
+            ScenarioValue::Literal { value } => Some((name.clone(), value.clone())),
+            _ => None,
+        })
+        .collect();
+    let held = held_by(ir, row);
+    let reads_input = |predicate: &ess_primitives::predicate::Predicate| {
+        predicate.fact_paths().into_iter().any(|path| {
+            path.namespace() == ess_domain::command::subject_fact::INPUT_NAMESPACE
+                && path.segments().get(1).is_some_and(|named| named == input)
+        })
+    };
+    crate::synthesize::precedence::answers_before(ir.format(), command, writer)
+        .into_iter()
+        .all(|outcome| match &outcome.condition {
+            ResolvedCondition::Related {
+                via: ResolvedRelatedVia::Input { field, .. },
+                entity,
+                test,
+                also,
+                ..
+            } if field == input => {
+                also.is_empty()
+                    && match test {
+                        ResolvedRelatedTest::Absent => true,
+                        ResolvedRelatedTest::Holds { predicate } => {
+                            super::super::subject_fact::row_truth_with(
+                                ir,
+                                entity,
+                                &held,
+                                &row.unwritten,
+                                Some(&row.state),
+                                predicate,
+                                Some((command, &literals)),
+                            ) == Truth::False
+                        }
+                    }
+            }
+            ResolvedCondition::Related { test, also, .. } => {
+                !matches!(test, ResolvedRelatedTest::Holds { predicate } if reads_input(predicate))
+                    && !also.iter().any(|row| reads_input(&row.predicate))
+            }
+            _ => true,
+        })
+}
+
+/// What `row` holds: what its steps settled, and each field its creation wrote from an attribute of
+/// the caller it was sent as, where no later act of its arrangement ran.
+fn held_by(ir: &EssIr, row: &Arrangement) -> BTreeMap<String, super::super::Determined> {
+    let mut held = row.settled.clone();
+    let Ok((created, _, creating)) = creation(ir, &row.steps, &row.instance, "") else {
+        return held;
+    };
+    let later = row.steps[created + 1..]
+        .iter()
+        .any(|step| matches!(step, ScenarioStep::ExecuteCommand { .. }));
+    let ScenarioStep::ExecuteCommand { caller, .. } = &row.steps[created] else {
+        return held;
+    };
+    if later {
+        return held;
+    }
+    for set in &creating.sets {
+        let ResolvedPayloadValue::CallerAttribute { attribute, .. } = &set.value else {
+            continue;
+        };
+        if set.conversion.is_some() || held.contains_key(&set.target) {
+            continue;
+        }
+        if let Some(value) = caller.get(attribute) {
+            held.insert(
+                set.target.clone(),
+                super::super::Determined {
+                    value: ScenarioValue::Literal {
+                        value: value.clone(),
+                    },
+                    type_ref: set.target_type.clone(),
+                },
+            );
+        }
+    }
+    held
 }
 
 /// Why no run holds, in `field` of a `subject` row, an identity no `far` row carries — the proof
@@ -214,7 +361,8 @@ fn creation<'ir>(
 }
 
 /// Points the stored `field` of `instance` as `link` says, by rewriting the input of the act in
-/// `steps` that created it, and what `settled` says the subject holds there with it.
+/// `steps` that created it, and what `settled` says the subject holds there with it; the value
+/// that act is now sent, `None` where it leaves the field out.
 fn relink(
     ir: &EssIr,
     steps: &mut [ScenarioStep],
@@ -222,7 +370,7 @@ fn relink(
     instance: &InstanceName,
     field: &str,
     link: &Link<'_>,
-) -> Result<(), RefusalCause> {
+) -> Result<Option<ScenarioValue>, RefusalCause> {
     let gap = |why: &str| unpointed(field, why);
     let (created, command, creating) = creation(ir, steps, instance, field)?;
     let subject = creating
@@ -230,11 +378,17 @@ fn relink(
         .as_ref()
         .map(|subject| &subject.entity)
         .ok_or_else(|| gap("the act creating the subject names no subject"))?;
-    let input = super::super::related::set_from_input(creating, field)
-        .ok_or_else(|| {
-            gap("the act creating the subject does not write it from its input unchanged")
-        })?
-        .to_owned();
+    let Some(input) = super::super::related::set_from_input(creating, field) else {
+        return relink_copied(
+            ir,
+            steps,
+            settled,
+            (created, command, creating),
+            field,
+            link,
+        );
+    };
+    let input = input.to_owned();
     let declared = command
         .input
         .iter()
@@ -255,7 +409,16 @@ fn relink(
             }
             None
         }
-        Link::Row(row) => Some(ScenarioValue::instance((*row).clone())),
+        // The creating act may have been arranged against the old value (as its own scenario,
+        // where its guards relate rows to it): pointed elsewhere, its own guards would refuse it.
+        Link::Row(row) if !relinkable(ir, (command, creating), &input, row, &steps[created]) => {
+            return Err(gap(&format!(
+                "`{}` relates the row `input.{input}` names to another of its inputs before \
+                 storing it, and the arrangement created the subject naming another row",
+                command.name
+            )));
+        }
+        Link::Row(row) => Some(ScenarioValue::instance(row.instance.clone())),
         Link::Fresh(far) => {
             if checks(ir, command, creating, &input) {
                 return Err(gap(&unreachable(ir, subject, field, far).unwrap_or_else(
@@ -297,7 +460,7 @@ fn relink(
         }
     }
     if let Some(settled) = settled {
-        match value {
+        match value.clone() {
             Some(value) => {
                 settled.insert(
                     field.to_owned(),
@@ -312,7 +475,106 @@ fn relink(
             }
         }
     }
-    Ok(())
+    Ok(value)
+}
+
+/// The subject `setup` arranged for `command`, its stored `link` pointed at `row`, a row arranged
+/// ahead of it ([`relink`]).
+pub(super) fn point(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    setup: &mut Setup,
+    link: &str,
+    row: &Arrangement,
+) -> Result<(), RefusalCause> {
+    let subject = subject_of(command, setup).ok_or_else(unarranged)?;
+    if runs(&setup.steps, command) {
+        return Err(unpointed(
+            link,
+            "the subject's arrangement already runs the command that reads it",
+        ));
+    }
+    relink(
+        ir,
+        &mut setup.steps,
+        setup.instance.is_some().then_some(&mut setup.settled),
+        &subject,
+        link,
+        &Link::Row(row),
+    )
+    .map(|_| ())
+}
+
+/// [`relink`] where the act creating the subject copies `field` from a stored field of another row
+/// its input names (`{related: {via: input.<x>, field: <far>}}`): that row's own link is pointed
+/// as `link` says, through the act in `steps` that created it, which runs earlier, and the subject
+/// holds what it copies.
+fn relink_copied(
+    ir: &EssIr,
+    steps: &mut [ScenarioStep],
+    settled: Option<&mut BTreeMap<String, super::super::Determined>>,
+    (created, command, creating): (usize, &ResolvedCommand, &ResolvedOutcome),
+    field: &str,
+    link: &Link<'_>,
+) -> Result<Option<ScenarioValue>, RefusalCause> {
+    let gap = |why: &str| unpointed(field, why);
+    let unwritten =
+        || gap("the act creating the subject does not write it from its input unchanged");
+    let (via, far, stored) = creating
+        .sets
+        .iter()
+        .find_map(|set| match &set.value {
+            ResolvedPayloadValue::RelatedField {
+                via: ResolvedRelatedVia::Input { field: via, .. },
+                through,
+                field: far,
+                type_ref,
+                ..
+            } if set.target == field && set.conversion.is_none() && through.is_empty() => {
+                Some((via.clone(), far.clone(), type_ref.clone()))
+            }
+            _ => None,
+        })
+        .ok_or_else(unwritten)?;
+    if matches!(link, Link::Row(_)) && relates(ir, command, creating, &via) {
+        return Err(gap(&format!(
+            "`{}` relates the row `input.{via}` names to another of its inputs before storing \
+             what it copies from it",
+            command.name
+        )));
+    }
+    let ScenarioStep::ExecuteCommand { input: sent, .. } = &steps[created] else {
+        return Err(gap("the act creating the subject is not a command"));
+    };
+    let Some(ScenarioValue::Instance { instance: named }) = sent.get(&via) else {
+        return Err(gap(&format!(
+            "the act creating the subject names the row it copies `{field}` from by no arranged \
+             instance"
+        )));
+    };
+    let named = named.clone();
+    let (earlier, ..) = creation(ir, steps, &named, &far)?;
+    if earlier >= created {
+        return Err(unwritten());
+    }
+    let value = relink(ir, &mut steps[..created], None, &named, &far, link)?;
+    if let Some(settled) = settled {
+        match value.clone() {
+            Some(value) => {
+                settled.insert(
+                    field.to_owned(),
+                    super::super::Determined {
+                        value,
+                        type_ref: stored,
+                    },
+                );
+            }
+            None => {
+                settled.remove(field);
+            }
+        }
+    }
+    Ok(value)
 }
 
 /// An input the command is sent with where the addressed row's existence and held state have
@@ -352,12 +614,53 @@ pub(super) fn arranged_at(
     distinction: Distinction,
     goal: Option<&Goal>,
 ) -> Result<(Setup, BTreeMap<String, Node>, bool), RefusalCause> {
+    let link = field(command).ok_or_else(unarranged)?;
+    arranged_through(models, command, outcome, actors, (distinction, goal), link)
+}
+
+/// [`arranged_at`] through the subject's stored `field` naming an `entity` row: the field the
+/// command's guards read, or the link a refusal answered first compares with the input they read
+/// the row through, so that row is the one the link names ([`super::compared_with_link`]).
+pub(super) fn arranged_through(
+    models: &super::super::caller::InvocationModels<'_>,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+    (distinction, goal): (Distinction, Option<&Goal>),
+    (field, entity): (&str, &EntityHandle),
+) -> Result<(Setup, BTreeMap<String, Node>, bool), RefusalCause> {
+    arranged_through_on(
+        models,
+        command,
+        outcome,
+        actors,
+        (distinction, goal),
+        (field, entity),
+        None,
+    )
+    .map(|(found, _)| found)
+}
+
+/// [`arranged_through`], the addressed row arranged as `steer` arranged it where one is given
+/// ([`super::steered_subject`]), and what the arrangement left in that row.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one arrangement, read in the order the precedence plan answers its branches"
+)]
+pub(super) fn arranged_through_on(
+    models: &super::super::caller::InvocationModels<'_>,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+    (distinction, goal): (Distinction, Option<&Goal>),
+    (field, entity): (&str, &EntityHandle),
+    steer: Option<&super::Steer<'_>>,
+) -> Result<super::Arranged, RefusalCause> {
     let ir = models.arrangement;
-    let (field, entity) = field(command).ok_or_else(unarranged)?;
     if goal.is_some() && is_absent(outcome) {
         return Err(unarranged());
     }
-    let mut setup = own_arrangement(
+    let (mut setup, addressed) = super::own_arrangement_on(
         ir,
         command,
         outcome,
@@ -365,6 +668,7 @@ pub(super) fn arranged_at(
         distinction,
         (field, entity),
         &[],
+        steer,
     )?;
     let subject = subject_of(command, &setup).ok_or_else(unarranged)?;
     // The subject's own arrangement must not have run this command on it: those runs read the
@@ -389,34 +693,40 @@ pub(super) fn arranged_at(
             field,
             &Link::Fresh(entity),
         );
-        if let Err(fresh) = fresh {
-            // Every writer refuses an identity no row carries before storing it: the subject is
-            // pointed at a row a branch removes once the subject is arranged (beyond10x/ess#509).
-            let (row, removal) = removed(ir, entity, actors, first).ok_or(fresh)?;
-            relink(
-                ir,
-                &mut setup.steps,
-                (setup.instance.is_some() || setup.settled.contains_key(field))
-                    .then_some(&mut setup.settled),
-                &subject,
-                field,
-                &Link::Row(&row.instance),
-            )?;
-            steps.extend(row.steps);
-            setup.source.extend(row.source);
-            after.extend(removal.steps);
-            setup.source.extend(removal.source);
-        }
-        // Rows of the entity exist, each carrying an identity other than the one stored.
-        if !super::super::singleton::is_singleton(ir, entity) {
-            for at in [first - 1, first + 1] {
-                if let Some(decoy) = row_at(ir, entity, actors, at, &[]) {
-                    steps.extend(decoy.steps);
-                    setup.source.extend(decoy.source);
-                }
+        let linked = match fresh {
+            Ok(linked) => linked,
+            Err(fresh) => {
+                // Every writer refuses an identity no row carries before storing it: the subject
+                // is pointed at a row a branch removes once the subject is arranged
+                // (beyond10x/ess#509).
+                let (row, removal) = removed(ir, entity, actors, first).ok_or(fresh)?;
+                let linked = relink(
+                    ir,
+                    &mut setup.steps,
+                    (setup.instance.is_some() || setup.settled.contains_key(field))
+                        .then_some(&mut setup.settled),
+                    &subject,
+                    field,
+                    &Link::Row(&row),
+                )?;
+                steps.extend(row.steps);
+                setup.source.extend(row.source);
+                after.extend(removal.steps);
+                setup.source.extend(removal.source);
+                linked
             }
-        }
-        unrefused(ir, command, distinction)?
+        };
+        decoys(ir, (entity, actors, first), (&mut steps, &mut setup.source));
+        let mut input = unrefused(ir, command, distinction)?;
+        let link = (ir, command, outcome, field);
+        compared_named(link, linked.as_ref(), (&mut input, &mut setup))?;
+        super::steered_past(
+            ir,
+            (command, outcome, entity),
+            (steer, addressed.as_ref()),
+            None,
+            (input, distinction),
+        )?
     } else {
         let (row, first, input) = reachable_row(
             ir,
@@ -425,14 +735,26 @@ pub(super) fn arranged_at(
             &setup,
             (distinction, goal),
         )?;
+        let input = super::steered_past(
+            ir,
+            (command, outcome, entity),
+            (steer, addressed.as_ref()),
+            None,
+            (input, distinction),
+        )?;
         relink(
             ir,
             &mut setup.steps,
             setup.instance.is_some().then_some(&mut setup.settled),
             &subject,
             field,
-            &Link::Row(&row.instance),
+            &Link::Row(&row),
         )?;
+        // A refusal answered first wherever the link differs from an input: the send names, in
+        // that input, the row the subject is now linked to.
+        for named in super::compared_with_link(ir, command, outcome, field) {
+            setup.bound.insert(named, row.instance.clone());
+        }
         let named = ordered(ir, &setup, (entity, &subject, field), &row, &mut after)?;
         surround(
             ir,
@@ -455,7 +777,51 @@ pub(super) fn arranged_at(
     setup.steps.append(&mut steps);
     setup.steps.append(&mut after);
     setup.source.insert(entity_ref(entity));
-    Ok((setup, input, false))
+    Ok(((setup, input, false), addressed))
+}
+
+/// Rows of the `entity` beside the block at `first`, each carrying an identity other than the one
+/// the subject stores (none for a singleton).
+fn decoys(
+    ir: &EssIr,
+    (entity, actors, first): (&EntityHandle, &BTreeMap<QualifiedName, ActorRef>, usize),
+    (steps, source): (&mut Vec<ScenarioStep>, &mut BTreeSet<EssSemanticRef>),
+) {
+    if super::super::singleton::is_singleton(ir, entity) {
+        return;
+    }
+    for at in [first - 1, first + 1] {
+        if let Some(decoy) = row_at(ir, entity, actors, at, &[]) {
+            steps.extend(decoy.steps);
+            source.extend(decoy.source);
+        }
+    }
+}
+
+/// An input a refusal answered first compares with the subject's stored `field` names what the
+/// subject holds there, `linked`: a literal in the input, a row in the send's bindings.
+fn compared_named(
+    (ir, command, outcome, field): (&EssIr, &ResolvedCommand, &ResolvedOutcome, &str),
+    linked: Option<&ScenarioValue>,
+    (input, setup): (&mut BTreeMap<String, Node>, &mut Setup),
+) -> Result<(), RefusalCause> {
+    for named in super::compared_with_link(ir, command, outcome, field) {
+        match linked {
+            Some(ScenarioValue::Literal { value }) => {
+                input.insert(named, value.clone());
+            }
+            Some(ScenarioValue::Instance { instance }) => {
+                setup.bound.insert(named, instance.clone());
+            }
+            _ => {
+                return Err(unpointed(
+                    field,
+                    "the subject holds no row the send can name",
+                ))
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The related row [`arranged_at`] points the subject at, the distinction it was arranged at and
@@ -498,9 +864,9 @@ fn reachable_row(
             setup.instance.is_some().then_some(&mut settled),
             subject,
             field,
-            &Link::Row(&row.instance),
+            &Link::Row(row),
         )
-        .map(|()| steps)
+        .map(|_| steps)
     };
     let reaches = |row: &Arrangement| {
         pointed(row).is_ok_and(|steps| order(ir, &steps, (entity, subject, field), row).is_ok())
@@ -635,7 +1001,7 @@ fn ordered(
         return Ok(row.clone());
     };
     let mut named = row.clone();
-    named.steps = created;
+    named.steps = created.into();
     after.extend(later);
     Ok(named)
 }
@@ -688,11 +1054,11 @@ fn split_moves(row: &Arrangement) -> (Vec<ScenarioStep>, Vec<ScenarioStep>) {
     });
     match captured {
         Some(at) => {
-            let mut created = row.steps.clone();
+            let mut created = row.steps.to_vec();
             let moves = created.split_off(at + 1);
             (created, moves)
         }
-        None => (row.steps.clone(), Vec::new()),
+        None => (row.steps.to_vec(), Vec::new()),
     }
 }
 
@@ -1018,7 +1384,7 @@ fn pointed(
         Some(&mut next.settled),
         &instance,
         field,
-        &Link::Row(&row.instance),
+        &Link::Row(&row),
     )?;
     // The row goes ahead of the creation that names it.
     let mut steps = row.steps;

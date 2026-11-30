@@ -200,10 +200,14 @@ pub use first_kept::first_rows_made;
 mod grant;
 mod identity;
 mod made;
+mod memo_key;
+#[doc(hidden)]
+pub use memo_key::key_bytes_rendered;
 mod model_memo;
 mod ordered_head;
 mod paging;
 pub(crate) mod precedence;
+mod prepare_memo;
 mod provided;
 mod reference_integrity;
 mod referenced_input;
@@ -866,6 +870,7 @@ impl fmt::Display for Refusal {
     /// The id is what a fault matrix and a stored report key on, and it is the only thing that
     /// tells two refusals about one entity apart: `Invoice/state/Paid/refuses/CancelInvoice` and
     /// `Invoice/state/Paid/refuses/IssueInvoice` share a subject and are different checks.
+    #[allow(clippy::too_many_lines)] // One arm per kind of refusal, in one exhaustive match.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.scenario {
             // The scenario exists; one absence it should witness is missing from it (ess/22,
@@ -900,6 +905,21 @@ impl fmt::Display for Refusal {
                     self.subject
                 )
             }
+            // The scenario exists; it puts too few rows in an ordered view to check the order
+            // (beyond10x/ess#795).
+            Some(id)
+                if self.stands && matches!(self.cause, RefusalCause::OrderUnwitnessed { .. }) =>
+            {
+                let RefusalCause::OrderUnwitnessed { view, .. } = &self.cause else {
+                    unreachable!("matched above")
+                };
+                writeln!(
+                    f,
+                    "refusal[{}]: {} has a scenario `{id}` without its order of `{view}`",
+                    self.code(),
+                    self.subject
+                )
+            }
             // The scenario exists; a later key of a view's order is not pinned by a tie in it
             // (beyond10x/ess#708).
             Some(id)
@@ -925,6 +945,22 @@ impl fmt::Display for Refusal {
                     f,
                     "refusal[{}]: {} has a scenario `{id}` that sends only inputs inside the \
                      invariant",
+                    self.code(),
+                    self.subject
+                )
+            }
+            // The scenario exists; a row isolating one child of its related guard's predicate no
+            // bounded arrangement reaches is missing from it
+            // (`docs/design/cross-record-and-stored-field-guards.md`, the boundary rows).
+            Some(id)
+                if self.stands
+                    && matches!(&self.cause, RefusalCause::GuardUnsatisfiable { predicate, .. }
+                        if predicate.starts_with(related_guard::RELATED_BOUNDARY)) =>
+            {
+                writeln!(
+                    f,
+                    "refusal[{}]: {} has a scenario `{id}` that leaves a row of its related guard \
+                     unwitnessed",
                     self.code(),
                     self.subject
                 )
@@ -1263,6 +1299,28 @@ pub enum RefusalCause {
         /// The input the step sends, by field, as it reads.
         input: String,
     },
+    /// A synthesized step requires a branch that a guard comparing an input sent as an identity the
+    /// target mints while the scenario runs with a literal of the suite — a caller attribute, or a
+    /// field a row's creation stored from a literal — answers otherwise (0.99.15, 0.99.16).
+    ///
+    /// No literal the suite writes equals a minted identity, so `==` is false and `!=` true, and
+    /// the step fails every target that honours the specification. The scenario is withdrawn
+    /// rather than emitted. Not a defect in ess: [`RefusalCause::PrecedenceContradicted`] stays
+    /// the alarm for a step the precedence order contradicts over the literals alone.
+    MintedIdentityCompared {
+        /// The branch the step requires.
+        required: OutcomeName,
+        /// The branch that answers the input first, or `None` where the required branch's own
+        /// guard refutes it.
+        first: Option<OutcomeName>,
+        /// The guard that decides it, as it reads.
+        guard: String,
+        /// The input the step sends, by field, as it reads; a minted identity reads
+        /// `<minted identity>`.
+        input: String,
+        /// The input fields the step sends as a minted identity, in order.
+        minted: Vec<String>,
+    },
     /// A scenario needs a step of a command the system issues itself whose outcome addresses no
     /// existing record — it creates one, or it names no `instance:` — so there is no instance to
     /// await its outcome on, and the command is never driven in its place (beyond10x/ess#542,
@@ -1304,6 +1362,17 @@ pub enum RefusalCause {
 /// `RefusalCause::InvariantInputUnanswered`'s number in the `SYNTH` family, the next after
 /// [`SYSTEM_DECIDED_REFUSAL`] (beyond10x/ess#738).
 pub const INVARIANT_INPUT_UNANSWERED: u16 = 25;
+
+/// `RefusalCause::MintedIdentityCompared`'s number in the `SYNTH` family, the next after
+/// [`INVARIANT_INPUT_UNANSWERED`] (0.99.16).
+pub const MINTED_IDENTITY_COMPARED: u16 = 26;
+
+/// The repair for a guard comparing a minted identity with a literal of the suite (0.99.16).
+const MINTED_IDENTITY_REPAIR: &str = "no literal of the suite equals an identity the target mints \
+     while the scenario runs; cover the branch with an authored scenario (ess-scenario/5) that \
+     arranges the row with `setup:` under an identity the file states and sends that instance \
+     where the guard compares it, or let the creating command take the identity as an input \
+     rather than minting it";
 
 /// The repair for an input that breaks an entity invariant with no outcome declared for it
 /// (beyond10x/ess#738).
@@ -1630,6 +1699,10 @@ impl RefusalCause {
                  the specification that produced it"
             }
             Self::NoWitness(gap) if gap.type_ref == SUBJECT_GAP => SUBJECT_REPAIR,
+            Self::NoWitness(gap) if gap.reason == related_guard::ABSENT_ADDRESSED => {
+                "answer an identity no row carries with `unknown_instance:` on this command, or \
+                 cover the branch with an authored scenario (ess-scenario/1)"
+            }
             Self::NoWitness(_) => {
                 "give the field a type that has a finite value, or drop it from the command's input"
             }
@@ -1751,6 +1824,7 @@ impl RefusalCause {
                 "nothing to change in the specification; this is a defect in ess to report, with \
                  the specification that produced it"
             }
+            Self::MintedIdentityCompared { .. } => MINTED_IDENTITY_REPAIR,
             Self::AbsenceUnwitnessed { .. } => ABSENCE_REPAIR,
             Self::ChildUnwitnessed { .. } => CHILD_REPAIR,
             Self::SystemIssuedUnaddressed { .. } => UNADDRESSED_REPAIR,
@@ -1951,6 +2025,11 @@ crate::authored::diagnostic_catalogue! {
              its invariants, so the model declares no outcome for an input outside it; the \
              invariant scenario stands without that input.",
             INVARIANT_INPUT_REPAIR;
+        Self::MintedIdentityCompared { .. } => MINTED_IDENTITY_COMPARED,
+            "A synthesized step requires a branch that a guard comparing an identity the target \
+             mints with a literal of the suite, a caller attribute or a stored field, answers \
+             otherwise; no literal equals a minted identity, so the step is withdrawn.",
+            MINTED_IDENTITY_REPAIR;
     }
 }
 
@@ -2028,6 +2107,17 @@ impl fmt::Display for RefusalCause {
                 }
                 Ok(())
             }
+            Self::OrderUnwitnessed {
+                view,
+                entity,
+                arranged,
+                reason: Unreachable::SecondAnswered { via, outcome },
+            } => write!(
+                f,
+                "`{view}` declares an order and this scenario can put {arranged} row(s) in it: \
+                 a second `{entity}` under one `{via}` is answered by `{}` of `{}`",
+                outcome.outcome, outcome.command
+            ),
             Self::OrderUnwitnessed {
                 view,
                 entity,
@@ -2127,6 +2217,38 @@ impl fmt::Display for RefusalCause {
                 f,
                 "a step requires `{required}` for {input}, which its own guard ({guard}) refutes"
             ),
+            Self::MintedIdentityCompared {
+                required,
+                first,
+                guard,
+                input,
+                minted,
+            } => {
+                match first {
+                    Some(first) => write!(
+                        f,
+                        "a step requires `{required}` for {input}, which `{first}` ({guard}) \
+                         answers first"
+                    )?,
+                    None => write!(
+                        f,
+                        "a step requires `{required}` for {input}, which its own guard ({guard}) \
+                         refutes"
+                    )?,
+                }
+                let fields: Vec<String> = minted.iter().map(|field| format!("`{field}`")).collect();
+                let (named, verb) = match fields.as_slice() {
+                    [one] => (one.clone(), "is"),
+                    [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "are"),
+                    [] => ("an input".to_owned(), "is"),
+                };
+                write!(
+                    f,
+                    "; {named} {verb} sent as an identity the target mints while the scenario \
+                     runs, which equals no literal of the suite, and the guard is decided over \
+                     the literals beside it, a caller attribute or a field a row stored from one"
+                )
+            }
             Self::AbsenceUnwitnessed { reference, reason } => {
                 write!(f, "no arrangement leaves `{reference}` absent: {reason}")
             }
@@ -3090,6 +3212,15 @@ pub enum Unreachable {
         /// The field that links a row to its owner.
         via: String,
     },
+    /// The rows are read by their owner, through the link `via`, and the command creating them
+    /// answers a second row under one owner with a refusal reading the rows already there
+    /// (`when_related: {entity, where: <via> == input.<field>, exists: true}`, beyond10x/ess#795).
+    SecondAnswered {
+        /// The field that links a row to its owner.
+        via: String,
+        /// The branch that answers the second creation.
+        outcome: Box<OutcomeRef>,
+    },
     /// A move on the route reads a related row through a stored field of the row being arranged
     /// (`when_related: {via: <field>}`, ess/22, beyond10x/ess#304), and no arranging run can set
     /// that field so the move's branch is selected: left out, or naming a row of the related entity
@@ -3253,6 +3384,11 @@ impl Unreachable {
                 "an owner under `cardinality: one` holds one row, so an order over one owner's \
                  rows has nothing to rank; declare `cardinality: many` if an owner holds several"
             }
+            Self::SecondAnswered { .. } => {
+                "the creating command refuses a second row under one owner, so an order over one \
+                 owner's rows has nothing to rank; drop `order_by:`, or let a command create a \
+                 second row under the owner"
+            }
             Self::StoredReference { .. } => {
                 "an arranging run sends a branch reading a stored reference with the reference \
                  left out, or naming a row of the related entity arranged one level deep; declare \
@@ -3323,6 +3459,11 @@ impl fmt::Display for Unreachable {
                 f,
                 "the rows are read by the owner `{via}` names, and the owning relation is \
                  `cardinality: one`, so an owner holds one row"
+            ),
+            Self::SecondAnswered { via, outcome } => write!(
+                f,
+                "a second row under one `{via}` is answered by `{}` of `{}`",
+                outcome.outcome, outcome.command
             ),
             Self::StoredReference { outcome, why } => write!(
                 f,
@@ -3428,6 +3569,15 @@ pub fn synthesize(ir: &EssIr) -> Synthesis {
 #[doc(hidden)]
 pub fn row_set_arrangements_tried<R>(run: impl FnOnce() -> R) -> (R, u64) {
     row_set::counting(run)
+}
+
+/// What `run` returns, and how many selectors the row-set strategy arranged rows for while it ran,
+/// on every thread the synthesis used, rather than taking them from the attempt before, which
+/// arranged the same counts for them: the work a test bounds where a wall-clock bound would depend
+/// on the machine. Not part of the suite.
+#[doc(hidden)]
+pub fn row_set_selectors_arranged<R>(run: impl FnOnce() -> R) -> (R, u64) {
+    row_set::selectors_counting(run)
 }
 
 /// What `run` returns, and how many times a creating branch's rows were arranged on this thread
@@ -3572,11 +3722,38 @@ pub fn own_scenario_work<R>(run: impl FnOnce() -> R) -> (R, (u64, u64, usize)) {
 }
 
 /// What `run` returns, how many own-scenario arrangements carrying chosen values were built on
-/// this thread while it ran, and how many setup runs with chosen values the nesting bound
-/// stopped: the work a test bounds. Not part of the suite.
+/// this thread while it ran, how many setup runs with chosen values the nesting bound stopped, and
+/// how many own-scenario arrangements carrying chosen values were asked for: the work a test
+/// bounds. Not part of the suite.
 #[doc(hidden)]
-pub fn own_overlay_work<R>(run: impl FnOnce() -> R) -> (R, (u64, u64)) {
+pub fn own_overlay_work<R>(run: impl FnOnce() -> R) -> (R, (u64, u64, u64)) {
     related_guard::own_overlay_work(run)
+}
+
+/// What `run` returns, how many input lists row searches whose input fields the arrangement fixed
+/// (the field values a caller chose) built for a row on this thread while it ran, and how many
+/// inputs of them they tried: the work a test bounds. Not part of the suite.
+#[doc(hidden)]
+pub fn fixed_input_work<R>(run: impl FnOnce() -> R) -> (R, (u64, u64)) {
+    related_guard::fixed_input_work(run)
+}
+
+/// What `run` returns, and how many times a row arranged beside the one a branch is arranged
+/// around was checked on this thread for whether it leaves that branch to answer an input,
+/// rather than answered from what the synthesis checked before: the work a test bounds where a
+/// wall-clock bound would depend on the machine. Not part of the suite.
+#[doc(hidden)]
+pub fn beside_rows_checked<R>(run: impl FnOnce() -> R) -> (R, u64) {
+    related_guard::beside_checks(run)
+}
+
+/// What `run` returns, how many arrangements of a run reading several rows on this thread found
+/// no row beside the one the run is arranged around, and how many of them searched for those
+/// rows rather than answered from what the synthesis found before: the work a test bounds where
+/// a wall-clock bound would depend on the machine. Not part of the suite.
+#[doc(hidden)]
+pub fn failed_beside_arrangements<R>(run: impl FnOnce() -> R) -> (R, (u64, u64)) {
+    related_guard::strict_beside_refusals(run)
 }
 
 /// What `run` returns, how many rows of creating branches it asked for on this thread, and how
@@ -3607,6 +3784,33 @@ pub fn wrapped_runs_made<R>(run: impl FnOnce() -> R) -> (R, u64, u64) {
 #[doc(hidden)]
 pub fn wrapped_runs_unkept<R>(run: impl FnOnce() -> R) -> R {
     run_memo::unkept(run)
+}
+
+/// The preparations of row-set branches a run asked for on one thread ([`row_set_preparations`]).
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preparations {
+    /// How many preparations were asked for.
+    pub asked: u64,
+    /// How many of them were made rather than answered from memory.
+    pub made: u64,
+    /// The distinct keys of the ones made: what each read, `|`-separated.
+    pub keys: BTreeSet<String>,
+}
+
+/// What `run` returns, and the preparations of row-set branches it asked for on this thread: the
+/// work a test bounds where a wall-clock bound would depend on the machine. Not part of the suite.
+#[doc(hidden)]
+pub fn row_set_preparations<R>(run: impl FnOnce() -> R) -> (R, Preparations) {
+    let (out, asked, made, keys) = prepare_memo::counting(run);
+    (out, Preparations { asked, made, keys })
+}
+
+/// What `run` returns with every preparation of a row-set branch made afresh, for a test comparing
+/// the suite with the one made from memory. Not part of the suite.
+#[doc(hidden)]
+pub fn row_set_preparations_unkept<R>(run: impl FnOnce() -> R) -> R {
+    prepare_memo::unkept(run)
 }
 
 /// What `run` returns, and how many stored fields of arranged rows were bound to facts on this
@@ -3725,6 +3929,10 @@ fn synthesize_in(ir: &EssIr, seeds: &AdmittedSeeds) -> Synthesis {
     // (story:view-asserts-field-set-from-optional-input).
     synthesis.notes.extend(converted_fields_unasserted(ir));
     disclosure::augment(ir, &mut synthesis);
+    // The disclosure scenarios carry the runs of other scenarios, arranged again, so their row-set
+    // sends are decided again too (weft's accounts, 2026-11-26). Only they: every other scenario
+    // was decided in its caller reading, over rows the declared model cannot read.
+    row_set::disclosure_contradictions(ir, &mut synthesis.suite, &mut synthesis.refusals);
     // A Binary64 position in a type nothing reaches refuses nothing; it is named, so a reader sees
     // what the run does not exercise.
     synthesis.notes.extend(
@@ -3887,15 +4095,43 @@ fn synthesize_plain(ir: &EssIr, focus: Focus<'_>) -> Synthesis {
     synthesize_invocations(&caller::InvocationModels::plain(ir), focus)
 }
 
+/// What a synthesis of one model remembers about it, held until dropped ([`held`]). The fields drop
+/// in the reverse of the order [`held`] takes them in.
+#[must_use = "the memories are held until this is dropped"]
+pub(super) struct Held<'ir> {
+    _prepared: prepare_memo::Remembered,
+    _created: created_memo::Remembered,
+    _kept: model_memo::Keeping<'ir>,
+    _orderings: crate::now_offset::Remembered,
+    _remembered: made::Remembered,
+    _memoised: crate::witness_memo::Memoised<'ir>,
+}
+
+/// Holds every memory a synthesis keeps about `ir` (its witness answers, the rows it made, its
+/// orderings, the model's derived facts, its creations and its prepared rows) until the guard
+/// drops. A caller assignment's model is another model: its answers are held apart and dropped
+/// with it, or parked where a [`caller`] keeping holds that model.
+pub(super) fn held(ir: &EssIr) -> Held<'_> {
+    let memoised = crate::witness_memo::memoise(ir);
+    let remembered = made::remember(ir);
+    let orderings = crate::now_offset::remember(ir);
+    let kept = model_memo::keep(ir);
+    let created = created_memo::remember(ir);
+    let prepared = prepare_memo::remember(ir);
+    Held {
+        _prepared: prepared,
+        _created: created,
+        _kept: kept,
+        _orderings: orderings,
+        _remembered: remembered,
+        _memoised: memoised,
+    }
+}
+
 #[allow(clippy::too_many_lines)] // Keep the ordered scenario-family dispatch together.
 fn synthesize_invocations(models: &caller::InvocationModels<'_>, focus: Focus<'_>) -> Synthesis {
     let ir = models.arrangement;
-    // A caller assignment's model is another model: its answers are held apart and dropped with it.
-    let _memoised = crate::witness_memo::memoise(ir);
-    let _remembered = made::remember(ir);
-    let _orderings = crate::now_offset::remember(ir);
-    let _kept = model_memo::keep(ir);
-    let _created = created_memo::remember(ir);
+    let _held = held(ir);
     let mut suite = ConformanceSuite::new(SuiteProvenance::of(ir));
     let mut refusals = Vec::new();
     // A Binary64 nothing a scenario sends or reads reaches is noted, not refused (`synthesize_in`);
@@ -4011,6 +4247,7 @@ fn synthesize_invocations(models: &caller::InvocationModels<'_>, focus: Focus<'_
     reference_integrity::references(models, &actors, focus, &mut suite, &mut refusals);
     if focus.is_whole() {
         bindings(ir, &actors, &mut suite, &mut refusals, &mut notes);
+        component_steps(ir, &mut refusals);
         // The fresh suite's `Empty` authority, established before the aggregate planner reads it
         // (`docs/design/aggregate-group-selection.md`); the final selection below still runs.
         suite.select_fresh_format();
@@ -4739,6 +4976,7 @@ fn outcome_scenario_noting(
     let format = models.arrangement.format();
     if row_set::routes(format, command, outcome) && !row_set::beside_named(format, command, outcome)
     {
+        steps.extend(complement_sends(models, command, outcome, actors, &run));
         return Some((
             id,
             ConformanceScenario::new(purpose(command, outcome), steps, source),
@@ -4766,6 +5004,11 @@ fn outcome_scenario_noting(
             source.extend(depends);
         }
     }
+    // beyond10x/ess#554: forced once more beside each row a sibling refusal requiring a selected
+    // row arranges, so a target reading that row first fails.
+    let (more, depends) = before_row_beside_related(models, command, outcome, actors);
+    steps.extend(more);
+    source.extend(depends);
     // ess/25 (#534): step 2 is read in declaration order, so the external refusal is forced once
     // more for each input refusal declared after it, on an input that refusal's guard selects: a
     // target asking the provider only after every input refusal answers the later refusal there.
@@ -5036,7 +5279,7 @@ fn related_boundaries(
             continue;
         }
         if let subject_fact::Further::Past(why) = kind {
-            refusals.push(Refusal::about(
+            refusals.push(Refusal::beside(
                 id,
                 RefusalCause::GuardUnsatisfiable {
                     predicate: format!(
@@ -5084,7 +5327,7 @@ fn related_boundaries(
                     matches!(refusal.cause, RefusalCause::GuardUnsatisfiable { .. })
                         && !subject_fact::is_beyond_reach(&refusal.cause)
                 }) => {}
-            None if *limit => refusals.push(Refusal::about(
+            None if *limit => refusals.push(Refusal::beside(
                 id,
                 RefusalCause::GuardUnsatisfiable {
                     predicate: format!(
@@ -5100,7 +5343,7 @@ fn related_boundaries(
                     cut: 0,
                 },
             )),
-            None => refusals.push(Refusal::about(
+            None => refusals.push(Refusal::beside(
                 id,
                 RefusalCause::GuardUnsatisfiable {
                     predicate: related_guard::describe_goal(refuted, held),
@@ -5730,6 +5973,15 @@ fn run_as(
             cut: 0,
         });
     }
+    // Under the one rule a missing row the command addresses is answered by its existence, before
+    // any related row is read: an `exists: false` branch over that row is never reached.
+    if let Some(field) = related_guard::absent_addressed(ir, command, outcome) {
+        return Err(RefusalCause::NoWitness(WitnessGap {
+            path: format!("{}/{}", command.name, outcome.name),
+            type_ref: format!("when_related: {{via: input.{field}, exists: false}}"),
+            reason: related_guard::ABSENT_ADDRESSED,
+        }));
+    }
     let routed = subject_fact::routes(command, outcome);
     // A command guarded by a related row (ess/18, #211) is arranged with that row, or its absence,
     // for every branch it decides; further witnesses are the boundaries of its predicates alone.
@@ -5753,8 +6005,13 @@ fn run_as(
         // A refusal acting on no row has nothing of its own to arrange: the rows its list
         // names are the whole arrangement. Beside a sibling acting on a row the input names, it
         // is sent for such a row, which is checked before the list is read (beyond10x/ess#761);
-        // the not-found branch alone is sent for none.
-        let (mut setup, input) = if outcome.subject.is_none() && outcome.error.is_some() {
+        // the not-found branch alone is sent for none. A refusal guarded on the stored fields of
+        // the row it names has a row of its own to arrange, one holding its guard, as without the
+        // list: a row the sibling acts on would hold the guard by chance or not at all.
+        let (mut setup, input) = if outcome.subject.is_none()
+            && outcome.error.is_some()
+            && subject_fact::stored(&outcome.condition).is_none()
+        {
             let input = candidates(ir, command, &[], Distinction::PLAIN)
                 .map_err(RefusalCause::NoWitness)?
                 .into_iter()
@@ -5779,14 +6036,21 @@ fn run_as(
             return Err(row_set::unarranged());
         }
         let beside_named = row_set::beside_named(ir.format(), command, outcome);
-        match row_set::prepare(models, command, outcome, actors) {
+        let prepared = row_set::prepare(&row_set::Preparing {
+            arrangement: models.arrangement,
+            command,
+            outcome,
+            actors,
+        });
+        match &*prepared {
             Ok((setup, input, gaps)) => {
+                // The preparation is shared: this family arranges on its own copy.
                 let (mut setup, input) =
-                    beside_addressed_row(ir, command, outcome, actors, &input, setup)?;
+                    beside_addressed_row(ir, command, outcome, actors, input, setup.clone())?;
                 if beside_named {
                     row_set::with_overlaps(models, command, outcome, actors, &mut setup, &input);
                 }
-                row_gaps = gaps;
+                row_gaps.clone_from(gaps);
                 (setup, input)
             }
             // A refusal carrying a `when:` beside its named row that no send beside the row set
@@ -5809,7 +6073,7 @@ fn run_as(
                     None,
                 )?
             }
-            Err(refused) => return Err(refused),
+            Err(refused) => return Err(refused.clone()),
         }
     } else if related {
         match witness {
@@ -5947,7 +6211,7 @@ fn run_as(
     );
     let mut listed_after = Vec::new();
     if let Some(list) = listed {
-        supplied.insert(list.field, list.value);
+        supply_at(&mut supplied, &list.field, list.value);
         listed_after = list.after;
     }
     // An input written into a field carrying a `references` relation names rows the scenario
@@ -7164,7 +7428,7 @@ fn identity_sent(
     )?;
     let steered = Setup {
         related_row: BTreeMap::new(),
-        steps: row.steps,
+        steps: row.steps.into(),
         instance: Some(row.instance),
         bound: BTreeMap::new(),
         source: row.source,
@@ -7234,7 +7498,7 @@ fn held_row_in(
 /// input field `field` it is sent through.
 fn held_setup(arrangement: Arrangement, field: &str, complete: bool) -> Setup {
     Setup {
-        steps: arrangement.steps,
+        steps: arrangement.steps.into(),
         bound: BTreeMap::from([(field.to_owned(), arrangement.instance)]),
         source: arrangement.source,
         // A complete refusal (ess/26, beyond10x/ess#587) reads the row back, so the state and
@@ -7615,7 +7879,7 @@ fn run_state_refusal(
     );
     Ok(Run {
         after_steps: Vec::new(),
-        setup: steps,
+        setup: steps.into(),
         invoke,
         after: Some(state.clone()),
         before: Some(state.clone()),
@@ -7908,7 +8172,7 @@ fn replay_eligibility(
     let arrangement = Arrangement {
         instance: instance.clone(),
         state: held.clone(),
-        steps: Vec::new(),
+        steps: Steps::default(),
         source: BTreeSet::new(),
         settled: origin.settled.clone(),
         unwritten: BTreeSet::new(),
@@ -8020,6 +8284,9 @@ fn replay_condition(
 /// instance to arrange — the new row is the scenario's own doing — but it may still have an
 /// **owner** to arrange, because a row of an owned entity cannot exist without the row it belongs
 /// to. See [`arrange_owner`].
+///
+/// `Clone`, so a caller of a shared preparation ([`row_set::prepare`]) arranges on its own copy.
+#[derive(Clone)]
 struct Setup {
     /// The steps that bring the instance into the state the branch needs.
     steps: Vec<ScenarioStep>,
@@ -8124,7 +8391,7 @@ fn prepare_steered(
     };
     let setup = Setup {
         related_row: BTreeMap::new(),
-        steps: arrangement.steps,
+        steps: arrangement.steps.into(),
         instance: Some(arrangement.instance),
         bound: BTreeMap::new(),
         source: arrangement.source,
@@ -8208,7 +8475,7 @@ fn prepare_subject(
                 },
                 Some((field, arrangement)) => Setup {
                     related_row: BTreeMap::new(),
-                    steps: arrangement.steps,
+                    steps: arrangement.steps.into(),
                     // Not `instance`: that names the branch's subject, and this arrangement made
                     // the subject's *owner*. The subject does not exist yet.
                     bound: [(field, arrangement.instance)].into_iter().collect(),
@@ -8253,7 +8520,7 @@ fn prepare_subject(
         })?;
     Ok(Setup {
         related_row: BTreeMap::new(),
-        steps: arrangement.steps,
+        steps: arrangement.steps.into(),
         instance: Some(arrangement.instance),
         // The branch under test acts on an instance that already exists, so its own input names the
         // subject and nothing else the arrangement built.
@@ -8264,6 +8531,104 @@ fn prepare_subject(
         settled: arrangement.settled,
         unobserved: arrangement.unobserved,
     })
+}
+
+/// The steps of an [`Arrangement`], shared by its copies until one of them is changed.
+///
+/// The memories of synthesis ([`made`], [`created_memo`], [`subject_fact`]'s searches) hand out a
+/// copy of each arrangement they keep, and every arrangement copies the rows it builds on. Beside a
+/// row-set refusal those rows carry dozens of steps each (0.99.8: 67 on average, up to 281):
+/// copying them was a tenth of a synthesis, and sharing them took a third off the memory it held.
+/// A change through [`std::ops::DerefMut`] copies the steps first where another copy shares them,
+/// so no copy sees it.
+///
+/// Written with `Debug` as the list itself, except inside the key of a memory
+/// ([`memo_key::keying`]): there as the digest of that list, rendered once per list however many
+/// keys name it, and again only after a change.
+#[derive(Clone, Default)]
+struct Steps(std::rc::Rc<KeyedSteps>);
+
+/// The list of [`Steps`], and the digest of its `Debug` rendering once a key asked for it.
+#[derive(Clone, Default)]
+struct KeyedSteps {
+    steps: Vec<ScenarioStep>,
+    digest: std::cell::OnceCell<memo_key::Key>,
+}
+
+impl PartialEq for Steps {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.steps == other.0.steps
+    }
+}
+
+impl std::ops::Deref for Steps {
+    type Target = Vec<ScenarioStep>;
+
+    fn deref(&self) -> &Vec<ScenarioStep> {
+        &self.0.steps
+    }
+}
+
+impl std::ops::DerefMut for Steps {
+    fn deref_mut(&mut self) -> &mut Vec<ScenarioStep> {
+        let keyed = std::rc::Rc::make_mut(&mut self.0);
+        // The list may change through the reference: its digest is written again when asked.
+        keyed.digest = std::cell::OnceCell::new();
+        &mut keyed.steps
+    }
+}
+
+impl fmt::Debug for Steps {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if memo_key::keying() {
+            let digest = self
+                .0
+                .digest
+                .get_or_init(|| memo_key::of(format_args!("{:?}", self.0.steps)));
+            write!(f, "steps={digest}")
+        } else {
+            fmt::Debug::fmt(&self.0.steps, f)
+        }
+    }
+}
+
+impl From<Vec<ScenarioStep>> for Steps {
+    fn from(steps: Vec<ScenarioStep>) -> Self {
+        Self(std::rc::Rc::new(KeyedSteps {
+            steps,
+            digest: std::cell::OnceCell::new(),
+        }))
+    }
+}
+
+impl From<Steps> for Vec<ScenarioStep> {
+    fn from(steps: Steps) -> Self {
+        std::rc::Rc::unwrap_or_clone(steps.0).steps
+    }
+}
+
+impl FromIterator<ScenarioStep> for Steps {
+    fn from_iter<I: IntoIterator<Item = ScenarioStep>>(steps: I) -> Self {
+        Self::from(steps.into_iter().collect::<Vec<_>>())
+    }
+}
+
+impl IntoIterator for Steps {
+    type Item = ScenarioStep;
+    type IntoIter = std::vec::IntoIter<ScenarioStep>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Vec::from(self).into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Steps {
+    type Item = &'a ScenarioStep;
+    type IntoIter = std::slice::Iter<'a, ScenarioStep>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.steps.iter()
+    }
 }
 
 /// One instance of an entity, resting in a state, and the name the scenario calls it by.
@@ -8278,7 +8643,7 @@ struct Arrangement {
     /// answers to one question.
     state: StateName,
     /// The steps that produce it.
-    steps: Vec<ScenarioStep>,
+    steps: Steps,
     /// What those steps depend on.
     source: BTreeSet<EssSemanticRef>,
     /// What those steps left in the entity's fields, where the branches said.
@@ -8464,6 +8829,53 @@ fn arrange_first(
     cheapest.ok_or_else(|| Unreachable::across_targets(failed))
 }
 
+/// The drivers of `entity`: [`EssIr::drivers`]' entry for it, in the same order, and empty where
+/// the map has none.
+///
+/// Read from an index kept per model ([`made::kept`]). [`EssIr::drivers`] builds the map for
+/// every entity on each call, and the searches that arrange a row ask it for each row they move:
+/// a model of a few hundred scenarios spent a tenth of its synthesis building it. A model not
+/// remembered is answered by [`EssIr::drivers_of`].
+fn drivers_of<'ir>(ir: &'ir EssIr, entity: &EntityHandle) -> Vec<Driver<'ir>> {
+    let index = made::kept(ir, "drivers by entity", || {
+        ir.drivers()
+            .into_iter()
+            .map(|(entity, drivers)| {
+                let named = drivers
+                    .iter()
+                    .filter_map(|driver| {
+                        let position = driver
+                            .command
+                            .outcomes
+                            .iter()
+                            .position(|outcome| std::ptr::eq(outcome, driver.outcome))?;
+                        Some((driver.command.name.clone(), position))
+                    })
+                    .collect::<Vec<_>>();
+                (entity.clone(), named)
+            })
+            .collect::<BTreeMap<EntityHandle, Vec<(QualifiedName, usize)>>>()
+    });
+    let Some(index) = index else {
+        return ir.drivers_of(entity);
+    };
+    index.get(entity).map_or_else(Vec::new, |named| {
+        named
+            .iter()
+            .filter_map(|(name, position)| {
+                let command = ir.commands().get(name)?;
+                let outcome = command.outcomes.get(*position)?;
+                let subject = outcome.subject.as_ref()?;
+                Some(Driver {
+                    command,
+                    outcome,
+                    effect: &subject.effect,
+                })
+            })
+            .collect()
+    })
+}
+
 /// Bring one instance of `entity` into existence and drive it to `target`.
 ///
 /// Two questions the model can now answer and could not before G21: which outcome brings an instance
@@ -8485,8 +8897,8 @@ fn arrange(
     distinction: Distinction,
     arranging: &[&EntityHandle],
 ) -> Result<Arrangement, Unreachable> {
-    let all = ir.drivers();
-    let drivers: &[Driver<'_>] = all.get(entity).map_or(&[], Vec::as_slice);
+    let all = drivers_of(ir, entity);
+    let drivers: &[Driver<'_>] = all.as_slice();
     // Every creating branch is a place to start (ess/15, `into:`): the route is the shortest from
     // the state some creation lands in, ties to the first creator in the order `EssIr::drivers`
     // yields them: command name, then declared branch order, since the IR keeps commands by name.
@@ -8726,7 +9138,7 @@ fn filed_under(
         Arrangement {
             instance: owner.clone(),
             state: ir.entity(&belongs.owner).lifecycle.initial.clone(),
-            steps: Vec::new(),
+            steps: Steps::default(),
             source: BTreeSet::new(),
             settled: BTreeMap::new(),
             unwritten: BTreeSet::new(),
@@ -8962,7 +9374,7 @@ fn created_by<E>(
     let mut arrangement = Arrangement {
         instance,
         state: born(ir, creator).clone(),
-        steps,
+        steps: steps.into(),
         source,
         settled,
         unwritten: unwritten_by(ir, entity, creator.outcome),
@@ -9191,7 +9603,7 @@ fn with_listed(
         _ => None,
     });
     if let Some(input) = sent {
-        input.insert(field, ScenarioValue::List { items });
+        supply_at(input, &field, ScenarioValue::List { items });
         let resettled = settled(ir, driver.outcome, input, &BTreeMap::new());
         invoked.settled.extend(resettled);
     }
@@ -9210,21 +9622,24 @@ fn with_listed(
 /// of `widget-2` was sent as a generated placeholder, and an implementation needing a member the
 /// example carries refused a create the specification says how to build.
 ///
-/// An input takes the plain instance's value where all of these hold, and keeps its own
-/// otherwise:
+/// An input takes the plain instance's value, leaf by leaf, where all of these hold, and keeps its
+/// own otherwise:
 ///
 /// - it declares an `example:` and no fixture input;
-/// - it is not the creating branch's identity input, and no branch decision of the creating
-///   command reads it: an input guard, an `input.` operand of a guard over stored rows, a related
-///   row's reference ([`decision_inputs`]);
+/// - it is not the creating branch's identity input, and no stored-row guard's `input.` operand
+///   or related row's reference reads it ([`decision_inputs`]);
 /// - it was sent as the further instance's own witness, not a value a scenario arranged;
-/// - no field the branch copies it into is the identity, read by a view over the entity (filter,
-///   order, grouping, aggregate input, computed field or reference), where further rows are told
-///   apart, ranked or counted, or read by any command's branch decision over a stored row of the
-///   entity (a uniqueness check's row selection, a related-row or subject predicate,
-///   [`decided_by`]): a search may have chosen that value to take or pass over such a branch, and
-///   the plain value could take the other side;
-/// - the plain value keeps the branch ([`keeps_branch`]).
+/// - a leaf an input guard reads by value keeps the further witness's value; one it reads only
+///   through `defined(…)` takes the example's (beyond10x/ess#736 widened per leaf);
+/// - a leaf the branch copies into a field that is the identity, read by a view over the entity
+///   (filter, order, grouping, aggregate input, computed field or reference), where further rows
+///   are told apart, ranked or counted, or read by value by any command's branch decision over a
+///   stored row of the entity (a uniqueness check's row selection, a related-row or subject
+///   predicate, [`decided_by`]) keeps the further witness's value: a search may have chosen that
+///   value to take or pass over such a branch, and the plain value could take the other side;
+/// - a leaf copied only into fields such decisions read through `defined(…)` alone takes the
+///   example's where the example and the further witness both hold it or both leave it out;
+/// - the value so made keeps the branch ([`keeps_branch`]).
 ///
 /// What the branch's `sets:` leave is read again from the input sent.
 fn exampled(
@@ -9258,20 +9673,30 @@ fn exampled(
         return;
     };
     let identity = existence::identity_input(creator.outcome);
-    let mut guarded: BTreeSet<&str> = input_guards(command)
+    // The leaves a decision tells apart: an input guard reading one by value, and a field the
+    // branch copies one into that something reads ([`told_apart`]); a stored-row guard's input
+    // operand or a related row's reference reads the whole input ([`decision_inputs`]).
+    let mut kept: Vec<String> = input_guards(command)
         .into_iter()
-        .flat_map(Predicate::fact_paths)
-        .map(FactPath::namespace)
+        .flat_map(read_by_value)
+        .map(guard_input_path)
         .collect();
-    guarded.extend(decision_inputs(command));
-    let told = told_apart(ir, entity, creator.outcome);
+    kept.extend(told_apart(ir, entity, creator.outcome, (&plain, &own)));
+    let decided = decision_inputs(command);
     let mut swapped: BTreeSet<&str> = BTreeSet::new();
     for field in command.examples.keys() {
         let field = field.as_str();
+        let under = |leaf: &&String| {
+            leaf.as_str() == field
+                || leaf
+                    .strip_prefix(field)
+                    .is_some_and(|rest| rest.starts_with('.'))
+        };
+        let leaves: Vec<&String> = kept.iter().filter(under).collect();
         if command.fixture_inputs.contains_key(field)
             || identity == Some(field)
-            || guarded.contains(field)
-            || told.contains(field)
+            || decided.contains(field)
+            || leaves.iter().any(|leaf| leaf.as_str() == field)
         {
             continue;
         }
@@ -9283,6 +9708,18 @@ fn exampled(
         {
             continue;
         }
+        // The example, with each leaf a decision tells apart kept as the further witness has it.
+        let mut mixed = BTreeMap::from([(field.to_owned(), example.clone())]);
+        for leaf in &leaves {
+            set_at(
+                &mut mixed,
+                leaf,
+                ess_compiler::ir::read_input(&own, leaf).cloned(),
+            );
+        }
+        let Some(value) = mixed.remove(field).filter(|value| value != placeholder) else {
+            continue;
+        };
         let literals: BTreeMap<String, Node> = input
             .iter()
             .filter_map(|(name, value)| match value {
@@ -9290,10 +9727,10 @@ fn exampled(
                 _ => None,
             })
             .collect();
-        if !keeps_branch(ir, command, &literals, field, example) {
+        if !keeps_branch(ir, command, &literals, field, &value) {
             continue;
         }
-        input.insert(field.to_owned(), ScenarioValue::literal(example.clone()));
+        input.insert(field.to_owned(), ScenarioValue::literal(value));
         swapped.insert(field);
     }
     if swapped.is_empty() {
@@ -9318,22 +9755,101 @@ fn exampled(
     }
 }
 
-/// The inputs a creating branch copies into a field that tells its rows apart: the identity, a
-/// field a view over `entity` reads in its filter, order, grouping, aggregate input, computed
-/// fields or references, or a field some command's branch decision reads of a stored row
-/// ([`decided_by`]).
-fn told_apart<'o>(
+/// `witness`, a further witness sent to `command` on an existing row of `entity`, with each input
+/// that declares an `example:` taking the example at every leaf no decision tells apart, as
+/// [`exampled`] gives a further creation; `None` where nothing changes.
+///
+/// A leaf `guards` read by value, one a branch of the command copies into a field that tells rows
+/// apart ([`told_apart`]), and an input a stored-row guard or a related row reads
+/// ([`decision_inputs`]) keep the witness's value. The caller tries the result before `witness`,
+/// so a branch it does not select still has the witness.
+pub(super) fn exampled_witness(
     ir: &EssIr,
     entity: &EntityHandle,
-    outcome: &'o ResolvedOutcome,
-) -> BTreeSet<&'o str> {
+    command: &ResolvedCommand,
+    guards: &[&Predicate],
+    witness: &BTreeMap<String, Node>,
+) -> Option<BTreeMap<String, Node>> {
+    if command.examples.is_empty() {
+        return None;
+    }
+    let plain = candidates(ir, command, &[], Distinction::PLAIN)
+        .ok()?
+        .into_iter()
+        .next()?;
+    let mut kept: Vec<String> = guards
+        .iter()
+        .copied()
+        .flat_map(read_by_value)
+        .map(guard_input_path)
+        .collect();
+    for outcome in &command.outcomes {
+        kept.extend(told_apart(ir, entity, outcome, (&plain, witness)));
+    }
+    let decided = decision_inputs(command);
+    let identities: BTreeSet<&str> = command
+        .outcomes
+        .iter()
+        .filter_map(existence::identity_input)
+        .collect();
+    let mut sent = witness.clone();
+    for field in command.examples.keys() {
+        let field = field.as_str();
+        let under = |leaf: &&String| {
+            leaf.as_str() == field
+                || leaf
+                    .strip_prefix(field)
+                    .is_some_and(|rest| rest.starts_with('.'))
+        };
+        let leaves: Vec<&String> = kept.iter().filter(under).collect();
+        if command.fixture_inputs.contains_key(field)
+            || identities.contains(field)
+            || decided.contains(field)
+            || leaves.iter().any(|leaf| leaf.as_str() == field)
+        {
+            continue;
+        }
+        let (Some(example), Some(own)) = (plain.get(field), witness.get(field)) else {
+            continue;
+        };
+        if example == own {
+            continue;
+        }
+        let mut mixed = BTreeMap::from([(field.to_owned(), example.clone())]);
+        for leaf in &leaves {
+            set_at(
+                &mut mixed,
+                leaf,
+                ess_compiler::ir::read_input(witness, leaf).cloned(),
+            );
+        }
+        if let Some(value) = mixed.remove(field) {
+            sent.insert(field.to_owned(), value);
+        }
+    }
+    (sent != *witness).then_some(sent)
+}
+
+/// The input paths a creating branch copies into a field that tells its rows apart, dotted from
+/// the input field (`layout.style`, or `layout` for the whole input): the identity, a field a view
+/// over `entity` reads in its filter, order, grouping, aggregate input, computed fields or
+/// references, or a field some command's branch decision reads of a stored row by value
+/// ([`decided_by`]). A path copied only into fields that branch decisions read through
+/// `defined(…)` alone is told apart only where the example and the further witness (`sent`, in
+/// that order) disagree on whether it is there.
+fn told_apart(
+    ir: &EssIr,
+    entity: &EntityHandle,
+    outcome: &ResolvedOutcome,
+    sent: (&BTreeMap<String, Node>, &BTreeMap<String, Node>),
+) -> BTreeSet<String> {
     let identity = &ir.entity(entity).identity.name;
     let views: Vec<&ResolvedView> = ir
         .views()
         .values()
         .filter(|view| view.source == *entity)
         .collect();
-    let decided = decided_by(ir, entity);
+    let (decided, present) = decided_by(ir, entity);
     let read = |target: &str| {
         target == identity
             || decided.contains(target)
@@ -9368,19 +9884,40 @@ fn told_apart<'o>(
     for set in outcome.sets.iter().filter(|set| read(&set.target)) {
         inputs_read(&set.value, &mut told);
     }
+    let mut tested = BTreeSet::new();
+    for set in outcome
+        .sets
+        .iter()
+        .filter(|set| !read(&set.target) && present.contains(set.target.as_str()))
+    {
+        inputs_read(&set.value, &mut tested);
+    }
+    let held = |input: &BTreeMap<String, Node>, leaf: &str| {
+        ess_compiler::ir::read_input(input, leaf).is_some_and(|value| *value != Node::Null)
+    };
+    told.extend(
+        tested
+            .into_iter()
+            .filter(|leaf| held(sent.0, leaf) != held(sent.1, leaf)),
+    );
     told
 }
 
-/// Each input a `sets:` value reads, by its root field: copied, defaulted, computed or carried in
-/// a member of a struct.
-fn inputs_read<'o>(value: &'o ResolvedPayloadValue, found: &mut BTreeSet<&'o str>) {
+/// Each input path a `sets:` value reads, dotted from the input field: copied, defaulted,
+/// computed or carried in a member of a struct.
+fn inputs_read(value: &ResolvedPayloadValue, found: &mut BTreeSet<String>) {
     match value {
         ResolvedPayloadValue::InputField { field, .. }
         | ResolvedPayloadValue::InputOrGenerated { field, .. } => {
-            found.insert(field.split('.').next().unwrap_or(field));
+            found.insert(field.clone());
         }
         ResolvedPayloadValue::Expression { expr, .. } => {
-            found.extend(expr.reads().into_iter().filter_map(input_root));
+            found.extend(
+                expr.reads()
+                    .into_iter()
+                    .filter(|path| input_root(path).is_some())
+                    .map(guard_input_path),
+            );
         }
         ResolvedPayloadValue::Struct { fields } => {
             for field in fields {
@@ -9399,6 +9936,90 @@ fn input_root(path: &FactPath) -> Option<&str> {
         }
         _ => None,
     }
+}
+
+/// The paths a guard reads by value: every fact path but those it reads only through
+/// `defined(…)`, which a value with the leaf present decides as any other such value does.
+fn read_by_value(predicate: &Predicate) -> Vec<&FactPath> {
+    match predicate {
+        Predicate::Defined(_) => Vec::new(),
+        Predicate::All(children) | Predicate::Any(children) => {
+            children.iter().flat_map(read_by_value).collect()
+        }
+        Predicate::Not(inner) => read_by_value(inner),
+        other => other.fact_paths(),
+    }
+}
+
+/// The input path a guard's fact path reads, dotted from the input field (`layout.note`), with or
+/// without the `input.` namespace written before it.
+fn guard_input_path(path: &FactPath) -> String {
+    match path.segments() {
+        [root, rest @ ..]
+            if root == ess_domain::command::subject_fact::INPUT_NAMESPACE && !rest.is_empty() =>
+        {
+            rest.join(".")
+        }
+        segments => segments.join("."),
+    }
+}
+
+/// The values the input field `field` may move to where it holds the `example:` its input
+/// declares and must differ from what a row holds: first the members the example leaves out
+/// moved, then one member of the example (a scalar before a newtype, never a list or a mapping, in
+/// declaration order), then `further` whole, as before. A field without an example, or one that
+/// is no mapping, moves to `further` alone.
+pub(super) fn fewest_moved(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    input: &BTreeMap<String, Node>,
+    field: &str,
+    further: &Node,
+) -> Vec<Node> {
+    let whole = vec![further.clone()];
+    let (Some(Node::Map(example)), Some(Node::Map(sent)), Node::Map(moved)) =
+        (command.examples.get(field), input.get(field), further)
+    else {
+        return whole;
+    };
+    let mut out = Vec::new();
+    let mut unexampled = sent.clone();
+    for name in sent.keys().filter(|name| !example.contains_key(*name)) {
+        if let Some(value) = moved.get(name) {
+            unexampled.insert(name.clone(), value.clone());
+        }
+    }
+    if unexampled != *sent {
+        out.push(Node::Map(unexampled));
+    } else if let Some(members) =
+        input_type(ir, command, field).and_then(|type_ref| struct_members(ir, type_ref))
+    {
+        let rank = |member: &ess_compiler::ir::ResolvedField| match member.type_ref.required() {
+            ResolvedTypeRef::Primitive { .. } => Some(0),
+            ResolvedTypeRef::Declared { name } => match &ir.named_type(name).body {
+                ResolvedBody::Newtype { .. } => Some(1),
+                _ => None,
+            },
+            _ => None,
+        };
+        let mut ranked: Vec<(usize, &ess_compiler::ir::ResolvedField)> = members
+            .iter()
+            .filter_map(|member| rank(member).map(|rank| (rank, member)))
+            .collect();
+        ranked.sort_by_key(|(rank, _)| *rank);
+        for (_, member) in ranked {
+            let (Some(from), Some(to)) = (sent.get(&member.name), moved.get(&member.name)) else {
+                continue;
+            };
+            if from != to {
+                let mut one = sent.clone();
+                one.insert(member.name.clone(), to.clone());
+                out.push(Node::Map(one));
+            }
+        }
+    }
+    out.extend(whole);
+    out
 }
 
 /// Every guard over stored rows that decides a branch of `command`, with the entity whose stored
@@ -9512,11 +10133,24 @@ enum StoredGuard<'c> {
     Predicate(&'c Predicate),
 }
 
-/// Every stored field of `entity` some command's branch decision reads ([`stored_guards`]): a
-/// further row carrying the plain row's value there could take the other side of that decision,
-/// so the value the search gave it stays.
-fn decided_by<'i>(ir: &'i EssIr, entity: &EntityHandle) -> BTreeSet<&'i str> {
+/// Every stored field of `entity` some command's branch decision reads ([`stored_guards`]), as
+/// two sets. The first holds the fields read by value: a further row carrying the plain row's
+/// value there could take the other side of that decision, so the value the search gave it
+/// stays. The second holds the fields read only through `defined(…)` ([`read_by_value`]): a
+/// further row decides such a read as the plain row does wherever both hold the field or both
+/// leave it out.
+fn decided_by<'i>(ir: &'i EssIr, entity: &EntityHandle) -> (BTreeSet<&'i str>, BTreeSet<&'i str>) {
+    let stored = |paths: Vec<&'i FactPath>| {
+        paths
+            .into_iter()
+            .map(FactPath::namespace)
+            .filter(|root| {
+                *root != ess_domain::command::subject_fact::INPUT_NAMESPACE && *root != "subject"
+            })
+            .collect::<Vec<_>>()
+    };
     let mut read = BTreeSet::new();
+    let mut present = BTreeSet::new();
     for command in ir.commands().values() {
         for (at, guard) in stored_guards(command) {
             if at != entity {
@@ -9527,21 +10161,14 @@ fn decided_by<'i>(ir: &'i EssIr, entity: &EntityHandle) -> BTreeSet<&'i str> {
                     read.insert(field);
                 }
                 StoredGuard::Predicate(predicate) => {
-                    read.extend(
-                        predicate
-                            .fact_paths()
-                            .into_iter()
-                            .map(FactPath::namespace)
-                            .filter(|root| {
-                                *root != ess_domain::command::subject_fact::INPUT_NAMESPACE
-                                    && *root != "subject"
-                            }),
-                    );
+                    read.extend(stored(read_by_value(predicate)));
+                    present.extend(stored(predicate.fact_paths()));
                 }
             }
         }
     }
-    read
+    present.retain(|field| !read.contains(field));
+    (read, present)
 }
 
 /// `input` with the identity an arranging creation names its new row by moved to `distinction`'s
@@ -9707,6 +10334,7 @@ fn invoke_with(
 }
 
 /// One invoked branch: the steps that run it, what they depend on, and what they left behind.
+#[derive(Clone)]
 struct Invocation {
     /// The steps, in order.
     steps: Vec<ScenarioStep>,
@@ -9987,7 +10615,7 @@ fn supply(
             _ => bound.get(field).cloned(),
         }
     };
-    input
+    let mut supplied = input
         .iter()
         .map(|(field, value)| {
             let shared = held_equal(field)
@@ -10025,15 +10653,34 @@ fn supply(
             };
             (field.clone(), supplied)
         })
-        .collect::<BTreeMap<_, _>>()
-        .into_iter()
-        // A list of references a guard reads (ess/28, beyond10x/ess#558) is sent empty by every
-        // run but the one `related_list` arranges, which names no missing row.
-        .map(|(field, supplied)| match related_list::empty(command) {
-            Some((listed, empty)) if listed == field => (field, empty),
-            _ => (field, supplied),
-        })
-        .collect()
+        .collect::<BTreeMap<_, _>>();
+    // From ess/38 (beyond10x/ess#640) a row named through a member of a struct input is keyed by
+    // its path, and sent inside the struct.
+    for (field, owner) in bound {
+        if ess_domain::command::input_path::is_path(field) {
+            supply_at(&mut supplied, field, ScenarioValue::instance(owner.clone()));
+        }
+    }
+    // The subject's `instance:` named through a member of a struct input (ess/38).
+    if let (Some(named), Some(subject)) = (named, instance) {
+        if ess_domain::command::input_path::is_path(named) {
+            supply_at(
+                &mut supplied,
+                named,
+                ScenarioValue::instance(subject.clone()),
+            );
+        }
+    }
+    // A list of references a guard reads (ess/28, beyond10x/ess#558) is sent empty by every
+    // run but the one `related_list` arranges, which names no missing row.
+    if let Some((listed, empty)) = related_list::empty(command) {
+        if ess_domain::command::input_path::is_path(listed) {
+            supply_at(&mut supplied, listed, empty);
+        } else if let Some(value) = supplied.get_mut(listed) {
+            *value = empty;
+        }
+    }
+    supplied
 }
 
 /// `true` when any branch of this command is chosen by what the subject already holds.
@@ -12315,6 +12962,23 @@ impl Beside<'_> {
     }
 }
 
+/// Why one owner's rows of `entity`, read through `via`, never hold a second row: the owning
+/// relation holds one, or every creator refuses a second row under one owner on a row set over that
+/// link alone. The rows a scenario leaves decide that refusal (`row_set::contradictions`), so a
+/// further row arranged under the subject's owner would take the scenario out with it; none is
+/// arranged, and the order is refused beside the scenario (beyond10x/ess#795).
+fn holds_one(ir: &EssIr, entity: &EntityHandle, via: &str) -> Option<Unreachable> {
+    if !shares_owner(ir, entity) {
+        return Some(Unreachable::OwnerHoldsOne {
+            via: via.to_owned(),
+        });
+    }
+    row_set::answers_second(ir, entity, via, true).map(|outcome| Unreachable::SecondAnswered {
+        via: via.to_owned(),
+        outcome: Box::new(outcome),
+    })
+}
+
 /// The further instances every ranked view among `decided` needs to hold [`RANKING_ROWS`] rows, and
 /// the ranked views that could not be given them, each refused as `OrderUnwitnessed`.
 fn arrange_ranked(
@@ -12340,17 +13004,16 @@ fn arrange_ranked(
         // may hold many. One that holds one never shows a second row, and the order is refused.
         let read_by_owner = owner_of_row(ir, beside.entity, beside.settled)
             .filter(|(via, _)| reads_root(view, via));
-        if let (Some((via, _)), false) = (read_by_owner, shares_owner(ir, beside.entity)) {
+        if let Some(reason) = read_by_owner.and_then(|(via, _)| holds_one(ir, beside.entity, via)) {
             if rows_shown(ir, view, *admits_subject, &companions, &params) < RANKING_ROWS {
-                refusals.push(Refusal::about(
+                // The scenario stands without the order (beyond10x/ess#795).
+                refusals.push(Refusal::beside(
                     id,
                     RefusalCause::OrderUnwitnessed {
                         view: name.clone(),
                         entity: EntityRef::from(beside.entity),
                         arranged: rows_shown(ir, view, *admits_subject, &companions, &params),
-                        reason: Unreachable::OwnerHoldsOne {
-                            via: via.to_owned(),
-                        },
+                        reason,
                     },
                 ));
                 unwitnessed.insert(name.clone());
@@ -12358,6 +13021,23 @@ fn arrange_ranked(
             }
         }
         let owner = read_by_owner.map(|(_, owner)| owner);
+        // The subject's owner is there, so a creator reading it through a related guard is decided
+        // on it while the further rows are arranged under it, as a row a run advances is
+        // ([`subject_fact::holding`]): a missing-owner refusal does not answer a second row under
+        // an owner the scenario holds (beyond10x/ess#795).
+        let _held_owner = owner.and_then(|owner| {
+            let belongs = ir.owner_of(beside.entity)?;
+            let row = Arrangement {
+                instance: owner.clone(),
+                state: ir.entity(&belongs.owner).lifecycle.initial.clone(),
+                steps: Steps::default(),
+                source: BTreeSet::new(),
+                settled: BTreeMap::new(),
+                unwritten: BTreeSet::new(),
+                unobserved: BTreeSet::new(),
+            };
+            Some(subject_fact::holding(ir, &belongs.owner, &row))
+        });
         while rows_shown(ir, view, *admits_subject, &companions, &params)
             < paging::rows_wanted(view)
         {
@@ -12380,7 +13060,20 @@ fn arrange_ranked(
                     break
                 }
                 Err(reason) => {
-                    refusals.push(Refusal::about(
+                    // A second row under the subject's owner that the creating command refuses is
+                    // named by that refusal, not by the search that found no row
+                    // (beyond10x/ess#795); the scenario stands without the order.
+                    let reason = read_by_owner
+                        .and_then(|(via, _)| {
+                            row_set::answers_second(ir, beside.entity, via, false).map(|outcome| {
+                                Unreachable::SecondAnswered {
+                                    via: via.to_owned(),
+                                    outcome: Box::new(outcome),
+                                }
+                            })
+                        })
+                        .unwrap_or(reason);
+                    refusals.push(Refusal::beside(
                         id,
                         RefusalCause::OrderUnwitnessed {
                             view: name.clone(),
@@ -12621,7 +13314,7 @@ fn arrange_matching(
         let by_identity = identified && reads_root(view, identity_name);
         let by_copy = identified
             && !singleton::is_singleton(ir, beside.entity)
-            && ir.drivers().get(beside.entity).is_some_and(|drivers| {
+            && Some(drivers_of(ir, beside.entity)).is_some_and(|drivers| {
                 drivers
                     .iter()
                     .filter(|driver| matches!(driver.effect, ResolvedEffect::Creates))
@@ -13126,7 +13819,9 @@ fn expression_value_at(
 /// What a scenario sends at `input.<field>`: the input, or from ess/22 (Family F A4) the member a
 /// path reaches inside a literal struct input. `None` where nothing is sent there — a member on the
 /// way is missing, or an `Optional` before the last segment is absent — and for a path into an
-/// input that is no literal. A top-level read answers what `supplied.get(field)` does.
+/// input that is no literal. A top-level read answers what `supplied.get(field)` does. From ess/38
+/// (beyond10x/ess#640) a path also walks a [`ScenarioValue::Members`] struct holding an arranged
+/// row, and answers the member it reaches as it is sent: an instance, a list, or a literal.
 pub(crate) fn supplied_at(
     supplied: &BTreeMap<String, ScenarioValue>,
     field: &str,
@@ -13134,17 +13829,92 @@ pub(crate) fn supplied_at(
     if !ess_domain::command::input_path::is_path(field) {
         return supplied.get(field).cloned();
     }
-    let (root, rest) = field.split_once('.')?;
-    let ScenarioValue::Literal { value } = supplied.get(root)? else {
-        return None;
-    };
-    let mut value = value;
-    for segment in rest.split('.') {
-        value = value.as_map()?.get(segment)?;
+    let segments: Vec<&str> = field.split('.').collect();
+    let (root, rest) = segments.split_first()?;
+    let mut value = supplied.get(*root)?;
+    for (at, segment) in rest.iter().enumerate() {
+        match value {
+            ScenarioValue::Members { members } => value = members.get(*segment)?,
+            ScenarioValue::Literal { value } => {
+                let mut value = value;
+                for segment in &rest[at..] {
+                    value = value.as_map()?.get(*segment)?;
+                }
+                return Some(ScenarioValue::Literal {
+                    value: value.clone(),
+                });
+            }
+            _ => return None,
+        }
     }
-    Some(ScenarioValue::Literal {
-        value: value.clone(),
-    })
+    Some(value.clone())
+}
+
+/// Writes `value` at `input.<field>` of a sent input (ess/38, beyond10x/ess#640): a top-level
+/// field is inserted; for a path, every literal struct on the way to an arranged row becomes
+/// [`ScenarioValue::Members`] (each of its members a literal), the suite/32 form of a struct
+/// holding an instance, and a struct left holding literals only is the literal it was. `false`,
+/// with `supplied` unchanged, where a struct on the way is not there.
+pub(crate) fn supply_at(
+    supplied: &mut BTreeMap<String, ScenarioValue>,
+    field: &str,
+    value: ScenarioValue,
+) -> bool {
+    fn written(
+        at: ScenarioValue,
+        segments: &[&str],
+        value: ScenarioValue,
+    ) -> Option<ScenarioValue> {
+        let Some((first, rest)) = segments.split_first() else {
+            return Some(value);
+        };
+        let mut members = match at {
+            ScenarioValue::Members { members } => members,
+            ScenarioValue::Literal {
+                value: Node::Map(map),
+            } => map
+                .into_iter()
+                .map(|(name, member)| (name, ScenarioValue::literal(member)))
+                .collect(),
+            _ => return None,
+        };
+        let member = if rest.is_empty() {
+            value
+        } else {
+            written(members.remove(*first)?, rest, value)?
+        };
+        members.insert((*first).to_owned(), member);
+        // A struct holding no reference stays the literal it is.
+        let literal: Option<BTreeMap<String, Node>> = members
+            .iter()
+            .map(|(name, member)| match member {
+                ScenarioValue::Literal { value } => Some((name.clone(), value.clone())),
+                _ => None,
+            })
+            .collect();
+        Some(match literal {
+            Some(map) => ScenarioValue::literal(Node::Map(map)),
+            None => ScenarioValue::Members { members },
+        })
+    }
+    if !ess_domain::command::input_path::is_path(field) {
+        supplied.insert(field.to_owned(), value);
+        return true;
+    }
+    let segments: Vec<&str> = field.split('.').collect();
+    let Some((root, rest)) = segments.split_first() else {
+        return false;
+    };
+    let Some(at) = supplied.get(*root).cloned() else {
+        return false;
+    };
+    match written(at, rest, value) {
+        Some(value) => {
+            supplied.insert((*root).to_owned(), value);
+            true
+        }
+        None => false,
+    }
 }
 
 /// Whether a value source copies through an input path or falls back to another input (ess/22,
@@ -13337,6 +14107,92 @@ fn arranged_as(
             Err(related_guard::unarranged())
         }
     }
+}
+
+/// The further invocations of an external refusal answered before the row (`before_row: true`,
+/// ess/25) beside a present related row (beyond10x/ess#554): for each sibling refusal requiring a
+/// selected row (`when_related: {entity, where, exists: true}`), that refusal's own arrangement, the
+/// provider forced, and its input sent, requiring the external refusal and its error. A target that
+/// reads the row before it asks the provider answers the sibling and fails. A command with no such
+/// sibling keeps its suite's bytes.
+fn before_row_beside_related(
+    models: &caller::InvocationModels<'_>,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+) -> (Vec<ScenarioStep>, BTreeSet<EssSemanticRef>) {
+    let ir = models.arrangement;
+    let mut out = (Vec::new(), BTreeSet::new());
+    if !outcome.before_row
+        || outcome.error.is_none()
+        || outcome.test_strategy != TestStrategy::InjectFault
+    {
+        return out;
+    }
+    let command_ref = CommandRef::new(command.name.clone());
+    let outcome_ref = OutcomeRef::new(command_ref.clone(), outcome.name.clone());
+    for sibling in command.outcomes.iter().filter(|sibling| {
+        sibling.error.is_some()
+            && matches!(
+                sibling.condition,
+                ResolvedCondition::RelatedSet {
+                    test: ess_compiler::ir::ResolvedRowSetTest::Exists(true),
+                    input: None,
+                    ..
+                }
+            )
+    }) {
+        let prepared = row_set::prepare(&row_set::Preparing {
+            arrangement: models.arrangement,
+            command,
+            outcome: sibling,
+            actors,
+        });
+        let Ok((setup, input, _)) = &*prepared else {
+            continue;
+        };
+        // The preparation is shared: these steps are marked on their own copy.
+        let mut setup = setup.clone();
+        if !reaches_before_row(ir, command, outcome, input, None).unwrap_or(false) {
+            continue;
+        }
+        let supplied: BTreeMap<String, ScenarioValue> = input
+            .iter()
+            .map(|(field, value)| {
+                let sent = setup.bound.get(field).map_or_else(
+                    || ScenarioValue::literal(value.clone()),
+                    |instance| ScenarioValue::instance(instance.clone()),
+                );
+                (field.clone(), sent)
+            })
+            .collect();
+        let expected = outcome
+            .error
+            .as_ref()
+            .map(|error| expect_error(ir, outcome, error, &supplied, &BTreeMap::new()));
+        let mut act = vec![
+            ScenarioStep::ConfigureExternalOutcome {
+                force: outcome_ref.clone(),
+                times: None,
+            },
+            ScenarioStep::ExecuteCommand {
+                caller: BTreeMap::new(),
+                command: command_ref.clone(),
+                actor: actors.get(&command.name).cloned(),
+                input: supplied,
+            },
+            ScenarioStep::ExpectOutcome {
+                outcome: outcome_ref.clone(),
+            },
+        ];
+        act.extend(expected);
+        models.mark(caller::InvocationPhase::Arrange, &mut setup.steps);
+        models.mark(caller::InvocationPhase::Act, &mut act);
+        out.0.extend(setup.steps);
+        out.0.extend(act);
+        out.1.extend(setup.source);
+    }
+    out
 }
 
 /// The input field an external refusal answered before the row (`before_row: true`, ess/25,
@@ -14517,10 +15373,23 @@ fn settled(
                     None => continue,
                 }
             }
+            // ess/27 (#545): a present mint holds a value no scenario knows, so the field is not
+            // determined; that it is present is, and a filter's `defined()` reads it
+            // ([`present_unknown`]).
+            ResolvedPayloadValue::Generated { present: true } => {
+                out.insert(
+                    present_unknown(&field.target),
+                    Determined {
+                        value: ScenarioValue::List { items: Vec::new() },
+                        type_ref: field.target_type.clone(),
+                    },
+                );
+                continue;
+            }
             // ess/27 (#545): the published value is a reference to an observation, which
             // `subject_row` claims for the branch under test alone; carried forward as a settled
             // value it would name another act's occurrence of the event.
-            ResolvedPayloadValue::Generated { .. }
+            ResolvedPayloadValue::Generated { present: false }
             | ResolvedPayloadValue::PayloadRead { .. }
             | ResolvedPayloadValue::ResponseField { .. }
             // ess/25 (#531): an event payload source only, never a row's.
@@ -14635,8 +15504,39 @@ fn absorb(
 ) {
     for field in &outcome.sets {
         settled.remove(&field.target);
+        settled.remove(&present_unknown(&field.target));
     }
     settled.extend(determined);
+}
+
+/// The key under which [`settled`] records that a `{generated: true, present: true}` entry left
+/// `field` holding a value no scenario knows (ess/27, beyond10x/ess#545).
+///
+/// Not a field name, so every reading of a row by its fields' names passes it by and no claim is
+/// written from it; [`row_truth_with`] alone reads it, binding `field` as present without a value.
+/// Without it a view filter read the field as absent after the mint, and a scenario required the
+/// row in `not defined(field)` views and out of `defined(field)` ones, against every target.
+fn present_unknown(field: &str) -> String {
+    format!("{PRESENT_UNKNOWN}{field}")
+}
+
+/// The prefix of a [`present_unknown`] key: no field name or fact path holds `?`, so a reading
+/// that binds the row's entries as fact paths passes such a key by.
+const PRESENT_UNKNOWN: &str = "?present:";
+
+/// Every field `settled` records as a present mint ([`present_unknown`]), marked present with no
+/// value: `defined()` holds of it, and every other reading of the field stays unknown.
+fn present_unknown_facts(settled: &BTreeMap<String, Determined>) -> FactStore {
+    let mut present = FactStore::new();
+    for name in settled.keys() {
+        if let Some(path) = name
+            .strip_prefix(PRESENT_UNKNOWN)
+            .and_then(|field| FactPath::new(field).ok())
+        {
+            present.mark_present(path);
+        }
+    }
+    present
 }
 
 /// How many further witnesses an update's `sets:` input is tried at before the plain one is kept.
@@ -14692,27 +15592,30 @@ fn freshened(
         if already.is_none() || ess_compiler::ir::read_input(&input, field) != already.as_ref() {
             continue;
         }
-        for nth in 1..=FRESH_WITNESSES {
-            let Some(moved) = candidates(ir, command, &[], Distinction::further(nth))
+        'witnesses: for nth in 1..=FRESH_WITNESSES {
+            let Some(further) = candidates(ir, command, &[], Distinction::further(nth))
                 .ok()
                 .and_then(|inputs| inputs.into_iter().next())
                 .and_then(|further| ess_compiler::ir::read_input(&further, field).cloned())
             else {
                 continue;
             };
-            if Some(&moved) == already.as_ref() || equals_a_sibling(command, &input, field, &moved)
-            {
-                continue;
-            }
-            let mut next = input.clone();
-            if !set_at(&mut next, field, Some(moved)) {
-                continue;
-            }
-            if admitted(ir, command, &next)
-                && selects_branch(ir, command, outcome, held, &next).unwrap_or(false)
-            {
-                input = next;
-                break;
+            for moved in fewest_moved(ir, command, &input, field, &further) {
+                if Some(&moved) == already.as_ref()
+                    || equals_a_sibling(command, &input, field, &moved)
+                {
+                    continue;
+                }
+                let mut next = input.clone();
+                if !set_at(&mut next, field, Some(moved)) {
+                    continue;
+                }
+                if admitted(ir, command, &next)
+                    && selects_branch(ir, command, outcome, held, &next).unwrap_or(false)
+                {
+                    input = next;
+                    break 'witnesses;
+                }
             }
         }
     }
@@ -14853,24 +15756,27 @@ fn unread_apart(
         {
             continue;
         }
-        for nth in 1..=FRESH_WITNESSES {
-            let Some(moved) = candidates(ir, command, &[], Distinction::further(nth))
+        'witnesses: for nth in 1..=FRESH_WITNESSES {
+            let Some(further) = candidates(ir, command, &[], Distinction::further(nth))
                 .ok()
                 .and_then(|inputs| inputs.into_iter().next())
                 .and_then(|mut further| further.remove(&field.name))
             else {
                 continue;
             };
-            if stored.contains(&moved) || equals_a_sibling(command, &input, &field.name, &moved) {
-                continue;
-            }
-            let mut next = input.clone();
-            next.insert(field.name.clone(), moved);
-            if admitted(ir, command, &next)
-                && selects_branch(ir, command, outcome, held, &next).unwrap_or(false)
-            {
-                input = next;
-                break;
+            for moved in fewest_moved(ir, command, &input, &field.name, &further) {
+                if stored.contains(&moved) || equals_a_sibling(command, &input, &field.name, &moved)
+                {
+                    continue;
+                }
+                let mut next = input.clone();
+                next.insert(field.name.clone(), moved);
+                if admitted(ir, command, &next)
+                    && selects_branch(ir, command, outcome, held, &next).unwrap_or(false)
+                {
+                    input = next;
+                    break 'witnesses;
+                }
             }
         }
     }
@@ -15083,26 +15989,28 @@ fn moved_apart(
 ) -> Option<BTreeMap<String, Node>> {
     for moving in moving {
         for nth in 1..=FRESH_WITNESSES {
-            let Some(moved) = candidates(ir, command, &[], Distinction::further(nth))
+            let Some(further) = candidates(ir, command, &[], Distinction::further(nth))
                 .ok()
                 .and_then(|inputs| inputs.into_iter().next())
                 .and_then(|mut further| further.remove(moving))
             else {
                 continue;
             };
-            if input.get(moving) == Some(&moved) {
-                continue;
-            }
-            let mut next = input.clone();
-            next.insert(moving.to_owned(), moved);
-            if pinned
-                .iter()
-                .any(|(first, second)| next.get(*first) == next.get(*second))
-            {
-                continue;
-            }
-            if admitted(ir, command, &next) && keeps(&next) {
-                return Some(next);
+            for moved in fewest_moved(ir, command, input, moving, &further) {
+                if input.get(moving) == Some(&moved) {
+                    continue;
+                }
+                let mut next = input.clone();
+                next.insert(moving.to_owned(), moved);
+                if pinned
+                    .iter()
+                    .any(|(first, second)| next.get(*first) == next.get(*second))
+                {
+                    continue;
+                }
+                if admitted(ir, command, &next) && keeps(&next) {
+                    return Some(next);
+                }
             }
         }
     }
@@ -15701,8 +16609,8 @@ fn arrange_toward_with(
     ),
     accept: &dyn Fn(&Arrangement) -> bool,
 ) -> Option<Arrangement> {
-    let all = ir.drivers();
-    let drivers: &[Driver<'_>] = all.get(entity).map_or(&[], Vec::as_slice);
+    let all = drivers_of(ir, entity);
+    let drivers: &[Driver<'_>] = all.as_slice();
     let states = &ir.entity(entity).lifecycle.states;
     let identity = &ir.entity(entity).identity;
     // A second pass, only where the first arranged nothing, sends the creators whose refusal of
@@ -15906,7 +16814,7 @@ fn arrange_toward_with(
                     start.source.extend(row.source.iter().cloned());
                 }
                 steps.append(&mut start.steps);
-                start.steps = steps;
+                start.steps = steps.into();
             }
             let mut best: Option<Arrangement> = None;
             for target in states {
@@ -16654,6 +17562,7 @@ fn row_truth_with(
         .map(|(path, _)| path.namespace())
         .collect();
     let declared = &ir.entity(&view.source).observable_fields();
+    facts.extend(present_unknown_facts(settled));
     for (name, determined) in settled {
         let value = match &determined.value {
             ScenarioValue::NowOffset { seconds } if !clock_read.is_empty() => {
@@ -17105,6 +18014,53 @@ fn wrong_state_scenario(
     }
 }
 
+/// The input refusal of `attempt`'s command that holds for the row `steps` captured as
+/// `instance`, sent in place of the identity `input` holds: read as the acting caller, and, where
+/// the arranging steps send the same command, as the arranging caller too. Only a guard reading
+/// the identity field is decided, as [`sent_keeps_branch`] decides it: every other input is
+/// written for the caller each step is sent as. `None` where none holds or the row's identity is
+/// no literal the steps send (beyond10x/ess#794).
+fn acting_refusal<'a>(
+    models: &caller::InvocationModels<'a>,
+    attempt: &Driver<'_>,
+    input: &BTreeMap<String, Node>,
+    steps: &[ScenarioStep],
+    instance: &InstanceName,
+) -> Option<&'a Predicate> {
+    let ResolvedInstance::Supplied { field } = &attempt.outcome.subject.as_ref()?.instance else {
+        return None;
+    };
+    let identity = related_guard::created_identity(models.arrangement, steps, instance)?;
+    let mut sent = input.clone();
+    if !set_at(&mut sent, &field.name, Some(identity)) {
+        return None;
+    }
+    let sent_here = CommandRef::new(attempt.command.name.clone());
+    let arranged = steps.iter().any(|step| {
+        matches!(step, ScenarioStep::ExecuteCommand { command, .. } if *command == sent_here)
+    });
+    let mut readings = vec![models.acting];
+    if arranged {
+        readings.push(models.arrangement);
+    }
+    readings.into_iter().find_map(|ir| {
+        let command = ir.commands().get(&attempt.command.name)?;
+        let facts = flatten(ir, command, &sent).ok()?;
+        command
+            .outcomes
+            .iter()
+            .filter(|outcome| outcome.error.is_some())
+            .filter_map(when)
+            .filter(|guard| {
+                guard
+                    .fact_paths()
+                    .iter()
+                    .any(|path| path.namespace() == field.name)
+            })
+            .find(|guard| facts.decide(guard).is_satisfied())
+    })
+}
+
 /// Adds a scenario, or records the collision as a refusal rather than losing one of the two.
 pub(crate) fn insert(
     suite: &mut ConformanceSuite,
@@ -17225,7 +18181,24 @@ fn refused_here(
         models.mark(caller::InvocationPhase::Arrange, &mut rows);
         steps.extend(rows);
         listed_source = from;
-        supplied.insert(field, ScenarioValue::List { items });
+        supply_at(&mut supplied, &field, ScenarioValue::List { items });
+    }
+    // The refusal step is sent as the acting caller, whose reading of an input guard over a caller
+    // attribute may differ from the arranging caller's: an input refusal it holds for the row
+    // named would answer first (beyond10x/ess#794).
+    if let Some(guard) = acting_refusal(models, attempt, &input, &steps, &arrangement.instance) {
+        refusals.push(Refusal::about(
+            id,
+            RefusalCause::GuardUnsatisfiable {
+                predicate: format!(
+                    "`{guard}` refuted for the row the refusal step names, as the caller it is \
+                     sent as"
+                ),
+                tried: 1,
+                cut: 0,
+            },
+        ));
+        return None;
     }
     steps.push(ScenarioStep::ExecuteCommand {
         caller: std::collections::BTreeMap::new(),
@@ -17836,6 +18809,16 @@ fn unknown_reached<'c>(
             Err(cause) => last = Some(cause),
         }
     }
+    // Where no acting branch is reached so, and each is selected by stored fields of the addressed
+    // row: the input alone decides, since that row's existence answers before any stored field is
+    // read (beyond10x/ess#554).
+    if reached.is_none() && subject_fact::uses(command) && !related_guard::uses(command) {
+        reached = acting.iter().find_map(|outcome| {
+            subject_fact::unknown_input(ir, command, outcome)
+                .ok()
+                .map(|input| (*outcome, input))
+        });
+    }
     reached.ok_or_else(|| {
         last.unwrap_or(RefusalCause::StrategyWithoutGuard {
             strategy: declared.test_strategy,
@@ -17884,13 +18867,18 @@ fn unknown_instance(
         .or_else(|| preserves_supplied(attempt))
         .unwrap_or_default();
     let fresh = fresh_identity(ir, command, field, Some(&input))?;
-    input.insert(field.to_owned(), fresh);
+    set_at(&mut input, field, Some(fresh));
 
     let command_ref = CommandRef::new(command.name.clone());
     let branch = OutcomeRef::new(command_ref.clone(), declared.name.clone());
+    // Where the guards read the row the command addresses, no row can be present beside the
+    // identity sent: the row arranged for them would be named in its place, and answer a branch the
+    // existence of the record does not. The input chosen on it is kept, the row is not arranged.
     let (mut steps, mut source, bound) = match related_row {
-        Some((row, (_, bound))) => (row.steps, row.source, bound),
-        None => (Vec::new(), BTreeSet::new(), BTreeMap::new()),
+        Some((row, (_, bound))) if !related_guard::reads_addressed_row(command, attempt) => {
+            (row.steps, row.source, bound)
+        }
+        _ => (Steps::default(), BTreeSet::new(), BTreeMap::new()),
     };
     let supplied = supply(ir, command, &input, None, None, &bound);
     steps.extend([
@@ -17978,7 +18966,7 @@ fn unknown_instance(
             unreachable!("`addressed` returns a supplied instance only");
         };
         let identity = ir.entity(&subject.entity).identity.name.clone();
-        if let Some(sent) = supplied.get(&named.name) {
+        if let Some(sent) = supplied_at(&supplied, &named.name) {
             for view in views {
                 let name = ViewRef::new(view.name.clone());
                 steps.push(ScenarioStep::QueryView {
@@ -18604,7 +19592,7 @@ fn guard_ladder(ir: &EssIr, command: &ResolvedCommand, field: &str) -> Vec<Node>
     }
     let mut ladder: Vec<Node> = Vec::new();
     for input in candidates(ir, command, &guards, Distinction::PLAIN).unwrap_or_default() {
-        if let Some(value) = input.get(field) {
+        if let Some(value) = ess_compiler::ir::read_input(&input, field) {
             if !ladder.contains(value) {
                 ladder.push(value.clone());
             }
@@ -18661,7 +19649,7 @@ pub(super) fn guided_identity(
         if let Some(value) = candidates(ir, command, &[], distinction)
             .ok()
             .and_then(|inputs| inputs.into_iter().next())
-            .and_then(|mut input| input.remove(field))
+            .and_then(|input| ess_compiler::ir::read_input(&input, field).cloned())
         {
             arranged.push(value);
         }
@@ -18714,17 +19702,14 @@ fn fresh_identity(
             .map(|inputs| {
                 inputs
                     .into_iter()
-                    .find_map(|input| input.get(field).cloned())
+                    .find_map(|input| ess_compiler::ir::read_input(&input, field).cloned())
             })
     };
     let unfresh = || {
         RefusalCause::NoWitness(WitnessGap {
             path: field.to_owned(),
-            type_ref: command
-                .input
-                .iter()
-                .find(|input| input.name == field)
-                .map(|input| input.type_ref.to_string())
+            type_ref: input_type(ir, command, field)
+                .map(ToString::to_string)
                 .unwrap_or_default(),
             reason: "has too few values to name an identity no other scenario sends, so no \
                      instance is known to be unknown",
@@ -18805,6 +19790,33 @@ fn refusal_arrangement(
         return Ok((arrangement, input, bound));
     }
     let input = reach(ir, attempt.command, attempt.outcome, Distinction::PLAIN)?;
+    // The row the steps name leaves every input guard on its identity decided as `input` decides
+    // it, as `identity_sent` keeps an accepting branch's row (beyond10x/ess#794): a guard over a
+    // caller attribute is otherwise answered on the arranging step and the refusal step.
+    if let Some(ResolvedInstance::Supplied { field }) = attempt
+        .outcome
+        .subject
+        .as_ref()
+        .map(|subject| &subject.instance)
+    {
+        if !sent_keeps_branch(
+            ir,
+            attempt.command,
+            &input,
+            &field.name,
+            &arrangement.steps,
+            &arrangement.instance,
+        ) {
+            arrangement = identity_steered(
+                ir,
+                attempt.command,
+                (handle, &field.name),
+                std::slice::from_ref(state),
+                actors,
+                (Distinction::PLAIN, &input),
+            )?;
+        }
+    }
     Ok((arrangement, input, BTreeMap::new()))
 }
 
@@ -19076,7 +20088,7 @@ fn from_source(
     models.mark(caller::InvocationPhase::Act, &mut steps);
     source.insert(command_ref.into());
     source.insert(outcome_ref.into());
-    Ok((steps, source))
+    Ok((steps.into(), source))
 }
 
 /// One ordered comparison of a guard's conjunct against a literal, read with the fact on the left.
@@ -19300,6 +20312,118 @@ fn window_refutations(
         }
     }
     found
+}
+
+/// The row a refuting witness of a sibling's `guard` gives the default `outcome` beside it
+/// ([`crate::witness::refutations`]): `value` at `path`, moved on the sibling's own witness, the
+/// first of `bases`, or on the default's, the second, where it does not land there. The caller
+/// keeps it only where it selects the default.
+///
+/// A quantifier body's witness lands on element 0 of the list it walks, and the sibling's witness
+/// holds that list with its deciding element neither first nor last (beyond10x/ess#240,
+/// correction 1), so the row with element 0 moved still selects the sibling. The value is then
+/// moved onto the deciding elements ([`onto_deciding`]), and the default is still sent a
+/// non-empty list.
+fn refuting_row(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    guard: &Predicate,
+    (reference, primary): (Option<&BTreeMap<String, Node>>, &BTreeMap<String, Node>),
+    path: &FactPath,
+    value: &Node,
+) -> Option<BTreeMap<String, Node>> {
+    let (base, candidate) = reference
+        .and_then(|base| Some((base, with_leaf(base, path, value.clone())?)))
+        .or_else(|| Some((primary, with_leaf(primary, path, value.clone())?)))?;
+    let selects = |row: &BTreeMap<String, Node>| {
+        admitted(ir, command, row)
+            && selects_branch(ir, command, outcome, None, row).unwrap_or(false)
+    };
+    if selects(&candidate) {
+        return Some(candidate);
+    }
+    let decides = |row: &BTreeMap<String, Node>| {
+        flatten(ir, command, row).is_ok_and(|facts| facts.decide(guard) == Decision::Satisfied)
+    };
+    Some(
+        onto_deciding(base, path, value, &decides, true)
+            .filter(|row| selects(row))
+            .unwrap_or(candidate),
+    )
+}
+
+/// `input` with `value` at `path` moved onto the elements that decide the guard, where `path`
+/// reads element 0 of a list (`<list>.0.<member>`, a quantifier body rebound onto its first
+/// element) and `input` holds that list with several elements. A several-element witness of a
+/// quantifier (beyond10x/ess#240, correction 1) holds its deciding element neither first nor last,
+/// or repeats it, so a value moved onto element 0 leaves the guard decided by another element as
+/// before. The value goes onto every element that alone still `decides` the guard, the others
+/// kept, list by list from the outermost; with `first` false, a list whose element 0 decides it
+/// alone keeps the value there. Nothing where no list on the path is moved that way.
+fn onto_deciding(
+    input: &BTreeMap<String, Node>,
+    path: &FactPath,
+    value: &Node,
+    decides: &dyn Fn(&BTreeMap<String, Node>) -> bool,
+    first: bool,
+) -> Option<BTreeMap<String, Node>> {
+    let segments = path.segments();
+    let mut paths: Vec<Vec<String>> = vec![segments.to_vec()];
+    let mut moved = false;
+    for at in 1..segments.len() {
+        if segments[at] != "0" {
+            continue;
+        }
+        let mut next = Vec::new();
+        for concrete in paths {
+            let list = FactPath::from_segments(&concrete[..at]);
+            let held = match node_at_segments(input, &concrete[..at]) {
+                Some(Node::Seq(held)) if held.len() > 1 => held,
+                _ => {
+                    next.push(concrete);
+                    continue;
+                }
+            };
+            let deciding: Vec<usize> = (0..held.len())
+                .filter(|&index| {
+                    with_leaf(input, &list, Node::Seq(vec![held[index].clone()]))
+                        .is_some_and(|alone| decides(&alone))
+                })
+                .collect();
+            if deciding.is_empty() || deciding == [0] || (!first && deciding.contains(&0)) {
+                next.push(concrete);
+                continue;
+            }
+            moved = true;
+            for index in deciding {
+                let mut onto = concrete.clone();
+                onto[at] = index.to_string();
+                next.push(onto);
+            }
+        }
+        paths = next;
+    }
+    if !moved {
+        return None;
+    }
+    paths.into_iter().try_fold(input.clone(), |row, onto| {
+        with_leaf(&row, &FactPath::from_segments(onto), value.clone())
+    })
+}
+
+/// The node `segments` reach in `input`, a list by position and a struct by name.
+fn node_at_segments<'n>(
+    input: &'n BTreeMap<String, Node>,
+    segments: &[String],
+) -> Option<&'n Node> {
+    let (root, rest) = segments.split_first()?;
+    rest.iter()
+        .try_fold(input.get(root)?, |node, segment| match node {
+            Node::Map(members) => members.get(segment),
+            Node::Seq(elements) => elements.get(segment.parse::<usize>().ok()?),
+            _ => None,
+        })
 }
 
 /// `input` with the scalar at `path` replaced, or the list there by a list, or nothing where the
@@ -19898,7 +21022,7 @@ fn boundary_inputs(
             nested_rows(ir, command, guard, true, primary, &mut rows, &keep, missed);
             // Then the overlaps, and a `trimmed` guard's padded literals (#532, [`trim_rows`]).
             let overlaps = overlap_inputs(ir, command, outcome).into_iter();
-            for candidate in overlaps.chain(trim_rows(guard, primary)) {
+            for candidate in overlaps.chain(trim_rows(ir, command, guard, primary)) {
                 keep(candidate, &mut rows);
             }
         }
@@ -19964,10 +21088,9 @@ fn boundary_inputs(
                 // that folds Unicode takes the guarded branch and fails.
                 // So is a `trimmed` guard's literal with an inner space or between U+00A0s (#532).
                 for (path, value) in crate::witness::refutations(guard) {
-                    if let Some(candidate) = reference
-                        .as_ref()
-                        .and_then(|base| with_leaf(base, &path, value.clone()))
-                        .or_else(|| with_leaf(primary, &path, value))
+                    let bases = (reference.as_ref(), primary);
+                    if let Some(candidate) =
+                        refuting_row(ir, command, outcome, guard, bases, &path, &value)
                     {
                         keep(candidate, &mut rows);
                     }
@@ -19979,14 +21102,150 @@ fn boundary_inputs(
     rows
 }
 
+/// The further invocations of a row-set refusal's own scenario at [`complement_rows`]: each sends
+/// the scenario's input with the sibling's guard satisfied, on the rows the scenario arranged, and
+/// requires the refusal and its error. A field the scenario sends as an arranged instance keeps it.
+fn complement_sends(
+    models: &caller::InvocationModels<'_>,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+    run: &Run,
+) -> Vec<ScenarioStep> {
+    let ir = models.arrangement;
+    let primary: BTreeMap<String, Node> = run
+        .input
+        .iter()
+        .filter_map(|(field, value)| Some((field.clone(), value.as_literal()?.clone())))
+        .collect();
+    let command_ref = CommandRef::new(command.name.clone());
+    let outcome_ref = OutcomeRef::new(command_ref.clone(), outcome.name.clone());
+    let mut steps = Vec::new();
+    for row in complement_rows(ir, command, outcome, &primary) {
+        if row == primary || !admitted(ir, command, &row) {
+            continue;
+        }
+        let mut supplied = run.input.clone();
+        for (field, value) in &row {
+            let moved = match run.input.get(field) {
+                None => true,
+                Some(sent) => sent.as_literal().is_some_and(|sent| sent != value),
+            };
+            if moved {
+                supplied.insert(field.clone(), ScenarioValue::literal(value.clone()));
+            }
+        }
+        for field in primary.keys().filter(|field| !row.contains_key(*field)) {
+            supplied.remove(field);
+        }
+        let expected = outcome
+            .error
+            .as_ref()
+            .map(|error| expect_error(ir, outcome, error, &supplied, &BTreeMap::new()));
+        steps.push(ScenarioStep::ExecuteCommand {
+            caller: BTreeMap::new(),
+            command: command_ref.clone(),
+            actor: actors.get(&command.name).cloned(),
+            input: supplied,
+        });
+        steps.push(ScenarioStep::ExpectOutcome {
+            outcome: outcome_ref.clone(),
+        });
+        steps.extend(expected);
+    }
+    models.mark(caller::InvocationPhase::Act, &mut steps);
+    steps
+}
+
+/// The inputs a refusal requiring some selected row (`when_related: {entity, where, exists: true}`)
+/// is sent again at, one per sibling refusal narrowed to the rows it does not take: a sibling
+/// testing `exists: false` over the same entity and `where:` beside a `when:` guard
+/// (beyond10x/ess#554). Each satisfies the sibling's guard and keeps every input the selection
+/// reads as `primary` sends it, so the row the scenario arranged is still selected and the refusal
+/// declared first still answers; a target that reads the guard before the row answers the sibling
+/// and fails. A sibling without that narrowing adds nothing: the order rule refuses it below the
+/// refusal wherever the two hold together.
+fn complement_rows(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    primary: &BTreeMap<String, Node>,
+) -> Vec<BTreeMap<String, Node>> {
+    let ResolvedCondition::RelatedSet {
+        selection,
+        test: ess_compiler::ir::ResolvedRowSetTest::Exists(true),
+        input: None,
+    } = &outcome.condition
+    else {
+        return Vec::new();
+    };
+    if outcome.error.is_none() {
+        return Vec::new();
+    }
+    let read: Vec<&str> = selection
+        .filter
+        .fact_paths()
+        .into_iter()
+        .filter_map(|path| match path.segments() {
+            [root, field] if root == ess_domain::command::subject_fact::INPUT_NAMESPACE => {
+                Some(field.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    let mut rows = Vec::new();
+    for sibling in &command.outcomes {
+        let ResolvedCondition::RelatedSet {
+            selection: theirs,
+            test: ess_compiler::ir::ResolvedRowSetTest::Exists(false),
+            input: Some(guard),
+        } = &sibling.condition
+        else {
+            continue;
+        };
+        if sibling.error.is_none() || theirs != selection {
+            continue;
+        }
+        let Ok(found) = candidates(ir, command, &[guard], Distinction::PLAIN) else {
+            continue;
+        };
+        let sent = found.into_iter().find_map(|mut candidate| {
+            for field in &read {
+                set_at(&mut candidate, field, primary.get(*field).cloned());
+            }
+            let holds = flatten(ir, command, &candidate)
+                .is_ok_and(|facts| facts.decide(guard) == Decision::Satisfied);
+            holds.then_some(candidate)
+        });
+        rows.extend(sent);
+    }
+    rows
+}
+
 /// The rows a `trimmed` guard's literals give the branch it guards (beyond10x/ess#532): each
 /// literal of [`crate::witness::trim_witnesses`] in `primary`'s place, the caller keeping only the
 /// rows that still select the branch. The literal between `\v\f` and `\r\n` is among them, which a
 /// target trimming only spaces and tabs, or with Rust's `trim_ascii`, refuses and so fails.
-fn trim_rows(guard: &Predicate, primary: &BTreeMap<String, Node>) -> Vec<BTreeMap<String, Node>> {
+///
+/// A literal in a quantifier body lands on element 0 of the list it walks. Where `primary` holds
+/// that list with its deciding element elsewhere (beyond10x/ess#240, correction 1), the literal
+/// goes onto that element ([`onto_deciding`]), so the row is decided by the literal and not by the
+/// element beside it.
+fn trim_rows(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    guard: &Predicate,
+    primary: &BTreeMap<String, Node>,
+) -> Vec<BTreeMap<String, Node>> {
+    let decides = |row: &BTreeMap<String, Node>| {
+        flatten(ir, command, row).is_ok_and(|facts| facts.decide(guard) == Decision::Satisfied)
+    };
     crate::witness::trim_witnesses(guard)
         .into_iter()
-        .filter_map(|(path, value)| with_leaf(primary, &path, value))
+        .filter_map(|(path, value)| {
+            onto_deciding(primary, &path, &value, &decides, false)
+                .or_else(|| with_leaf(primary, &path, value))
+        })
         .collect()
 }
 
@@ -20381,8 +21640,9 @@ pub enum OverlapGap {
 /// Only what the step sends literally is read. A guard reading a field sent as a reference to an
 /// arranged row is not decided — the identity is opaque, and its absence from the literal facts
 /// says nothing about its presence — and a guard the literals leave undecided claims nothing. On a
-/// command guarded by a related row, `existing_instance:` and the `exists: false` branch answer
-/// before any input refusal, so a step requiring either is not checked.
+/// command guarded by a related row in a document before the one rule (ess/27),
+/// `existing_instance:` and the `exists: false` branch answer before any input refusal, so a step
+/// requiring either is not checked; from the one rule both answer after them and are checked.
 pub fn precedence_contradictions(ir: &EssIr, suite: &ConformanceSuite) -> Vec<Refusal> {
     suite
         .scenarios
@@ -20409,17 +21669,57 @@ pub fn precedence_replays<R>(run: impl FnOnce() -> R) -> (R, u64) {
 }
 
 /// The first step of `steps` [`precedence_contradictions`] refuses, where one is.
+#[allow(clippy::too_many_lines)] // One walk over the steps keeps every kind of bookkeeping in step order.
 fn contradicted(ir: &EssIr, steps: &[ScenarioStep]) -> Option<RefusalCause> {
+    // The instances whose identity the target mints, by name, and the branch the step before a
+    // capture was required to take, which publishes the identity it captures.
+    let mut minted: BTreeSet<&InstanceName> = BTreeSet::new();
+    let mut taken: Option<(&ResolvedOutcome, &BTreeMap<String, ScenarioValue>)> = None;
+    // The rows created under a minted identity, by instance: the literal each stored field took
+    // from the input of its creation, while no later step may have changed it.
+    let mut rows: BTreeMap<&InstanceName, BTreeMap<String, Node>> = BTreeMap::new();
+    // The instances whose identity is a literal the step that created them was sent.
+    let mut literal: BTreeMap<&InstanceName, Node> = BTreeMap::new();
     let mut steps = steps.iter().peekable();
     while let Some(step) = steps.next() {
+        if let ScenarioStep::CaptureInstance {
+            instance,
+            event,
+            field,
+            ..
+        } = step
+        {
+            if let Some((outcome, sent)) = taken {
+                if publishes_minted(outcome, event, field) {
+                    minted.insert(instance);
+                    rows.insert(instance, stored_literals(outcome, sent));
+                } else if let Some(value) = published_literal(outcome, event, field, sent) {
+                    literal.insert(instance, value);
+                }
+            }
+            continue;
+        }
         let ScenarioStep::ExecuteCommand {
             command: invoked,
             input,
+            caller,
             ..
         } = step
         else {
             continue;
         };
+        taken = None;
+        // The rows this step names, as their creations left them; any of them it may write is no
+        // longer known by those literals after it.
+        let named: BTreeMap<&str, BTreeMap<String, Node>> = input
+            .iter()
+            .filter_map(|(field, value)| match value {
+                ScenarioValue::Instance { instance } => {
+                    rows.remove(instance).map(|stored| (field.as_str(), stored))
+                }
+                _ => None,
+            })
+            .collect();
         let Some(ScenarioStep::ExpectOutcome { outcome: required }) = steps.peek() else {
             continue;
         };
@@ -20434,7 +21734,12 @@ fn contradicted(ir: &EssIr, steps: &[ScenarioStep]) -> Option<RefusalCause> {
         else {
             continue;
         };
-        if (related_guard::uses(command) || row_set::uses(command))
+        taken = Some((outcome, input));
+        // Under the one rule (ess/27) neither answers before the input refusals: `existing_instance:`
+        // is read at existence and every `exists: false` around the addressed record, so a step
+        // requiring one is checked like any other.
+        if !ess_domain::command::precedence::reads_one_rule(ir.format())
+            && (related_guard::uses(command) || row_set::uses(command))
             && matches!(
                 outcome.condition,
                 ResolvedCondition::ExistingInstance
@@ -20457,6 +21762,42 @@ fn contradicted(ir: &EssIr, steps: &[ScenarioStep]) -> Option<RefusalCause> {
             ResolvedCondition::When { predicate } => Some(predicate),
             _ => None,
         };
+        // The inputs sent as an identity the target mints: no literal the suite writes equals one,
+        // a caller attribute's or a stored field's (0.99.15).
+        let minting: BTreeSet<&str> = input
+            .iter()
+            .filter(|(_, value)| {
+                matches!(value, ScenarioValue::Instance { instance } if minted.contains(instance))
+            })
+            .map(|(field, _)| field.as_str())
+            .collect();
+        // The input as literals: each literal field, and each instance whose identity is one.
+        let literals: BTreeMap<String, Node> = input
+            .iter()
+            .filter_map(|(field, value)| match value {
+                ScenarioValue::Literal { value } => Some((field.clone(), value.clone())),
+                ScenarioValue::Instance { instance } => literal
+                    .get(instance)
+                    .map(|value| (field.clone(), value.clone())),
+                _ => None,
+            })
+            .collect();
+        // A guard that compares a minted identity with a literal of the suite has its own code,
+        // `ESS-SYNTH-026`: the specification is sound, and the repair is the author's (0.99.16).
+        let minted_compared = |first: Option<&ResolvedOutcome>, guard: &Predicate| {
+            RefusalCause::MintedIdentityCompared {
+                required: outcome.name.clone(),
+                first: first.map(|first| first.name.clone()),
+                guard: guard.to_string(),
+                input: sent_as_text(input, &minting),
+                minted: minting.iter().map(|field| (*field).to_owned()).collect(),
+            }
+        };
+        if let Some((first, guard)) =
+            minted_row_answers_first(ir, command, outcome, &named, (&minting, &literals))
+        {
+            return Some(minted_compared(Some(first), guard));
+        }
         // No guard to decide, so nothing the literals could contradict: the input is not replayed.
         if before.is_empty() && own.is_none() {
             continue;
@@ -20472,46 +21813,243 @@ fn contradicted(ir: &EssIr, steps: &[ScenarioStep]) -> Option<RefusalCause> {
         };
         // What the literals decide of `guard`; nothing where it reads an opaque field or anything
         // but the command's input — a caller attribute, a binder — which `defined()` would read
-        // as absent.
+        // as absent. A comparison of a minted input with a caller attribute is decided first, and
+        // a guard only that comparison let the literals decide is reported as such: without it
+        // the guard reads a caller attribute and is left undecided.
         let decided = |guard: &Predicate| {
+            let rewritten = caller::minted_against_caller(guard, &minting, caller);
+            let minted = rewritten.is_some();
+            let guard = rewritten.as_ref().unwrap_or(guard);
             let input_only = guard.fact_paths().iter().all(|path| {
                 path.segments().first().is_some_and(|root| {
                     !opaque.contains(root.as_str())
                         && command.input.iter().any(|field| field.name == *root)
                 })
             });
-            input_only.then(|| facts.decide(guard))
+            input_only.then(|| (facts.decide(guard), minted))
         };
-        let contradiction = |first: Option<&ResolvedOutcome>, guard: &Predicate| {
+        let contradiction = |first: Option<&ResolvedOutcome>, guard: &Predicate, minted: bool| {
+            if minted {
+                return minted_compared(first, guard);
+            }
             RefusalCause::PrecedenceContradicted {
                 required: outcome.name.clone(),
                 first: first.map(|first| first.name.clone()),
                 guard: guard.to_string(),
-                input: sent_as_text(input),
+                input: sent_as_text(input, &minting),
             }
         };
         for (first, guard) in before {
-            if matches!(decided(guard), Some(Decision::Satisfied)) {
-                return Some(contradiction(Some(first), guard));
+            if let Some((Decision::Satisfied, minted)) = decided(guard) {
+                return Some(contradiction(Some(first), guard, minted));
             }
         }
         // The branch's own `when:` over the input, where that alone selects it.
         if let Some(predicate) = own {
-            if matches!(decided(predicate), Some(Decision::Refuted(_))) {
-                return Some(contradiction(None, predicate));
+            if let Some((Decision::Refuted(_), minted)) = decided(predicate) {
+                return Some(contradiction(None, predicate, minted));
             }
         }
     }
     None
 }
 
-/// `input` as it reads in a refusal: each field and its literal, or `<reference>` for a value
-/// that names an arranged row.
-fn sent_as_text(input: &BTreeMap<String, ScenarioValue>) -> String {
+/// The literal each stored field of the row `outcome` creates takes from `sent`, its creation's
+/// input: a `sets:` entry copying an input field the step sends as a literal.
+fn stored_literals(
+    outcome: &ResolvedOutcome,
+    sent: &BTreeMap<String, ScenarioValue>,
+) -> BTreeMap<String, Node> {
+    let creates = outcome
+        .subject
+        .as_ref()
+        .is_some_and(|subject| matches!(subject.effect, ResolvedEffect::Creates));
+    if !creates {
+        return BTreeMap::new();
+    }
+    outcome
+        .sets
+        .iter()
+        .filter_map(|set| match &set.value {
+            ResolvedPayloadValue::InputField { field, .. } => sent
+                .get(field)
+                .and_then(ScenarioValue::as_literal)
+                .map(|literal| (set.target.clone(), literal.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The first branch the precedence order answers before `outcome` that is decided to hold of a row
+/// the step names, and its predicate, over the literals the row's creation stored and the step's
+/// `literals` (an instance whose identity is a literal counts as that literal). A comparison of a
+/// stored literal with an input of `minting`, sent as a minted identity, is decided first: no literal
+/// equals one (`==` false, `!=` true). `named` holds the rows the step names by the input field
+/// naming each.
+fn minted_row_answers_first<'c>(
+    ir: &EssIr,
+    command: &'c ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    named: &BTreeMap<&str, BTreeMap<String, Node>>,
+    (minting, literals): (&BTreeSet<&str>, &BTreeMap<String, Node>),
+) -> Option<(&'c ResolvedOutcome, &'c Predicate)> {
+    if named.is_empty() {
+        return None;
+    }
+    let plan = PrecedencePlan::new(command, ir.format());
+    for (_, branch) in plan.iter() {
+        if branch.name == outcome.name {
+            return None;
+        }
+        let ResolvedCondition::Related {
+            via: ess_compiler::ir::ResolvedRelatedVia::Input { field, .. },
+            entity,
+            test: ess_compiler::ir::ResolvedRelatedTest::Holds { predicate },
+            input: None,
+            also,
+        } = &branch.condition
+        else {
+            continue;
+        };
+        let Some(stored) = named.get(field.as_str()) else {
+            continue;
+        };
+        if !also.is_empty() {
+            continue;
+        }
+        let decided = minted_against_stored(predicate, stored, minting);
+        let settled: BTreeMap<String, Determined> = ir
+            .entity(entity)
+            .fields
+            .iter()
+            .filter_map(|declared| {
+                stored.get(&declared.name).map(|value| {
+                    (
+                        declared.name.clone(),
+                        Determined {
+                            value: ScenarioValue::Literal {
+                                value: value.clone(),
+                            },
+                            type_ref: declared.type_ref.clone(),
+                        },
+                    )
+                })
+            })
+            .collect();
+        let truth = subject_fact::row_truth_with(
+            ir,
+            entity,
+            &settled,
+            &BTreeSet::new(),
+            None,
+            &decided,
+            Some((command, literals)),
+        );
+        if truth == Truth::True {
+            return Some((branch, predicate));
+        }
+    }
+    None
+}
+
+/// `predicate` over a row holding `stored` with each comparison of a stored field with an input of
+/// `minting` decided: a minted identity equals no literal, so `==` is `never` and `!=` `always`.
+fn minted_against_stored(
+    predicate: &Predicate,
+    stored: &BTreeMap<String, Node>,
+    minting: &BTreeSet<&str>,
+) -> Predicate {
+    let is_minted = |operand: &Operand| match operand {
+        Operand::Fact(path) => {
+            path.segments().len() == 2
+                && path.namespace() == ess_domain::command::subject_fact::INPUT_NAMESPACE
+                && minting.contains(path.segments()[1].as_str())
+        }
+        _ => false,
+    };
+    let is_stored = |operand: &Operand| match operand {
+        Operand::Fact(path) => {
+            path.segments().len() == 1 && stored.contains_key(&path.segments()[0])
+        }
+        _ => false,
+    };
+    match predicate {
+        Predicate::Not(child) => {
+            Predicate::Not(Box::new(minted_against_stored(child, stored, minting)))
+        }
+        Predicate::All(children) => Predicate::All(
+            children
+                .iter()
+                .map(|child| minted_against_stored(child, stored, minting))
+                .collect(),
+        ),
+        Predicate::Any(children) => Predicate::Any(
+            children
+                .iter()
+                .map(|child| minted_against_stored(child, stored, minting))
+                .collect(),
+        ),
+        Predicate::Compare {
+            left, op, right, ..
+        } if (is_minted(left) && is_stored(right)) || (is_stored(left) && is_minted(right)) => {
+            match op {
+                ess_primitives::predicate::CompareOp::Eq => Predicate::Never,
+                ess_primitives::predicate::CompareOp::Ne => Predicate::Always,
+                _ => predicate.clone(),
+            }
+        }
+        other => other.clone(),
+    }
+}
+
+/// The literal `outcome` publishes in `field` of `event` where it copies an input field `sent`
+/// carries as a literal.
+fn published_literal(
+    outcome: &ResolvedOutcome,
+    event: &EventRef,
+    field: &str,
+    sent: &BTreeMap<String, ScenarioValue>,
+) -> Option<Node> {
+    outcome
+        .payload
+        .iter()
+        .filter(|payload| EventRef::from(&payload.event) == *event)
+        .flat_map(|payload| payload.fields.iter())
+        .find(|published| published.target == field)
+        .and_then(|published| match &published.value {
+            ResolvedPayloadValue::InputField { field, .. } => {
+                sent.get(field).and_then(ScenarioValue::as_literal).cloned()
+            }
+            _ => None,
+        })
+}
+
+/// Whether `outcome` publishes in `field` of `event` an identity the target mints while the scenario
+/// runs, `{generated: true}` or a field of its response, rather than one its input names.
+fn publishes_minted(outcome: &ResolvedOutcome, event: &EventRef, field: &str) -> bool {
+    outcome
+        .payload
+        .iter()
+        .filter(|payload| EventRef::from(&payload.event) == *event)
+        .flat_map(|payload| payload.fields.iter())
+        .any(|published| {
+            published.target == field
+                && matches!(
+                    published.value,
+                    ResolvedPayloadValue::Generated { .. }
+                        | ResolvedPayloadValue::ResponseField { .. }
+                )
+        })
+}
+
+/// `input` as it reads in a refusal: each field and its literal, `<minted identity>` for a field of
+/// `minted`, or `<reference>` for any other value that names an arranged row.
+fn sent_as_text(input: &BTreeMap<String, ScenarioValue>, minted: &BTreeSet<&str>) -> String {
     let fields: Vec<String> = input
         .iter()
         .map(|(field, value)| match value.as_literal() {
             Some(literal) => format!("{field}: {literal}"),
+            None if minted.contains(field.as_str()) => format!("{field}: <minted identity>"),
             None => format!("{field}: <reference>"),
         })
         .collect();
@@ -21799,6 +23337,28 @@ pub fn binding_triggers_tried<R>(run: impl FnOnce() -> R) -> (R, u64) {
         out,
         BINDING_TRIGGERS_TRIED.with(std::cell::Cell::get) - before,
     )
+}
+
+/// A component's steps (ess/38, `docs/design/component-steps.md`): the interpreter runs them
+/// after each command, and no scenario claims them yet, so each step is a refusal by name.
+fn component_steps(ir: &EssIr, refusals: &mut Vec<Refusal>) {
+    for component in ir.components().values() {
+        for step in &component.steps {
+            refusals.push(Refusal {
+                subject: ComponentRef::new(component.name.clone()).into(),
+                scenario: None,
+                stands: false,
+                caused_by: None,
+                cause: RefusalCause::NotSynthesisedYet {
+                    construct: match step.form {
+                        ess_domain::component::StepForm::Level => "a level step of a component",
+                        ess_domain::component::StepForm::Time => "a time step of a component",
+                    },
+                    sections: "docs/design/component-steps.md",
+                },
+            });
+        }
+    }
 }
 
 /// The four claims a binding makes, one scenario each (§16, §17, §18).

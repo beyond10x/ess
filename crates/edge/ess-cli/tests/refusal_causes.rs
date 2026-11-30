@@ -14,8 +14,11 @@ use std::{
     process::{Command, Output},
 };
 
-/// `IssueToken` returns a one-time `secret`; `EditNote` updates a `Note` nothing creates. `Owner`
-/// may send both and read `Notes`, `Guest` and `Auditor` none of these.
+/// `IssueToken` returns a one-time `secret`; `EditNote` updates a `Note` nothing creates and refuses
+/// a token that does not exist. Reading a token, it can observe the value, and so can the view
+/// `Tokens`; `Notes` cannot and gets no disclosure cell (`docs/design/one-time-response-values.md`,
+/// "Which follow-ups can observe a value"). `Owner` may send both commands and read both views,
+/// `Guest` and `Auditor` none of these.
 const MODEL: &str = r"format: ess/24
 system: vault
 version: v1
@@ -33,9 +36,11 @@ entities:
     identity: {name: token_id, type: vault.keys.TokenId}
     lifecycle: {initial: Live, states: [Live], terminal: [Live]}
 actors:
-  - {name: vault.keys.Owner, may: [vault.keys.IssueToken, vault.keys.EditNote, vault.keys.Notes]}
+  - {name: vault.keys.Owner, may: [vault.keys.IssueToken, vault.keys.EditNote, vault.keys.Notes, vault.keys.Tokens]}
   - {name: vault.keys.Guest, may: []}
   - {name: vault.keys.Auditor, may: []}
+errors:
+  - {name: vault.keys.UnknownToken, summary: No token has this id.}
 events:
   - name: vault.keys.TokenIssued
     fields:
@@ -61,7 +66,11 @@ commands:
     input:
       - {name: note_id, type: vault.keys.NoteId}
       - {name: body, type: String}
+      - {name: token_id, type: vault.keys.TokenId}
     outcomes:
+      - name: no-token
+        when_related: {via: input.token_id, exists: false}
+        error: vault.keys.UnknownToken
       - name: edited
         updates: vault.keys.Note
         instance: note_id
@@ -76,9 +85,15 @@ views:
     fields:
       - {name: note_id, type: vault.keys.NoteId}
       - {name: body, type: String}
+  - name: vault.keys.Tokens
+    source: vault.keys.Token
+    consistency: read_your_writes
+    fields:
+      - {name: token_id, type: vault.keys.TokenId}
 ";
 
 const EDIT: &str = "vault.keys.EditNote/outcome/edited";
+const NO_TOKEN: &str = "vault.keys.EditNote/outcome/no-token";
 const CELL: &str = "vault.keys.IssueToken/disclosure/issued/secret";
 
 fn model(name: &str) -> PathBuf {
@@ -118,16 +133,24 @@ fn synthesize_prints_one_block_per_cause() {
     assert_eq!(
         refused,
         [
-            "refused: refusal[ESS-SYNTH-004]: outcome vault.keys.EditNote/edited has no scenario \
-             `vault.keys.EditNote/outcome/edited`",
+            "refused: refusal[ESS-SYNTH-004]: outcome vault.keys.EditNote/no-token has no scenario \
+             `vault.keys.EditNote/outcome/no-token`",
             "  it needs an instance of `vault.keys.Note` to change without moving, and no outcome \
              creates one",
             "  help: give some command outcome `creates:` for this entity; nothing can act on an \
              instance nothing brings into existence",
             "  and 3 disclosure scenario(s) that send `vault.keys.EditNote`, refused for the same \
              cause",
+            "refused: refusal[ESS-SYNTH-004]: outcome vault.keys.EditNote/edited has no scenario \
+             `vault.keys.EditNote/outcome/edited`",
+            "  it needs an instance of `vault.keys.Note` to change without moving, and no outcome \
+             creates one",
+            "  help: give some command outcome `creates:` for this entity; nothing can act on an \
+             instance nothing brings into existence",
+            "  and 1 disclosure scenario(s) that send `vault.keys.EditNote`, refused for the same \
+             cause",
             "refused: refusal[ESS-SYNTH-001]: outcome vault.keys.IssueToken/issued has no scenario \
-             `vault.keys.IssueToken/disclosure/issued/secret/read/vault.keys.Notes/as/actor/\
+             `vault.keys.IssueToken/disclosure/issued/secret/read/vault.keys.Tokens/as/actor/\
              vault.keys.Auditor`",
             "  the disclosure cell cannot be arranged or observed: the view's read grant does not \
              name the reader, so the read is refused before anything is read",
@@ -142,7 +165,7 @@ fn synthesize_prints_one_block_per_cause() {
             .lines()
             .last()
             .unwrap()
-            .ends_with(", 6 refusal(s), 2 distinct cause(s), nothing written"),
+            .ends_with(", 8 refusal(s), 3 distinct cause(s), nothing written"),
         "{printed}"
     );
 }
@@ -160,7 +183,7 @@ fn validate_json_keeps_every_id_and_links_it_to_its_cause() {
     ]);
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     let completeness = &report["completeness"];
-    assert_eq!(completeness["counts"]["unscenarioed"], 6);
+    assert_eq!(completeness["counts"]["unscenarioed"], 8);
     let linked: Vec<(&str, &str, Option<&str>)> = completeness["unscenarioed"]
         .as_array()
         .unwrap()
@@ -173,26 +196,32 @@ fn validate_json_keeps_every_id_and_links_it_to_its_cause() {
             )
         })
         .collect();
-    let auditor_read = format!("{CELL}/read/vault.keys.Notes/as/actor/vault.keys.Auditor");
+    let auditor_read = format!("{CELL}/read/vault.keys.Tokens/as/actor/vault.keys.Auditor");
     assert_eq!(
         linked,
         [
+            ("ESS-SYNTH-004", NO_TOKEN, None),
             ("ESS-SYNTH-004", EDIT, None),
             (
                 "ESS-SYNTH-004",
                 &*format!("{CELL}/denied/vault.keys.EditNote/as/actor/vault.keys.Auditor"),
-                Some(EDIT)
+                Some(NO_TOKEN)
             ),
             ("ESS-SYNTH-001", &*auditor_read, None),
             (
                 "ESS-SYNTH-004",
                 &*format!("{CELL}/denied/vault.keys.EditNote/as/actor/vault.keys.Guest"),
-                Some(EDIT)
+                Some(NO_TOKEN)
             ),
             (
                 "ESS-SYNTH-001",
-                &*format!("{CELL}/read/vault.keys.Notes/as/actor/vault.keys.Guest"),
+                &*format!("{CELL}/read/vault.keys.Tokens/as/actor/vault.keys.Guest"),
                 Some(&*auditor_read)
+            ),
+            (
+                "ESS-SYNTH-004",
+                &*format!("{CELL}/command/vault.keys.EditNote/no-token/as/actor/vault.keys.Owner"),
+                Some(NO_TOKEN)
             ),
             (
                 "ESS-SYNTH-004",
@@ -207,12 +236,14 @@ fn validate_json_keeps_every_id_and_links_it_to_its_cause() {
 /// outcome is linked to that outcome's own refusal, not to the first refusal of its command.
 #[test]
 fn a_cell_is_linked_to_its_own_outcome_among_several_refused() {
-    let text = MODEL.replace(
-        "      - {name: body, type: String}\n    outcomes:\n      - name: edited\n",
-        "      - {name: body, type: String}
-      - {name: priority, type: Integer}
-    outcomes:
-      - name: escalated
+    let text = MODEL
+        .replace(
+            "    outcomes:\n      - name: no-token\n",
+            "      - {name: priority, type: Integer}\n    outcomes:\n      - name: no-token\n",
+        )
+        .replace(
+            "      - name: edited\n",
+            "      - name: escalated
         when: priority > 5
         updates: vault.keys.Note
         instance: note_id
@@ -221,7 +252,7 @@ fn a_cell_is_linked_to_its_own_outcome_among_several_refused() {
         payload:
           vault.keys.NoteEdited: {note_id: input.note_id}
       - name: edited\n",
-    );
+        );
     assert_ne!(text, MODEL, "the second outcome is declared");
     let path = model("two-outcomes");
     fs::write(&path, &text).unwrap();

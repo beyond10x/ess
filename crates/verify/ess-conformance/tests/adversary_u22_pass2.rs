@@ -126,44 +126,29 @@ fn command(ir: &EssIr) -> &ResolvedCommand {
         .expect("the command is declared")
 }
 
-/// Every input of the chain's space, an absent optional as a missing key.
-fn every_input(chain: &Chain) -> Vec<BTreeMap<String, Node>> {
-    let mut all = vec![BTreeMap::new()];
-    for (name, kind) in &chain.inputs {
-        let values: Vec<Option<Node>> = match kind {
-            Kind::Boolean => vec![Some(Node::Bool(false)), Some(Node::Bool(true))],
-            Kind::MaybeBoolean => vec![None, Some(Node::Bool(false)), Some(Node::Bool(true))],
-            Kind::Enum(_, variants) => variants
-                .iter()
-                .map(|v| Some(Node::Text((*v).to_owned())))
-                .collect(),
-            Kind::Integer(values) => values.iter().map(|v| Some(serde_yaml_number(*v))).collect(),
-            Kind::Pair => {
-                let mut pairs = Vec::new();
-                for p in FIRST {
-                    for q in FIRST {
-                        pairs.push(Some(Node::Map(BTreeMap::from([
-                            ("p".to_owned(), Node::Text((*p).to_owned())),
-                            ("q".to_owned(), Node::Text((*q).to_owned())),
-                        ]))));
-                    }
+/// Every value an input of `kind` takes, `None` an absent optional.
+fn values_of(kind: &Kind) -> Vec<Option<Node>> {
+    match kind {
+        Kind::Boolean => vec![Some(Node::Bool(false)), Some(Node::Bool(true))],
+        Kind::MaybeBoolean => vec![None, Some(Node::Bool(false)), Some(Node::Bool(true))],
+        Kind::Enum(_, variants) => variants
+            .iter()
+            .map(|v| Some(Node::Text((*v).to_owned())))
+            .collect(),
+        Kind::Integer(values) => values.iter().map(|v| Some(serde_yaml_number(*v))).collect(),
+        Kind::Pair => {
+            let mut pairs = Vec::new();
+            for p in FIRST {
+                for q in FIRST {
+                    pairs.push(Some(Node::Map(BTreeMap::from([
+                        ("p".to_owned(), Node::Text((*p).to_owned())),
+                        ("q".to_owned(), Node::Text((*q).to_owned())),
+                    ]))));
                 }
-                pairs
             }
-        };
-        let mut next = Vec::with_capacity(all.len() * values.len());
-        for input in &all {
-            for value in &values {
-                let mut grown: BTreeMap<String, Node> = input.clone();
-                if let Some(value) = value {
-                    grown.insert(name.clone(), value.clone());
-                }
-                next.push(grown);
-            }
+            pairs
         }
-        all = next;
     }
-    all
 }
 
 fn serde_yaml_number(value: i64) -> Node {
@@ -188,11 +173,115 @@ fn selected(ir: &EssIr, input: &BTreeMap<String, Node>) -> Option<String> {
     Some("created".to_owned())
 }
 
+/// The positions in `chain.inputs` of the inputs `guard` reads: each input whose name is a word of
+/// the guard's text. A guard names every input it reads, so its decision is a function of these.
+fn read_by(chain: &Chain, guard: &str) -> Vec<usize> {
+    let words: BTreeSet<&str> = guard
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .collect();
+    (0..chain.inputs.len())
+        .filter(|at| words.contains(chain.inputs[*at].0.as_str()))
+        .collect()
+}
+
+/// The input that takes, of each input of `chain`, the value at its position in `at`.
+fn input_at(chain: &Chain, domains: &[Vec<Option<Node>>], at: &[usize]) -> BTreeMap<String, Node> {
+    chain
+        .inputs
+        .iter()
+        .zip(domains)
+        .zip(at)
+        .filter_map(|(((name, _), values), at)| values[*at].clone().map(|v| (name.clone(), v)))
+        .collect()
+}
+
+/// Moves `at` to the next combination of values of the inputs at `positions`, the last fastest;
+/// `false` after the last combination, with those positions back at the first value.
+fn advance(at: &mut [usize], positions: &[usize], domains: &[Vec<Option<Node>>]) -> bool {
+    for &position in positions.iter().rev() {
+        at[position] += 1;
+        if at[position] < domains[position].len() {
+            return true;
+        }
+        at[position] = 0;
+    }
+    false
+}
+
+/// Where the combination `at` of the inputs at `positions` stands in the order [`advance`] walks.
+fn index(at: &[usize], positions: &[usize], domains: &[Vec<Option<Node>>]) -> usize {
+    positions.iter().fold(0, |index, &position| {
+        index * domains[position].len() + at[position]
+    })
+}
+
+/// Every branch some input of the chain's space selects, as [`selected`] decides it, each with the
+/// first input in the space's order that selects it. Each guard is decided once per combination
+/// of the values of the inputs it reads ([`read_by`]), every other input at its first value, and
+/// the space is walked over those decisions rather than flattening and deciding every input (on
+/// 2026-11-29 the same branches and witnesses as flattening all 20,736 inputs, for each of seeds
+/// 0 to 15, at a twentieth of the time).
 fn reachable(ir: &EssIr, chain: &Chain) -> BTreeMap<String, BTreeMap<String, Node>> {
+    let command = command(ir);
+    let domains: Vec<Vec<Option<Node>>> = chain
+        .inputs
+        .iter()
+        .map(|(_, kind)| values_of(kind))
+        .collect();
+    let mut at = vec![0; domains.len()];
+    let mut tables = Vec::new();
+    for ((name, text), outcome) in chain.refusals.iter().zip(&command.outcomes) {
+        assert_eq!(
+            outcome.name.to_string(),
+            *name,
+            "outcomes in declaration order"
+        );
+        let guard = when(outcome).expect("a refusal is guarded");
+        let reads = read_by(chain, text);
+        let mut decided = Vec::new();
+        loop {
+            let facts = flatten(ir, command, &input_at(chain, &domains, &at))
+                .expect("an input of the declared types");
+            decided.push(match facts.decide(guard) {
+                Decision::Satisfied => Some(true),
+                Decision::Refuted(_) => Some(false),
+                Decision::Unevaluable(_) => None,
+            });
+            if !advance(&mut at, &reads, &domains) {
+                break;
+            }
+        }
+        tables.push((outcome.name.to_string(), reads, decided));
+    }
+    assert_eq!(
+        command.outcomes.len(),
+        tables.len() + 1,
+        "every outcome but `created` is a refusal of the chain"
+    );
+    let every: Vec<usize> = (0..domains.len()).collect();
     let mut reached = BTreeMap::new();
-    for input in every_input(chain) {
-        if let Some(name) = selected(ir, &input) {
-            reached.entry(name).or_insert(input);
+    loop {
+        let mut chosen = Some("created");
+        for (name, reads, decided) in &tables {
+            match decided[index(&at, reads, &domains)] {
+                Some(true) => {
+                    chosen = Some(name.as_str());
+                    break;
+                }
+                Some(false) => {}
+                None => {
+                    chosen = None;
+                    break;
+                }
+            }
+        }
+        if let Some(name) = chosen {
+            reached
+                .entry(name.to_owned())
+                .or_insert_with(|| input_at(chain, &domains, &at));
+        }
+        if !advance(&mut at, &every, &domains) {
+            break;
         }
     }
     reached
@@ -464,12 +553,11 @@ fn mixed_chain(seed: u64, length: usize) -> Chain {
 
 /// Attack on `parts` and `entailed` over inputs they treat differently: an `Optional<Boolean>`
 /// whose absence leaves a comparison unknown, an `Integer`, and two enums one guard compares with
-/// each other, which joins their groups. Every branch some input reaches has its scenario.
-#[test]
-fn every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario(
-) {
+/// each other, which joins their groups. Every branch some input reaches has its scenario, for
+/// every chain of `seeds`.
+fn mixed_sweep(seeds: std::ops::Range<u64>) {
     let mut failures = Vec::new();
-    for seed in 0..16u64 {
+    for seed in seeds {
         let chain = mixed_chain(seed, 14);
         let ir = model(&chain);
         let reached = reachable(&ir, &chain);
@@ -494,6 +582,59 @@ fn every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_en
         "{} failing seeds; seed, steps, missing, model: {failures:#?}",
         failures.len()
     );
+}
+
+/// The seeds of the mixed sweep: the step's twin and the slow lane's slices together.
+const MIXED_SEEDS: std::ops::Range<u64> = 0..16;
+
+/// Seeds swept of the mixed chains by the short twin: 3 to 9 s of synthesis per seed on the build
+/// node under load.
+const STEP_SEEDS_MIXED: u64 = 2;
+
+/// The slow lane's slices of the mixed sweep after the twin's seeds, one test each, so no test
+/// runs past the 60 s bound. [`the_mixed_sweep_covers_every_seed_once`] holds the partition.
+const MIXED_SLICES: [std::ops::Range<u64>; 3] = [2..6, 6..11, 11..16];
+
+/// The first seeds of the mixed sweep, the same assertions as its slices.
+#[test]
+fn the_first_seeds_of_the_mixed_chains_have_their_scenario_in_the_step() {
+    let first = MIXED_SEEDS.start;
+    mixed_sweep(first..first + STEP_SEEDS_MIXED);
+}
+
+#[test]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded chains over optional, integer and compared enum inputs"]
+fn every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario_slice_1(
+) {
+    mixed_sweep(MIXED_SLICES[0].clone());
+}
+
+#[test]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded chains over optional, integer and compared enum inputs"]
+fn every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario_slice_2(
+) {
+    mixed_sweep(MIXED_SLICES[1].clone());
+}
+
+#[test]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded chains over optional, integer and compared enum inputs"]
+fn every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario_slice_3(
+) {
+    mixed_sweep(MIXED_SLICES[2].clone());
+}
+
+/// The short twin and the slow lane's slices of the mixed sweep cover its seeds in order, each
+/// seed once.
+#[test]
+fn the_mixed_sweep_covers_every_seed_once() {
+    let twin = MIXED_SEEDS.start..MIXED_SEEDS.start + STEP_SEEDS_MIXED;
+    let mut next = MIXED_SEEDS.start;
+    for range in std::iter::once(&twin).chain(&MIXED_SLICES) {
+        assert_eq!(range.start, next, "{range:?} starts away from {next}");
+        assert!(range.end > range.start, "{range:?} is empty");
+        next = range.end;
+    }
+    assert_eq!(next, MIXED_SEEDS.end, "the slices end at {next}");
 }
 
 /// Determinism: one chain synthesized on two threads gives the same suite bytes and the same

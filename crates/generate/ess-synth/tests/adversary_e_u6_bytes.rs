@@ -4,7 +4,8 @@
 //! suite, mutants, `ess-gen` projections, generated Rust and Go applications, and the emitted Go and
 //! TypeScript suite packages) to the file named by `ADV_E_U6_PROBE_OUT`. The same file, compiled
 //! in the unit's tree and in an export of its base, yields two listings whose difference is every
-//! model whose bytes moved. Without the variable the probe only counts the models it read.
+//! model whose bytes moved. Without the variable the probe writes the line of every [`SAMPLE`]th
+//! model only, and holds each sampled line free of a panic.
 #![allow(clippy::too_many_lines)]
 
 use std::fmt::Write as _;
@@ -13,6 +14,11 @@ use std::path::{Path, PathBuf};
 
 use ess_compiler::{resolve::compile, source::SourceMap};
 use ess_domain::{spec::RawSpecFile, system::Source, Specification};
+
+/// Without `ADV_E_U6_PROBE_OUT`, the probe reads every model and writes the line of every
+/// `SAMPLE`th, in walk order: the line of every model took 304 s of a debug build (2026-11-29), over
+/// the 60 s a test may take, and only the variable reads the lines.
+const SAMPLE: usize = 20;
 
 fn hash(text: &str) -> String {
     let mut state = DefaultHasher::new();
@@ -158,19 +164,24 @@ fn guarded(name: &str, text: &str) -> String {
     })
 }
 
-#[ignore = "slow lane: byte identity of every model's generated Rust and Go, over 1318 s at load 89"]
 #[test]
 fn adv_e_u6_byte_identity_probe() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let root = root.canonicalize().expect("the workspace root");
     let mut files = Vec::new();
     walk(&root, &mut files);
+    let out = std::env::var("ADV_E_U6_PROBE_OUT").ok();
     let mut lines = Vec::new();
+    let mut read = 0usize;
     for path in &files {
         let Ok(text) = std::fs::read_to_string(path) else {
             continue;
         };
         if !text.starts_with("format: ess/") {
+            continue;
+        }
+        read += 1;
+        if out.is_none() && read % SAMPLE != 1 {
             continue;
         }
         let name = path
@@ -185,8 +196,13 @@ fn adv_e_u6_byte_identity_probe() {
             lines.push(guarded(&format!("{name}@ess22"), &relabelled));
         }
     }
-    if let Ok(out) = std::env::var("ADV_E_U6_PROBE_OUT") {
+    if let Some(out) = out {
         std::fs::write(out, lines.join("\n") + "\n").expect("the probe writes");
     }
-    assert!(lines.len() > 50, "{} models read", lines.len());
+    assert!(read > 50, "{read} models read");
+    let panicked: Vec<&String> = lines
+        .iter()
+        .filter(|line| line.contains(" PANIC "))
+        .collect();
+    assert!(panicked.is_empty(), "a generator panicked: {panicked:#?}");
 }

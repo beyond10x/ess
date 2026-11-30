@@ -917,7 +917,7 @@ export function predicateNumbers(value: Node): Node {
  * synthesize::CHECK_NOT_EMITTED). tests/coverage_refusal_catalogue.rs holds all three to the Rust
  * catalogues, vector by vector.
  */
-const NEWEST_GENERATED_REFUSAL = 25;
+const NEWEST_GENERATED_REFUSAL = 26;
 const NEWEST_AUTHORED_REFUSAL = 47;
 const CHECK_NOT_EMITTED = new Set([5, 11, 12, 14, 16, 17, 20, 21, 22]);
 
@@ -2861,7 +2861,7 @@ export async function runWith(
   }
   const version = suite.provenance.suite_version;
   if ((SUITE_MAJORS[version] ?? 0) >= 8 && config.version !== '2') {
-    throw new Error('suite/8 through /65 require explicit ESS_REPORT_FORMAT=2 before execution');
+    throw new Error('suite/8 through /67 require explicit ESS_REPORT_FORMAT=2 before execution');
   }
   if (
     (version === 'ess-conformance/5' ||
@@ -7195,6 +7195,8 @@ const SUITE_MAJORS: { [version: string]: number } = {
   // every major below, the member-path pair included.
   'ess-conformance/64': 64,
   'ess-conformance/65': 65,
+  'ess-conformance/66': 66,
+  'ess-conformance/67': 67,
 };
 
 /** The suite majors that carry a coverage inventory, each beside the ordinary major below it. */
@@ -7206,7 +7208,7 @@ const COVERAGE_MAJORS = new Set([
   // of the pair whose one-time read cells read as their actor, of the exact-Decimal pair, of the
   // pair whose entity fixtures name a provided row, of the response member-path pair and of the pair
   // opened for the epic's constructs.
-  39, 41, 43, 45, 47, 49, 51, 53, 55, 57, 59, 61, 63, 65,
+  39, 41, 43, 45, 47, 49, 51, 53, 55, 57, 59, 61, 63, 65, 67,
 ]);
 
 /** coverageMajor reports whether a suite major carries a coverage inventory. */
@@ -7245,7 +7247,7 @@ export function admitSuiteDocument(raw: string, explicit: boolean): Suite {
   }
   const carriesCoverage = Object.prototype.hasOwnProperty.call(root, 'coverage');
   if (carriesCoverage !== coverageMajor(major)) {
-    throw new Error('coverage is required exactly for odd suite majors from /5 through /65');
+    throw new Error('coverage is required exactly for odd suite majors from /5 through /67');
   }
   expandCompactSuite(root, major);
   for (const key of ['system', 'specification_version', 'spec_digest', 'contract_digest']) {
@@ -7361,6 +7363,10 @@ export function admitSuiteDocument(raw: string, explicit: boolean): Suite {
         // An input that breaks an entity invariant (beyond10x/ess#738).
         if (isObject(item) && item.code === 'ESS-SYNTH-025' && major < 65) {
           throw new Error('invariant input refusals require suite/65');
+        }
+        // A guard comparing a minted identity with a literal of the suite (0.99.16).
+        if (isObject(item) && item.code === 'ESS-SYNTH-026' && major < 65) {
+          throw new Error('minted identity refusals require suite/65');
         }
       }
     }

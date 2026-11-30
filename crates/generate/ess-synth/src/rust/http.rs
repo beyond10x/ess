@@ -163,8 +163,11 @@ pub(super) fn server_crate(
             format!(
                 "{}{}",
                 provenance.commented_for("//", REGENERATE),
-                // A model that uses `Json` keeps one `json::Value`, in the types crate.
-                if super::json::used(ir) {
+                // A model that uses `Json` keeps one `json::Value`, in the types crate; the single
+                // crate keeps one `json` module, at its root, whatever the model uses.
+                if layout.single_crate() {
+                    super::json::root_reexport(&server.types)
+                } else if super::json::used(ir) {
                     super::json::reexport(&server.types)
                 } else {
                     super::json::JSON.to_owned()
@@ -176,29 +179,19 @@ pub(super) fn server_crate(
             format!(
                 "{}{}{}{}",
                 provenance.commented_for("//", REGENERATE),
-                wire::module(&server),
+                // The single crate keeps one `wire` module, at its root; the server re-exports it.
+                if layout.single_crate() {
+                    wire::reexport(&server.types)
+                } else {
+                    wire::module(&server)
+                },
                 system_event_encoder(&server),
                 system_event_decoder(&server)
             ),
         ),
         Artifact::new(
             format!("crates/{package}/src/http.rs"),
-            if binding.is_some() {
-                // A served binding decodes `form` and `query` requests with the query reader's
-                // helpers, so it carries them whatever its views declare.
-                format!(
-                    "{}{}{QUERY}{}",
-                    provenance.commented_for("//", REGENERATE),
-                    bound::served_http_module(HTTP, server.capped),
-                    bound::BOUND
-                )
-            } else {
-                format!(
-                    "{}{HTTP}{}",
-                    provenance.commented_for("//", REGENERATE),
-                    if serves_params(ir) { QUERY } else { "" }
-                )
-            },
+            http_text(ir, &server, provenance),
         ),
         Artifact::new(
             format!("crates/{package}/src/entry.rs"),
@@ -234,6 +227,52 @@ pub(super) fn server_crate(
         ));
     }
     artifacts
+}
+
+/// The server crate's `http.rs`. A served binding decodes `form` and `query` requests with the
+/// query reader's helpers, so it carries them whatever its views declare, and the readers of
+/// `unknown: ignore`, of a `multipart` request and of `request.query` only where a route needs
+/// them.
+fn http_text(ir: &EssIr, server: &Server<'_>, provenance: &Provenance) -> String {
+    if let Some(binding) = server.binding {
+        format!(
+            "{}{}{QUERY}{}{}{}{}{}{}",
+            provenance.commented_for("//", REGENERATE),
+            bound::served_http_module(HTTP, server.capped),
+            bound::BOUND,
+            if bound::ignores_unknown(binding) {
+                bound::IGNORING
+            } else {
+                ""
+            },
+            if bound::reads_multipart(binding) {
+                bound::MULTIPART
+            } else {
+                ""
+            },
+            if bound::echoes_parts(binding) {
+                bound::ECHOED_PARTS
+            } else {
+                ""
+            },
+            if bound::reads_query_beside_body(binding) {
+                bound::QUERIED
+            } else {
+                ""
+            },
+            if bound::authenticates(binding) {
+                bound::CREDENTIALS
+            } else {
+                ""
+            }
+        )
+    } else {
+        format!(
+            "{}{HTTP}{}",
+            provenance.commented_for("//", REGENERATE),
+            if serves_params(ir) { QUERY } else { "" }
+        )
+    }
 }
 
 /// `encode_system_event`: any event on the system's log, as the envelope a served answer lists it
@@ -897,7 +936,7 @@ const SERVE_BODY: &str = r"{
 /// The generic parameter list `System` carries, as this crate has to spell it.
 fn generic_list(server: &Server<'_>) -> String {
     let mut generics = system::components_generics(server.ir);
-    if system::has_obligations(server.ir, server.plan) {
+    if system::takes_obligations(server.ir, server.plan) {
         generics.push("Obligations".to_owned());
     }
     if generics.is_empty() {
