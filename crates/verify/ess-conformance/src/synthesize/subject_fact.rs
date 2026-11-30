@@ -1496,6 +1496,17 @@ impl ess_primitives::facts::FactSource for RowAndInput<'_> {
         }
     }
 
+    /// Without an input, whether one holds a field is not known: `defined(input.poster)` is
+    /// undecided there, as a comparison with it is, never false. Read as absent, a guard
+    /// `all: [defined(input.poster), delegate != input.poster]` was taken as refuted on every row
+    /// for every input, and a row it selects for the input later sent was arranged beside the run.
+    fn observed_presence(&self, path: &FactPath) -> Option<bool> {
+        if self.input.is_none() && input_path(path).is_some() {
+            return None;
+        }
+        Some(self.present(path))
+    }
+
     fn scales(&self) -> &ess_primitives::facts::Scales {
         self.row.scales()
     }
