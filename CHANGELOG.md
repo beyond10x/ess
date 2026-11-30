@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.99.26] — 2026-11-30
+
 ### Added
 
 - Format `ess/40`: a guard reads one part of a text cut at a separator, `split_part(<text>, "<separator>", <position>)`, counted from `1` at the front and `-1` at the back, wherever a function of a fact is read and under `{expr: …}`: `split_part(input.unit_id, ":", 1) != input.plan_id` refuses a unit whose identity names another plan before its first colon. The first and last part are a `String`, any other an `Optional<String>` absent past the parts. Below `ess/40` the call is refused as `unsupported_format_version` naming `ess/40`.
@@ -19,6 +21,8 @@
 - `ess verify conform synthesize` keeps an input steered past a `when_subject:` refusal (`to != input.reader`) refuting every input refusal answered before it (`reader != caller.party`): an `exists: false` branch (`unknown-turn`) was sent with the reader the addressed row names in place of the caller's party.
 - `ess verify conform synthesize` writes the scenario of a row-set refusal whose selector picks the row the input names by its identity and compares it with a field of the addressed subject that only the command itself writes (`where: {all: [plan_id == input.plan_id, defined(subject.step), exists: {in: steps, as: s, that: {all: [s.name == subject.step, s.terminal == true]}}]}`): the subject is first moved into a step by an earlier send, and the named row is arranged holding that step as the selector requires; before, the refusal had no scenario.
 - `ess verify conform synthesize` passes over a related row on which no input can select the branch it arranges for, because a `when_related:` predicate reading no input decides it there, before it searches and decides inputs on that row, and writes the same suite. One command of a downstream specification passes over 4,996 such rows, and its peak memory falls from 2.15 GB to 2.03 GB.
+
+Language: 0 general, 1 one-to-one, 0 part (general share 0%; cumulative 17%).
 
 ## [0.99.25] — 2026-11-30
 

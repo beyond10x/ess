@@ -109,14 +109,14 @@ fn ess_39_is_released_in_0_99_25_and_admits_the_caller_in_row_reading_guards() {
     }
 }
 
-/// `ess/40` is the newest and unreleased; it admits `split_part` and refuses, in a `when_related:`
-/// predicate, a word that spells the related identity or an input field
+/// `ess/40` is the newest, released in 0.99.26; it admits `split_part` and refuses, in a
+/// `when_related:` predicate, a word that spells the related identity or an input field
 /// (`docs/design/text-split-part.md`).
 #[test]
-fn ess_40_is_the_newest_and_unreleased_and_admits_split_part() {
+fn ess_40_is_the_newest_and_released_in_0_99_26_and_admits_split_part() {
     assert_eq!(SUPPORTED_FORMATS.last(), Some(&40));
     let last = FORMAT_HISTORY.last().unwrap();
-    assert_eq!((last.major, last.release), (40, None));
+    assert_eq!((last.major, last.release), (40, Some("0.99.26")));
     let ([added], [stricter]) = (last.added, last.stricter) else {
         panic!("ess/40 adds one construct and one rule: {last:?}");
     };

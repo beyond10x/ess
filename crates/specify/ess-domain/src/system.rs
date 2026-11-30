@@ -416,7 +416,7 @@ pub const FORMAT_HISTORY: &[FormatHistoryEntry] = &[
     },
     FormatHistoryEntry {
         major: 40,
-        release: None,
+        release: Some("0.99.26"),
         added: &[
             "An expression may read one part of a text cut at a separator, `split_part(<text>, \"<separator>\", <position>)`, wherever a function of a fact is admitted: a command outcome's guards, `when_related: {via: input.plan_id, predicate: split_part(input.unit_id, \":\", 1) != plan_id}`, and an `{expr: …}` value. The text is a `String` or a newtype of one; the separator a quoted text of at least one character; the position a whole number counted from `1` at the front and from `-1` at the back, never `0`. The parts are cut left to right without overlap, adjacent separators leave an empty part, and a text without the separator is its own only part. Positions `1` and `-1` give a `String`; any other an `Optional<String>`, absent past the parts. An empty or computed separator, a computed position, position `0` and a text of another type are refused by name. Below `ess/40` the call is refused as `unsupported_format_version` naming `ess/40`; a model without it keeps its IR bytes.",
         ],
