@@ -286,6 +286,16 @@ pub fn caller_attributes(ir: &EssIr, command: &ess_compiler::ir::ResolvedCommand
     found.into_iter().collect()
 }
 
+/// The caller attributes a view's filter reads (ess/39), each once, in name order: the rows a read
+/// answers depend on who sends it, which no parameter of the route carries.
+pub fn view_caller_attributes(ir: &EssIr, view: &ess_compiler::ir::ResolvedView) -> Vec<String> {
+    let mut found = std::collections::BTreeSet::new();
+    if let Some(filter) = &view.filter {
+        caller_reads(filter, &ir.entity(&view.source).fields, &mut found);
+    }
+    found.into_iter().collect()
+}
+
 /// Every `caller.<attribute>` `predicate` reads into `found`, unless one of the `fields` it reads
 /// bare is itself named `caller`, which keeps being read as that field.
 fn caller_reads(

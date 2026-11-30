@@ -65,6 +65,15 @@ pub(crate) fn view(ir: &EssIr, view: &ResolvedView) -> Result<(), String> {
                  that a generated view query does not read, in `filter:`"
             ));
         }
+        // ess/39: a filter comparing a field with `caller.<attribute>` holds the rows of whoever
+        // reads it. A generated query takes its parameters and the store, and no caller, so the
+        // query stays owed, named by the attribute, rather than answering one caller's rows to all.
+        if let Some(attribute) = caller_read(entity, filter) {
+            return Err(format!(
+                "`caller.{attribute}`, an attribute of the caller of the read, which a generated \
+                 view query does not read, in `filter:`"
+            ));
+        }
         determined::supported(ir, &Env::Row(entity, &view.params), filter)
             .map_err(|construct| format!("{construct}, in `filter:`"))?;
     }
@@ -72,6 +81,23 @@ pub(crate) fn view(ir: &EssIr, view: &ResolvedView) -> Result<(), String> {
         || projected(ir, view, entity),
         |aggregation| aggregated(ir, view, entity, aggregation),
     )
+}
+
+/// The first caller attribute `filter` reads (ess/39), unless `entity` has a field named `caller`,
+/// which the filter reads instead.
+fn caller_read(
+    entity: &ResolvedEntity,
+    filter: &ess_primitives::predicate::Predicate,
+) -> Option<String> {
+    let caller = ess_domain::command::caller_value::CALLER_NAMESPACE;
+    if entity.fields.iter().any(|field| field.name == caller) {
+        return None;
+    }
+    filter
+        .fact_paths()
+        .into_iter()
+        .find(|path| path.namespace() == caller && path.segments().len() > 1)
+        .map(|path| path.segments()[1].clone())
 }
 
 /// `Ok` where the query applies every parameter the view declares: a view without one, or one each

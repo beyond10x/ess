@@ -1857,6 +1857,7 @@ fn adversary_transcript<T: ConformanceTarget>(target: &T) -> Vec<(String, String
             .collect();
         let request = SemanticViewRequest {
             view: view.parse().expect("a view"),
+            caller: None,
             params: params.clone(),
             consistency: ess_primitives::consistency::QueryConsistency::Current,
             correlation: correlation.clone(),

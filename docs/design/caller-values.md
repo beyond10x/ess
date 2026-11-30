@@ -1,7 +1,8 @@
 # The caller as a value source and a guard operand
 
 Source format `ess/16`, suite format `ess-conformance/26` and `/27`, beyond10x/ess#168. Source format
-`ess/39` opens every guard that reads rows, beyond10x/ess#636.
+`ess/39` opens every guard that reads rows, beyond10x/ess#636, and a view's `filter:`
+(`story:a-view-selects-rows-by-a-caller-attribute`), with suite format `/66` and `/67`.
 
 ## The problem
 
@@ -96,6 +97,27 @@ target reads the caller the command is sent as in each of these positions, a row
 effect included. A value's selector (`{related: {entity, where}}` in `sets:` or `payload:`) reads
 no caller.
 
+### A view that selects rows by a caller attribute (`ess/39`)
+
+A view answers each reader its own rows with the same operand over its source row:
+
+```yaml
+views:
+  - name: example.v.MyNotes
+    source: example.v.Note
+    consistency: read_your_writes
+    filter: account_id == caller.account_id
+```
+
+A view filter is one more row-reading position of the caller column, under the same rules: one side
+of `==` or `!=` against a field of the source row, alone or under `all:` and `any:`, checked by
+`caller_value::view_filter` before the filter's typed check. The readers stand for the senders: the
+actors whose `may` names the view are the callers a read is sent as, so every one of them declares
+the attribute (`conflicting_declaration`, the hint naming the actor that lacks it), and a view no
+actor may read has no caller to read (`undeclared_reference`). Below `ess/39` the read is refused as
+`unsupported_format_version` naming `ess/39`. The attribute is no view parameter: an `ess-http/1`
+route takes none for it, and the OpenAPI operation names it under `x-ess-caller`.
+
 ## Compilation
 
 `ResolvedActor::attributes` carries each attribute's resolved type; `ResolvedPayloadValue::
@@ -110,10 +132,10 @@ left out of the IR document when absent, so a model without them keeps its bytes
 | Consumer | What it does |
 |---|---|
 | `ess-gen` HTTP status | a refusal the caller decides (its guard reads the caller, or it is the `otherwise` refusal after an accepting branch guarded on the caller) answers `403` (`http::FORBIDDEN`), ahead of the `409`/`422` its condition would otherwise give |
-| `ess-gen` `OpenAPI` | every operation names the caller attributes it reads under `x-ess-caller`, the guards that read rows included (`ess/39`), beside `x-ess-may-invoke`; like that one it is an annotation, because the model states what a credential carries and not how a caller proves it |
+| `ess-gen` `OpenAPI` | every operation names the caller attributes it reads under `x-ess-caller`, the guards that read rows included (`ess/39`), and a view route those its `filter:` reads, which it takes no parameter for, beside `x-ess-may-invoke`; like that one it is an annotation, because the model states what a credential carries and not how a caller proves it |
 | `ess-gen` documentation | an actor's section lists what its credential carries |
 | Entity Runtime | refuses a caller value or guard with `CallerUnsupported`, a `when_related:` predicate included: entity-core decides from a command's arguments and the stored row and has no operand for who sent the command. A row-set guard or a set effect reading the caller keeps its own `RowSetUnsupported` or `SetEffectUnsupported` |
-| `ess-synth` | a command's behaviour reads a caller value through the `Context` port, a `when_related:` predicate reading the caller included; a row-set guard or a set effect stays owed by its own name. A served surface is handed the authenticated `Caller` and enforces its actor's grant before the port runs, answering `403` `{refused: "not granted", actor}` otherwise (beyond10x/ess#265); without a served surface, actor grants stay refused with `NeedsCallerIdentity` |
+| `ess-synth` | a command's behaviour reads a caller value through the `Context` port, a `when_related:` predicate reading the caller included; a row-set guard or a set effect stays owed by its own name. A view query whose `filter:` reads the caller stays owed, named by the attribute: a generated query takes its parameters and the store, and no caller. A served surface is handed the authenticated `Caller` and enforces its actor's grant before the port runs, answering `403` `{refused: "not granted", actor}` otherwise (beyond10x/ess#265); without a served surface, actor grants stay refused with `NeedsCallerIdentity` |
 | `ess-diff` | reports a changed source through `describe()` ("the caller's account_id"); an added or removed actor attribute is not yet a delta of its own |
 
 ## Conformance
@@ -134,6 +156,16 @@ admission refuses the key below /26 (`UnsupportedVocabulary`). An older reader w
 and send every command as whoever it is configured to be, asserting the refusal and the account
 against the wrong caller. The Go and TypeScript runtimes execute /26–/27
 (beyond10x/ess#188).
+
+A read of a view that selects its rows by a caller attribute is sent as a caller too. Its
+`read_as` step carries `caller`, the attribute values of the caller the reads after it are sent
+as, and `SemanticViewRequest::caller` hands them to the target with each read; the target reads
+authenticated as that caller, or answers `TargetError::unsupported`. A read of such a view sent as
+no caller is refused by the interpreted target naming the view and the attribute, never answered
+with another caller's rows. Such a suite takes `ess-conformance/66` (ordinary) or `/67`
+(coverage); `view_caller` is the construct module, and admission refuses the key below /66. An
+older reader would send each read without the caller and blame the target for the rows of the
+wrong account. The Go and TypeScript runtimes send the caller with each read.
 
 ### Synthesis
 
@@ -183,6 +215,19 @@ aggregate view, a `counts`, `ranked` or `at` expectation, or an `excludes` that 
 appended, it would be read over both runs' rows. Such a scenario loses the swapped half: it still
 asserts `first`'s values where they are read, but no longer shows they are the sender's rather
 than fixed.
+
+A view that selects its rows by a caller attribute is read the same way (`ess/39`). Under an
+assignment its filter is written with the caller that reads it — the uniform readings' one caller,
+and in a mixed reading the one that arranges (`first`, `second` in the back run and the reversed
+crossing) — and every read of it is sent as that caller:
+the `read_as` step in force gets its `caller`, or one naming the view's lowest-named reader is put
+before the read. A read a later pass writes (a read grant, a disclosure cell) is sent as `first`;
+a read the scenario expects refused to an actor the grant does not name, or to no actor, is left
+as it is. So the first run reads `first`'s rows as `first`, and the swapped run `second`'s as
+`second`. Where the filter pins a field to the caller (`account_id == caller.account_id`, alone or
+under `all:`), the swapped run also requires each row the first run's reads showed `first` absent
+from its own read: a target that answers every caller every row fails there. Under `any:` or with
+`!=` a row may be shown to both callers, and nothing is required absent.
 
 What a reading computes is shared wherever it does not depend on the caller's values. Each model
 keeps its witness answers and the rows it made for as long as a synthesis reads it

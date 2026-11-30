@@ -4,7 +4,8 @@
 //! that a note records its creator's account — each with the two callers' roles swapped too, so an
 //! implementation that answers one caller by name fails. From `ess/39` the same holds of a caller
 //! read in a guard that reads rows (beyond10x/ess#636): the related row, a row set and a set
-//! effect's `where:`.
+//! effect's `where:`. A view `filter:` reads the caller of the read from `ess/39` too, and each
+//! caller sees only its own rows.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -935,4 +936,210 @@ fn issue_636_a_target_reading_one_fixed_caller_fails_every_row_guard() {
             "{witness}: {failed:#?}"
         );
     }
+}
+
+// ---- a view selects rows by a caller attribute (ess/39) -----------------------------------------
+
+/// `MyNotes` answers the notes of the caller's own account, `filter: account_id ==
+/// caller.account_id`; `User` declares `account_id` and may write notes and read the view.
+const VIEW_ROWS: &str = include_str!("fixtures/caller-view-rows.yaml");
+
+/// The view that reads the caller.
+const MY_NOTES: &str = "example.v.MyNotes";
+
+/// Every expectation `scenario` states of `MyNotes`, in order, with the account of the caller the
+/// read before it was sent as: the one the last `read_as` step names.
+fn my_notes_reads(
+    scenario: &ConformanceScenario,
+) -> Vec<(Option<Node>, ess_conformance::scenario::ViewExpectation)> {
+    let mut reader = None;
+    let mut found = Vec::new();
+    for step in &scenario.steps {
+        match step {
+            ScenarioStep::ReadAs { caller, .. } => reader = caller.get("account_id").cloned(),
+            ScenarioStep::ExpectView { view, expectation } if view.to_string() == MY_NOTES => {
+                found.push((reader.clone(), expectation.clone()));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+#[test]
+fn a_view_reading_the_caller_is_read_as_two_callers_each_seeing_its_own_rows() {
+    let suite = suite(VIEW_ROWS);
+    let witnessed = suite.scenarios.values().any(|scenario| {
+        let reads = my_notes_reads(scenario);
+        let readers: BTreeSet<&Node> = reads
+            .iter()
+            .filter_map(|(reader, _)| reader.as_ref())
+            .collect();
+        let own = reads.iter().any(|(reader, expectation)| {
+            reader.is_some()
+                && matches!(
+                    expectation,
+                    ess_conformance::scenario::ViewExpectation::Contains { .. }
+                )
+        });
+        let others = reads.iter().any(|(reader, expectation)| {
+            reader.is_some()
+                && matches!(
+                    expectation,
+                    ess_conformance::scenario::ViewExpectation::Excludes { .. }
+                )
+        });
+        readers.len() == 2 && own && others
+    });
+    assert!(
+        witnessed,
+        "no scenario reads `{MY_NOTES}` as two callers, each requiring its own row and excluding \
+         the other's: {:#?}",
+        suite
+            .scenarios
+            .values()
+            .map(my_notes_reads)
+            .collect::<Vec<_>>()
+    );
+    for scenario in suite.scenarios.values() {
+        for (reader, _) in my_notes_reads(scenario) {
+            assert!(
+                reader.is_some(),
+                "every read of `{MY_NOTES}` is sent as a caller: {scenario:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_interpreted_target_passes_a_view_reading_the_caller() {
+    passes_interpreted(VIEW_ROWS);
+}
+
+/// The interpreted target, every read of a scenario sent with a caller other than the one the
+/// suite names where the scenario sends two, or with the first caller of the scenario: a mutant
+/// answering the other caller's rows, or one fixed caller's.
+struct ReaderReplaced {
+    inner: ess_conformance::interpret::Interpreted,
+    swapped: bool,
+    seen: RefCell<Vec<BTreeMap<String, Node>>>,
+}
+
+impl ReaderReplaced {
+    fn replaced(&self, mut request: SemanticViewRequest) -> SemanticViewRequest {
+        if let Some(caller) = &request.caller {
+            let mut seen = self.seen.borrow_mut();
+            if !seen.contains(caller) {
+                seen.push(caller.clone());
+            }
+            let other = if self.swapped {
+                seen.iter().find(|other| *other != caller)
+            } else {
+                seen.first()
+            };
+            if let Some(other) = other {
+                request.caller = Some(other.clone());
+            }
+        }
+        request
+    }
+}
+
+impl ConformanceTarget for ReaderReplaced {
+    fn establish_entity(&self, request: EntitySetupRequest) -> Result<(), TargetError> {
+        self.inner.establish_entity(request)
+    }
+    fn identity(&self) -> Result<ImplementationIdentity, TargetError> {
+        self.inner.identity()
+    }
+    fn begin_scenario(&self, scenario: &ScenarioContext) -> Result<(), TargetError> {
+        self.seen.borrow_mut().clear();
+        self.inner.begin_scenario(scenario)
+    }
+    fn execute_command(
+        &self,
+        request: SemanticCommandRequest,
+    ) -> Result<SemanticCommandResult, TargetError> {
+        if let Some(caller) = &request.caller {
+            let mut seen = self.seen.borrow_mut();
+            if !seen.contains(caller) {
+                seen.push(caller.clone());
+            }
+        }
+        self.inner.execute_command(request)
+    }
+    fn query_view(&self, request: SemanticViewRequest) -> Result<SemanticViewResult, TargetError> {
+        self.inner.query_view(self.replaced(request))
+    }
+    fn query_view_as(
+        &self,
+        request: SemanticViewRequest,
+        reader: &ess_conformance::scenario::ActorRef,
+    ) -> Result<SemanticViewResult, TargetError> {
+        self.inner.query_view_as(self.replaced(request), reader)
+    }
+    fn observe_events(
+        &self,
+        request: EventObservationRequest,
+    ) -> Result<Vec<ObservedEvent>, TargetError> {
+        self.inner.observe_events(request)
+    }
+    fn configure_external_outcome(
+        &self,
+        request: ExternalOutcomeControl,
+    ) -> Result<(), TargetError> {
+        self.inner.configure_external_outcome(request)
+    }
+    fn redeliver_event(&self, request: RedeliveryRequest) -> Result<(), TargetError> {
+        self.inner.redeliver_event(request)
+    }
+    fn end_scenario(&self, scenario: &ScenarioContext) -> Result<(), TargetError> {
+        self.inner.end_scenario(scenario)
+    }
+}
+
+#[test]
+fn a_target_answering_the_other_callers_rows_or_one_callers_fails_the_view() {
+    let suite = suite(VIEW_ROWS);
+    let admitted = AdmittedSuite::from_suite(&suite).unwrap();
+    for swapped in [true, false] {
+        let mutant = ReaderReplaced {
+            inner: ess_conformance::interpret::Interpreted::for_model(ir(VIEW_ROWS)),
+            swapped,
+            seen: RefCell::default(),
+        };
+        let failed = Runner::for_suite(admitted.suite())
+            .run_admitted(&admitted, &mutant)
+            .into_report()
+            .scenarios
+            .into_iter()
+            .filter(|result| result.status != Status::Passed)
+            .count();
+        assert!(failed > 0, "swapped: {swapped}: every scenario passed");
+    }
+}
+
+#[test]
+fn a_read_of_a_view_reading_the_caller_without_one_is_refused_by_name() {
+    let target = ess_conformance::interpret::Interpreted::for_model(ir(VIEW_ROWS));
+    let context = ScenarioContext::new(
+        "example.v/authored/no-caller".parse().unwrap(),
+        ess_primitives::ids::CorrelationId::new("no-caller").unwrap(),
+    );
+    target.begin_scenario(&context).unwrap();
+    let refused = target
+        .query_view(SemanticViewRequest {
+            view: MY_NOTES.parse().unwrap(),
+            params: BTreeMap::new(),
+            caller: None,
+            consistency: ess_primitives::consistency::QueryConsistency::Current,
+            correlation: context.correlation.clone(),
+            deadline: Deadline::at(ess_primitives::time::Timestamp::from_epoch_millis(0)),
+        })
+        .expect_err("a read with no caller is refused");
+    let refused = refused.to_string();
+    assert!(
+        refused.contains(MY_NOTES) && refused.contains("account_id"),
+        "{refused}"
+    );
 }

@@ -743,3 +743,139 @@ fn a_caller_compared_with_a_field_of_another_type_is_refused_in_a_row_reading_gu
         "{lines:#?}"
     );
 }
+
+// ---- a view selects rows by a caller attribute (ess/39) -----------------------------------------
+
+/// The story's repro: `MyNotes` answers the notes of the caller's own account,
+/// `filter: account_id == caller.account_id`, and `User`, who declares `account_id`, may read it.
+const VIEW_ROWS: &str =
+    include_str!("../../../verify/ess-conformance/tests/fixtures/caller-view-rows.yaml");
+
+/// Where a refusal of the view's filter is located.
+const MY_NOTES: &str = "example.v.MyNotes";
+
+/// [`VIEW_ROWS`] with each `(from, to)` replaced, each `from` found exactly once.
+fn view_rows_with(edits: &[(&str, &str)]) -> String {
+    edits.iter().fold(VIEW_ROWS.to_owned(), |text, (from, to)| {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        text.replacen(from, to, 1)
+    })
+}
+
+#[test]
+fn a_view_filter_reads_the_caller_of_the_read_at_ess_39() {
+    accepted(VIEW_ROWS);
+    accepted(&view_rows_with(&[(
+        "filter: account_id == caller.account_id",
+        "filter: {all: [account_id == caller.account_id, text != \"\"]}",
+    )]));
+    accepted(&view_rows_with(&[(
+        "filter: account_id == caller.account_id",
+        "filter: {any: [caller.account_id != account_id, text == \"shared\"]}",
+    )]));
+}
+
+#[test]
+fn a_view_filter_reading_the_caller_below_ess_39_is_refused_naming_ess_39() {
+    let lines = refusals_at(
+        &view_rows_with(&[("format: ess/39", "format: ess/38")]),
+        MY_NOTES,
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("unsupported_format_version") && line.contains("ess/39")),
+        "{lines:#?}"
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("not a declared observable root")),
+        "{lines:#?}"
+    );
+}
+
+#[test]
+fn a_reader_lacking_the_attribute_is_refused_naming_it() {
+    let lines = refusals_at(
+        &view_rows_with(&[(
+            "    may: [example.v.Write, example.v.MyNotes]\n",
+            "    may: [example.v.Write, example.v.MyNotes]\n  - {name: example.v.Robot, may: [example.v.MyNotes]}\n",
+        )]),
+        MY_NOTES,
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("conflicting_declaration")
+                && line.contains("may read it")
+                && line
+                    .split_once("(hint:")
+                    .is_some_and(|(_, hint)| hint.contains("example.v.Robot"))),
+        "{lines:#?}"
+    );
+}
+
+#[test]
+fn a_view_no_actor_may_read_has_no_caller_to_read() {
+    let lines = refusals_at(
+        &view_rows_with(&[(
+            "    may: [example.v.Write, example.v.MyNotes]\n",
+            "    may: [example.v.Write]\n",
+        )]),
+        MY_NOTES,
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("undeclared_reference")
+                && line.contains("no actor may read `example.v.MyNotes`")),
+        "{lines:#?}"
+    );
+}
+
+#[test]
+fn an_attribute_no_reader_declares_is_refused() {
+    let lines = refusals_at(
+        &view_rows_with(&[("caller.account_id", "caller.tenant_id")]),
+        MY_NOTES,
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("undeclared_reference") && line.contains("tenant_id")),
+        "{lines:#?}"
+    );
+}
+
+#[test]
+fn an_ordering_or_a_literal_against_the_caller_stays_unobservable_in_a_view_filter() {
+    for filter in [
+        "filter: account_id < caller.account_id",
+        "filter: caller.account_id == \"x\"",
+    ] {
+        let lines = refusals_at(
+            &view_rows_with(&[("filter: account_id == caller.account_id", filter)]),
+            MY_NOTES,
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("unobservable_fact")),
+            "{filter}: {lines:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_caller_compared_with_a_field_of_another_type_is_refused_in_a_view_filter() {
+    let lines = refusals_at(
+        &view_rows_with(&[(
+            "filter: account_id == caller.account_id",
+            "filter: note_id == caller.account_id",
+        )]),
+        MY_NOTES,
+    );
+    assert!(
+        lines.iter().any(|line| line.contains("type_mismatch")),
+        "{lines:#?}"
+    );
+}

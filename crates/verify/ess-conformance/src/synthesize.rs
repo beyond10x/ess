@@ -3933,6 +3933,9 @@ fn synthesize_in(ir: &EssIr, seeds: &AdmittedSeeds) -> Synthesis {
     // sends are decided again too (weft's accounts, 2026-11-26). Only they: every other scenario
     // was decided in its caller reading, over rows the declared model cannot read.
     row_set::disclosure_contradictions(ir, &mut synthesis.suite, &mut synthesis.refusals);
+    // A read of a view selecting its rows by a caller attribute (ess/39) that a pass after the
+    // caller readings wrote is sent as the caller the suite sends every command as.
+    caller::send_reads_as_first(ir, seeds, &mut synthesis.suite);
     // A Binary64 position in a type nothing reaches refuses nothing; it is named, so a reader sees
     // what the run does not exercise.
     synthesis.notes.extend(

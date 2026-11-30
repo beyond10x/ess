@@ -1,4 +1,4 @@
-#	models=510	lines=698
+#	models=511	lines=700
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	components=1
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	definition=6994335e6a9e9266f5f0ce33a640350814ba12cce3c4ce7439fe61643a3a9cdb:5797
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	create	recorded
@@ -210,6 +210,8 @@ crates/verify/ess-conformance/tests/fixtures/caller-swap-command-under-test.yaml
 crates/verify/ess-conformance/tests/fixtures/caller-swap-related-tie.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/caller-swap-unread-members.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/caller-tenant-of-a-created-row.yaml	components=0
+crates/verify/ess-conformance/tests/fixtures/caller-view-rows.yaml	components=1
+crates/verify/ess-conformance/tests/fixtures/caller-view-rows.yaml	notes-service	REFUSED	20b8ec3bf7bb3ffd5a1d63cbccc0c61b204ec1d77e1905486ca1515c917febad:432
 crates/verify/ess-conformance/tests/fixtures/captured-identities.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/claim-search/door-gentle.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/claim-search/door-offline-gentle.yaml	components=0

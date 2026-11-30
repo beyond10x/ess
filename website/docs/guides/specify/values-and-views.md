@@ -319,6 +319,20 @@ caller's account:
         error: example.g.ParentNotFound
 ```
 
+A view's `filter:` reads the caller the same way, alone or under `all:` and `any:`, and answers
+each reader its own rows. Every actor whose `may` names the view declares the attribute:
+
+```yaml
+views:
+  - name: example.v.MyNotes
+    source: example.v.Note
+    consistency: read_your_writes
+    filter: account_id == caller.account_id
+```
+
+Its route takes no parameter for the attribute; the read is sent as the caller, and the suite
+(suite/66) states that caller with each `read_as` step.
+
 Below `ess/39` such a read is refused with `unsupported_format_version` naming `ess/39`.
 
 A refusal the caller decides answers `403` in the generated `OpenAPI` contract, and every operation

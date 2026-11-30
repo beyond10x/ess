@@ -1008,6 +1008,7 @@ fn read(
     target
         .query_view(SemanticViewRequest {
             view: view.parse().unwrap(),
+            caller: None,
             params: params
                 .iter()
                 .map(|(name, value)| ((*name).to_owned(), value.clone()))
@@ -1183,6 +1184,7 @@ fn conditional_measures_follow_membership_changes() {
         let rows = target
             .query_view(SemanticViewRequest {
                 view: "demo.rows.Membership".parse().unwrap(),
+                caller: None,
                 params: BTreeMap::new(),
                 consistency: ess_primitives::consistency::QueryConsistency::Current,
                 correlation: context().correlation,

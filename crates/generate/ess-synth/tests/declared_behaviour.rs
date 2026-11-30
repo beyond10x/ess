@@ -2867,3 +2867,24 @@ fn a_row_set_guard_reading_the_caller_stays_owed_by_name() {
         other => panic!("`Bind` stays an obligation, not {other:?}"),
     }
 }
+
+// ---- a view that selects rows by a caller attribute (ess/39) -----------------------------------
+
+/// A view answering each caller its own account's notes.
+const VIEW_ROWS: &str =
+    include_str!("../../../verify/ess-conformance/tests/fixtures/caller-view-rows.yaml");
+
+/// A generated query takes its parameters and the store, and no caller: the query of a view whose
+/// filter reads the caller stays owed, named by the attribute.
+#[test]
+fn a_view_query_reading_the_caller_stays_owed_by_name() {
+    match SynthesisPlan::of(&compile_text(VIEW_ROWS))
+        .disposition_of(CapabilityKind::ViewQuery, "example.v.MyNotes")
+    {
+        Some(SynthesisDisposition::Obligation(obligation)) => {
+            let why = obligation.reason.describes();
+            assert!(why.contains("`caller.account_id`"), "{why}");
+        }
+        other => panic!("`MyNotes` stays an obligation, not {other:?}"),
+    }
+}

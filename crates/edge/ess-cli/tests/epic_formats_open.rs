@@ -217,7 +217,7 @@ fn the_suite_pair_64_and_65_is_read_where_62_and_63_are() {
 }
 
 /// The pair `/66` and `/67`, opened for the open issues' suite vocabulary, is read where `/64`
-/// and `/65` are, and no synthesis writes it.
+/// and `/65` are, and a suite that reads no view as a caller is not written at it.
 #[test]
 fn the_suite_pair_66_and_67_is_read_where_64_and_65_are() {
     let directory = TemporaryDirectory::create("ess-epic-formats-suite-66").unwrap();

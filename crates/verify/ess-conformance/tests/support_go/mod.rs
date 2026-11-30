@@ -316,9 +316,13 @@ impl<T: ConformanceTarget> ConformanceTarget for Recorder<T> {
             ess_primitives::consistency::QueryConsistency::Current => String::new(),
             ess_primitives::consistency::QueryConsistency::AtLeast { token } => token.to_string(),
         };
-        let described = json!({
+        let mut described = json!({
             "params": nodes(&request.params), "at_least": at_least, "actor": reader.to_string(),
         });
+        // A read sent as a caller (suite/66) records it too, and only then.
+        if let Some(caller) = &request.caller {
+            described["caller"] = nodes(caller);
+        }
         let key = request.view.to_string();
         let answer = self.inner.query_view_as(request, reader);
         self.record(

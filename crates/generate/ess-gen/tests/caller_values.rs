@@ -429,3 +429,36 @@ errors:\n",
     ]);
     lists_the_guards_read(&ir, "Rename");
 }
+
+const VIEW_ROWS: &str =
+    include_str!("../../../verify/ess-conformance/tests/fixtures/caller-view-rows.yaml");
+
+/// The `paths:` entry of the view route whose path ends in `/views/<name>`.
+fn view_route<'a>(openapi: &'a str, name: &str) -> &'a str {
+    let start = openapi
+        .find(&format!("/views/{name}:"))
+        .unwrap_or_else(|| panic!("no route for {name}: {openapi}"));
+    let route = &openapi[start..];
+    let end = route[1..].find("\n  /").map_or(route.len(), |at| at + 1);
+    &route[..end]
+}
+
+#[test]
+fn a_view_selecting_rows_by_a_caller_attribute_lists_it_and_takes_no_parameter_for_it() {
+    let raw = RawSpecFile::parse(VIEW_ROWS).unwrap();
+    let spec = Specification::assemble([(Source::new("caller-view-rows.yaml"), raw)])
+        .unwrap_or_else(|errors| panic!("{errors}"));
+    let ir = compile(&spec, &SourceMap::new()).unwrap();
+    let view = &ir.views()[&"example.v.MyNotes".parse().unwrap()];
+    assert_eq!(
+        ess_gen::http::view_caller_attributes(&ir, view),
+        ["account_id"]
+    );
+    let openapi = artifact(&ir, "openapi");
+    let route = view_route(&openapi, "MyNotes");
+    assert!(
+        route.contains("x-ess-caller:\n      - account_id"),
+        "{route}"
+    );
+    assert!(!route.contains("name: account_id"), "{route}");
+}

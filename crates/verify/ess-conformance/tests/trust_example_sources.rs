@@ -117,6 +117,7 @@ fn billing_orders_by_supplied_issuance_time_even_when_commands_arrive_in_reverse
     let rows = target
         .query_view(SemanticViewRequest {
             view: "billing.invoice.OutstandingInvoices".parse().unwrap(),
+            caller: None,
             params: BTreeMap::new(),
             consistency: QueryConsistency::Current,
             correlation,

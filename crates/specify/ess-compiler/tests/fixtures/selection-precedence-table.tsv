@@ -1,4 +1,4 @@
-#	models=428	commands=926
+#	models=429	commands=927
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	ir=c87449d062a2da60a227a5a4fe21bf6e78c1108f81fca3463834272ed4c44788:14663
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker.ops.Record	default: recorded
 crates/edge/ess-cli/tests/fixtures/bounded-accessor.yaml	ir=d47970055f083eda582673dfe528f0af87f902defa07339aa014f6c8d50be57f:5099
@@ -488,6 +488,8 @@ crates/verify/ess-conformance/tests/fixtures/caller-swap-unread-members.yaml	dem
 crates/verify/ess-conformance/tests/fixtures/caller-tenant-of-a-created-row.yaml	ir=702ae84b42b28aa4e99fec135e37e0954553183ac9d061c6a7b081a96ea0b705:12311
 crates/verify/ess-conformance/tests/fixtures/caller-tenant-of-a-created-row.yaml	demo.tenancy.AddMember	input_refusal: not-callers-tenant | present_related: no-such-tenant | default: added
 crates/verify/ess-conformance/tests/fixtures/caller-tenant-of-a-created-row.yaml	demo.tenancy.CreateTenant	default: created
+crates/verify/ess-conformance/tests/fixtures/caller-view-rows.yaml	ir=ffdb859ceeea7f96f2659638921b8ffedad1fe5d648adea44ecb60f38e2fb299:6323
+crates/verify/ess-conformance/tests/fixtures/caller-view-rows.yaml	example.v.Write	default: written
 crates/verify/ess-conformance/tests/fixtures/captured-identities.yaml	ir=07dc89923f3a63619ad008f3ccfc2c8d133245b1521e09bc3e9911c830bc3a1a:14165
 crates/verify/ess-conformance/tests/fixtures/captured-identities.yaml	desk.tickets.CloseTicket	held_state: wrong-state | default: closed
 crates/verify/ess-conformance/tests/fixtures/captured-identities.yaml	desk.tickets.FileTicket	default: filed

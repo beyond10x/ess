@@ -135,6 +135,7 @@ fn row(target: &Interpreted) -> ViewRow {
     let rows = target
         .query_view(SemanticViewRequest {
             view: "demo.jobs.Jobs".parse().unwrap(),
+            caller: None,
             params: BTreeMap::new(),
             consistency: QueryConsistency::Current,
             correlation: correlation(),

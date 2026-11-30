@@ -179,6 +179,7 @@ fn answer(target: &impl ConformanceTarget, request: &Value) -> Result<Value, Tar
             };
             let result = target.query_view(SemanticViewRequest {
                 view: text("view").parse().unwrap(),
+                caller: None,
                 params: nodes(&args["params"]),
                 correlation: correlation(),
                 deadline: deadline(),

@@ -313,6 +313,7 @@ mod tests {
         let rows = target
             .query_view(SemanticViewRequest {
                 view: "billing.invoice.OutstandingInvoices".parse().unwrap(),
+                caller: None,
                 params: BTreeMap::new(),
                 consistency: QueryConsistency::at_least(token.unwrap()),
                 correlation: CorrelationId::new("legacy-billing").unwrap(),

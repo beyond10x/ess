@@ -137,7 +137,7 @@ fn senders_and_readers(steps: &[ScenarioStep]) -> (Vec<Option<String>>, Vec<Opti
     let (mut senders, mut readers) = (Vec::new(), Vec::new());
     for step in steps {
         match step {
-            ScenarioStep::ReadAs { actor } => reader = actor.as_ref().map(ToString::to_string),
+            ScenarioStep::ReadAs { actor, .. } => reader = actor.as_ref().map(ToString::to_string),
             ScenarioStep::ExecuteCommand { command, actor, .. }
                 if command.to_string() == "vault.api.IssueToken" =>
             {
@@ -409,7 +409,7 @@ fn the_rotation_reads_a_view_the_reader_may_not_read_as_a_reader_its_grant_names
     let mut owners_read_as = Vec::new();
     for step in &scenario.steps {
         match step {
-            ScenarioStep::ReadAs { actor } => reader = actor.as_ref().map(ToString::to_string),
+            ScenarioStep::ReadAs { actor, .. } => reader = actor.as_ref().map(ToString::to_string),
             ScenarioStep::QueryView { view, .. } if view.to_string() == "vault.api.Owners" => {
                 owners_read_as.push(reader.clone());
             }

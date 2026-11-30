@@ -154,6 +154,7 @@ pub fn rows(target: &dyn ConformanceTarget, view: &str) -> Vec<BTreeMap<String, 
     target
         .query_view(SemanticViewRequest {
             view: view.parse().unwrap(),
+            caller: None,
             params: BTreeMap::new(),
             consistency: ess_primitives::consistency::QueryConsistency::Current,
             correlation: CorrelationId::new("row-sets").unwrap(),

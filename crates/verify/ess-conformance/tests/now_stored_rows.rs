@@ -226,6 +226,7 @@ fn lease_state(target: &dyn ConformanceTarget, lease: &str) -> String {
     let view = target
         .query_view(SemanticViewRequest {
             view: "demo.leases.Leases".parse().unwrap(),
+            caller: None,
             params: BTreeMap::new(),
             consistency: QueryConsistency::Current,
             correlation: ess_primitives::ids::CorrelationId::new("now-stored-rows").unwrap(),

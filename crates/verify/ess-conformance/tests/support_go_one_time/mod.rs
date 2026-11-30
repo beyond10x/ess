@@ -150,6 +150,7 @@ fn dispatch(service: &impl ConformanceTarget, request: &Value) -> Result<Value, 
         "query" => {
             let result = service.query_view(SemanticViewRequest {
                 view: text("View").parse().unwrap(),
+                caller: None,
                 params: fields(&args["Params"]),
                 correlation,
                 deadline,

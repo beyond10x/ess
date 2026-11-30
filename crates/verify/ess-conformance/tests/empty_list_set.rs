@@ -110,6 +110,7 @@ fn a_row_created_with_an_empty_list_fills_the_view() {
     let rows = target
         .query_view(SemanticViewRequest {
             view: "demo.jobs.Jobs".parse().unwrap(),
+            caller: None,
             params: BTreeMap::new(),
             consistency: QueryConsistency::Current,
             correlation,

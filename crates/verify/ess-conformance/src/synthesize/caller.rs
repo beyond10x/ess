@@ -34,9 +34,9 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ess_compiler::ir::{
-    EntityHandle, EssIr, ResolvedCommand, ResolvedCondition, ResolvedField, ResolvedInstance,
-    ResolvedOutcome, ResolvedPayloadField, ResolvedPayloadValue, ResolvedRelatedTest,
-    ResolvedRelatedVia, ResolvedRowSetTest, ResolvedSubject,
+    EntityHandle, EssIr, ResolvedActor, ResolvedCommand, ResolvedCondition, ResolvedField,
+    ResolvedInstance, ResolvedOutcome, ResolvedPayloadField, ResolvedPayloadValue,
+    ResolvedRelatedTest, ResolvedRelatedVia, ResolvedRowSetTest, ResolvedSubject, ResolvedView,
 };
 use ess_domain::command::caller_value::CALLER_NAMESPACE;
 use ess_domain::command::subject_fact::INPUT_NAMESPACE;
@@ -99,6 +99,37 @@ pub(super) fn send_as_first(ir: &EssIr, scenario: &mut ConformanceScenario) {
     }
 }
 
+/// Sends every read of a view that selects its rows by a caller attribute (ess/39) and carries no
+/// caller yet as `first`, the caller the suite sends every command as: the reads of the scenarios
+/// built after the caller readings (read grants, disclosure cells). A read the caller readings
+/// sent keeps its caller, and a model with no such view is left alone, so its suite keeps its
+/// bytes.
+pub(super) fn send_reads_as_first(
+    ir: &EssIr,
+    seeds: &super::AdmittedSeeds,
+    suite: &mut crate::scenario::ConformanceSuite,
+) {
+    if !uses(ir) {
+        return;
+    }
+    let Some(callers) = Callers::seeded(ir, seeds) else {
+        return;
+    };
+    let viewing = viewing(ir, &callers);
+    if viewing.is_empty() {
+        return;
+    }
+    for scenario in suite.scenarios.values_mut() {
+        send_reads_as_callers(
+            ir,
+            &viewing,
+            &|_, actor| reader_values(&callers, Who::First, actor),
+            scenario,
+        );
+    }
+    suite.select_fresh_format_for(ir);
+}
+
 /// The model read under the two assignments a scenario built after the caller readings may send
 /// a command under: a one-time outcome's follow-up cells. `None` for a model no command of which
 /// reads its caller, whose cells keep being built from the model itself.
@@ -127,13 +158,16 @@ impl Readings {
             return None;
         }
         let callers = Callers::of(ir)?;
-        if reading(ir, &callers).is_empty() {
+        if reading(ir, &callers).is_empty() && viewing(ir, &callers).is_empty() {
             return None;
         }
+        // Every read is sent as `first` ([`send_reads_as_callers`]), so both models read each view
+        // as `first` does.
         let read_as = |who: Who| {
-            ir.with_commands_rewritten(|command| {
+            let commands = ir.with_commands_rewritten(|command| {
                 written(ir, command, &callers.for_command(ir, who, &command.name))
-            })
+            });
+            views_read_as(ir, &callers, &|_| Who::First, commands)
         };
         let first = std::sync::Arc::new(read_as(Who::First));
         let second = std::sync::Arc::new(read_as(Who::Second));
@@ -307,6 +341,22 @@ impl Callers {
         values
     }
 
+    /// The values a caller of `view` carries as `who`: those of the actors whose `may:` names it,
+    /// which agree on the type of every attribute its filter reads (ess/39).
+    fn for_view(&self, ir: &EssIr, who: Who, view: &QualifiedName) -> BTreeMap<String, Node> {
+        let mut values = BTreeMap::new();
+        for actor in ir.readers(view) {
+            for (name, value) in self
+                .of_actor(who, &actor.name.to_string())
+                .into_iter()
+                .flatten()
+            {
+                values.entry(name.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        values
+    }
+
     /// [`of`](Self::of), with `first` carrying every value the admitted seed rows imply
     /// ([`implied`]). Where one is `second`'s, `second` carries the value `first` was drawn, so
     /// the two callers still differ.
@@ -364,8 +414,11 @@ impl Callers {
 struct Assigned<'a> {
     ir: &'a EssIr,
     callers: &'a Callers,
-    /// The commands whose reading depends on who sends them, in name order.
+    /// The commands whose reading depends on who sends them, in name order, then the views whose
+    /// rows depend on who reads them ([`viewing`]).
     rewritten: Vec<QualifiedName>,
+    /// The views whose filter reads the caller (ess/39), in name order.
+    viewing: BTreeSet<QualifiedName>,
     /// The models in which every rewritten command is sent by one caller, by assignment key: two
     /// models, or one where `rewritten` is empty and both callers read the model the same.
     uniform: BTreeMap<Vec<Who>, std::sync::Arc<EssIr>>,
@@ -373,7 +426,8 @@ struct Assigned<'a> {
 
 impl<'a> Assigned<'a> {
     fn new(ir: &'a EssIr, callers: &'a Callers) -> Self {
-        let rewritten: Vec<QualifiedName> = ir
+        let viewing = viewing(ir, callers);
+        let mut rewritten: Vec<QualifiedName> = ir
             .commands()
             .values()
             .filter(|command| {
@@ -383,19 +437,19 @@ impl<'a> Assigned<'a> {
             })
             .map(|command| command.name.clone())
             .collect();
+        rewritten.extend(viewing.iter().cloned());
         let mut uniform = BTreeMap::new();
         for who in [Who::First, Who::Second] {
             let key: Vec<Who> = rewritten.iter().map(|_| who).collect();
-            uniform.entry(key).or_insert_with(|| {
-                std::sync::Arc::new(ir.with_commands_rewritten(|command| {
-                    written(ir, command, &callers.for_command(ir, who, &command.name))
-                }))
-            });
+            uniform
+                .entry(key)
+                .or_insert_with(|| std::sync::Arc::new(read_as(ir, callers, &|_| who)));
         }
         Self {
             ir,
             callers,
             rewritten,
+            viewing,
             uniform,
         }
     }
@@ -420,15 +474,20 @@ impl<'a> Assigned<'a> {
         if let Some(model) = self.uniform.get(&self.key(who)) {
             return std::sync::Arc::clone(model);
         }
-        let (ir, callers) = (self.ir, self.callers);
-        std::sync::Arc::new(ir.with_commands_rewritten(|command| {
-            written(
-                ir,
-                command,
-                &callers.for_command(ir, who(&command.name), &command.name),
-            )
-        }))
+        std::sync::Arc::new(read_as(self.ir, self.callers, who))
     }
+}
+
+/// The model with every caller read written as `who` sends each command and reads each view.
+fn read_as(ir: &EssIr, callers: &Callers, who: Assignment<'_>) -> EssIr {
+    let commands = ir.with_commands_rewritten(|command| {
+        written(
+            ir,
+            command,
+            &callers.for_command(ir, who(&command.name), &command.name),
+        )
+    });
+    views_read_as(ir, callers, who, commands)
 }
 
 /// The caller values seed rows imply, by actor and attribute: each value with the selection, as
@@ -669,7 +728,10 @@ pub(super) fn synthesize(ir: &EssIr, seeds: &super::AdmittedSeeds) -> Synthesis 
     let Some(callers) = Callers::seeded(ir, seeds) else {
         return super::synthesize_invocations(&InvocationModels::seeded(ir, seeds), Focus::Whole);
     };
-    let reading = reading(ir, &callers);
+    let reads = Reads {
+        commands: reading(ir, &callers),
+        views: viewing(ir, &callers),
+    };
     let rotated = grant::rotated(ir);
     let assigned = Assigned::new(ir, &callers);
     // Above one job the lanes own that memory, and the readings that run inline at merge time
@@ -702,7 +764,7 @@ pub(super) fn synthesize(ir: &EssIr, seeds: &super::AdmittedSeeds) -> Synthesis 
     // read only for a scenario acting on the one row of a singleton entity.
     let mut acted_on_as_second: BTreeMap<String, Synthesis> = BTreeMap::new();
     for (id, scenario) in &mut whole.suite.scenarios {
-        if !sends_any(scenario, &reading) {
+        if !reads.by(scenario) {
             continue;
         }
         let Some(again) = swapped.suite.scenarios.get(id) else {
@@ -752,8 +814,8 @@ pub(super) fn synthesize(ir: &EssIr, seeds: &super::AdmittedSeeds) -> Synthesis 
         }
     }
     merge_cross(ir, crosses, &mut whole);
-    arranged_by_callers(ir, &callers, &reading, &mut identities, &mut whole);
-    seeded_unswapped(ir, seeds, &reading, &mut whole);
+    arranged_by_callers(ir, &callers, &reads, &mut identities, &mut whole);
+    seeded_unswapped(ir, seeds, &reads, &mut whole);
     // Every reading above is synthesized from a rewritten copy of the model, whose digests are not
     // the model's; the suite names the model it came from, the one a target and an adapter digest
     // (beyond10x/ess#216).
@@ -775,7 +837,7 @@ pub(super) fn synthesize(ir: &EssIr, seeds: &super::AdmittedSeeds) -> Synthesis 
 fn seeded_unswapped(
     ir: &EssIr,
     seeds: &super::AdmittedSeeds,
-    reading: &BTreeSet<QualifiedName>,
+    reads: &Reads,
     whole: &mut Synthesis,
 ) {
     if seeds.is_empty() {
@@ -801,7 +863,7 @@ fn seeded_unswapped(
         let Some(scenario) = whole.suite.scenarios.get(&application.scenario) else {
             continue;
         };
-        if !sends_any(scenario, reading) && !crosses_callers(scenario) {
+        if !reads.by(scenario) && !crosses_callers(scenario) {
             continue;
         }
         rows.entry(application.scenario)
@@ -988,8 +1050,23 @@ fn run_seeded(
         for step in &mut scenario.steps {
             mark(ir, callers, who, step);
         }
+        send_reads_as_callers(
+            ir,
+            &assigned.viewing,
+            &|view, actor| reader_values(callers, who(view), actor),
+            scenario,
+        );
     }
     synthesis
+}
+
+/// The values `actor` carries as `who` when it reads a view: every attribute it declares, as a
+/// command is sent ([`mark`]).
+fn reader_values(callers: &Callers, who: Who, actor: &ResolvedActor) -> BTreeMap<String, Node> {
+    callers
+        .of_actor(who, &actor.name.to_string())
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// Every scenario the readings above left refused, synthesized from the model whose arranging
@@ -999,7 +1076,7 @@ fn run_seeded(
 fn arranged_by_callers(
     ir: &EssIr,
     callers: &Callers,
-    reading: &BTreeSet<QualifiedName>,
+    reads: &Reads,
     identities: &mut Identities<'_>,
     whole: &mut Synthesis,
 ) {
@@ -1046,6 +1123,14 @@ fn arranged_by_callers(
                 arranged::finish(&mut again, &lifted, &|step| {
                     mark(ir, callers, &|_| Who::Second, step);
                 });
+                for scenario in again.suite.scenarios.values_mut() {
+                    send_reads_as_callers(
+                        ir,
+                        &reads.views,
+                        &|_, actor| reader_values(callers, Who::Second, actor),
+                        scenario,
+                    );
+                }
                 again
             })
         },
@@ -1055,7 +1140,7 @@ fn arranged_by_callers(
         for id in adopted {
             let scenario = whole.suite.scenarios.get_mut(&id).expect("adopted above");
             identities.take(&scenario.steps);
-            if !sends_any(scenario, reading) {
+            if !reads.by(scenario) {
                 continue;
             }
             let Some(again) = swapped
@@ -1239,6 +1324,102 @@ fn written(
         }
     }
     command
+}
+
+/// `view` with every caller read of its filter replaced by `values` (ess/39): the rows one caller
+/// reads. A read `values` has nothing for is left as it is.
+fn written_view(ir: &EssIr, view: &ResolvedView, values: &BTreeMap<String, Node>) -> ResolvedView {
+    let mut view = view.clone();
+    if let Some(filter) = &mut view.filter {
+        *filter = write_predicate(
+            filter,
+            &caller_operand(values, &ir.entity(&view.source).fields),
+        );
+    }
+    view
+}
+
+/// Every view whose filter reads the caller (`account_id == caller.account_id`, ess/39), in name
+/// order: the ones writing a caller's values changes.
+fn viewing(ir: &EssIr, callers: &Callers) -> BTreeSet<QualifiedName> {
+    ir.views()
+        .values()
+        .filter(|view| {
+            written_view(ir, view, &callers.for_view(ir, Who::First, &view.name)) != **view
+        })
+        .map(|view| view.name.clone())
+        .collect()
+}
+
+/// `model` with every view that reads the caller read as `who` reads it, the caller of each view
+/// being `who` of its name: the uniform readings read every view as their one caller, and every
+/// other reading as `first`. A model with no such view is returned as it is.
+fn views_read_as(ir: &EssIr, callers: &Callers, who: Assignment<'_>, model: EssIr) -> EssIr {
+    if viewing(ir, callers).is_empty() {
+        return model;
+    }
+    model.with_views_rewritten(|view| {
+        written_view(ir, view, &callers.for_view(ir, who(&view.name), &view.name))
+    })
+}
+
+/// Sends every read of a view in `views`, those whose filter reads the caller, as a caller: the
+/// reader in force, a [`ScenarioStep::ReadAs`] step naming an actor that may read the view, is
+/// given `values_of` that actor where it carries none yet, and a read with no reader in force is
+/// preceded by one naming the view's lowest-named reader. A reader in force that may not read the
+/// view, or that is no actor, is left as it is: a read the scenario expects refused.
+fn send_reads_as_callers(
+    ir: &EssIr,
+    views: &BTreeSet<QualifiedName>,
+    values_of: &dyn Fn(&QualifiedName, &ResolvedActor) -> BTreeMap<String, Node>,
+    scenario: &mut ConformanceScenario,
+) {
+    let mut steps = Vec::with_capacity(scenario.steps.len());
+    let mut reader: Option<usize> = None;
+    let mut readers = BTreeSet::new();
+    for step in std::mem::take(&mut scenario.steps) {
+        if matches!(step, ScenarioStep::ReadAs { .. }) {
+            reader = Some(steps.len());
+        }
+        let read = super::view_grant::read_of(&step)
+            .map(|view| view.name().clone())
+            .filter(|view| views.contains(view));
+        if let Some(view) = read {
+            match reader.map(|at| &mut steps[at]) {
+                Some(ScenarioStep::ReadAs {
+                    actor: Some(actor),
+                    caller,
+                }) => {
+                    if caller.is_empty() {
+                        if let Some(declared) = ir
+                            .actors()
+                            .get(actor.name())
+                            .filter(|declared| declared.may_read(&view))
+                        {
+                            *caller = values_of(&view, declared);
+                        }
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    if let Some(declared) = ir.readers(&view).next() {
+                        let actor = crate::scenario::ActorRef::new(declared.name.clone());
+                        reader = Some(steps.len());
+                        steps.push(ScenarioStep::ReadAs {
+                            actor: Some(actor.clone()),
+                            caller: values_of(&view, declared),
+                        });
+                        readers.insert(actor);
+                    }
+                }
+            }
+        }
+        steps.push(step);
+    }
+    scenario.steps = steps;
+    for actor in readers {
+        scenario.source.insert(actor.into());
+    }
 }
 
 /// What a guard over `roots` reads as `caller.<attribute>`: the literal fact `values` hold for the
@@ -1448,6 +1629,24 @@ pub(super) fn minted_against_caller(
     Some(write_predicate(&decided, &fact))
 }
 
+/// What of the model reads its caller: the commands ([`reading`]) and the views ([`viewing`]).
+struct Reads {
+    commands: BTreeSet<QualifiedName>,
+    views: BTreeSet<QualifiedName>,
+}
+
+impl Reads {
+    /// Whether the scenario sends a command or reads a view that reads its caller: one whose run
+    /// depends on who the caller is, and so is run again with the callers swapped.
+    fn by(&self, scenario: &ConformanceScenario) -> bool {
+        sends_any(scenario, &self.commands)
+            || scenario.steps.iter().any(|step| {
+                super::view_grant::read_of(step)
+                    .is_some_and(|view| self.views.contains(view.name()))
+            })
+    }
+}
+
 /// Whether the scenario sends any of `commands`.
 fn sends_any(scenario: &ConformanceScenario, commands: &BTreeSet<QualifiedName>) -> bool {
     scenario.steps.iter().any(|step| match step {
@@ -1611,8 +1810,149 @@ fn append(
         });
     }
     cumulative(&scenario.steps, &mut steps);
+    let steps = hidden_from_the_other_caller(ir, &scenario.steps, steps);
     scenario.steps.extend(steps);
     Ok(())
+}
+
+/// A run's steps, appended after the `first` run's, with each row a read of a view pinned to its
+/// caller ([`pinned_to_the_caller`]) showed one caller in the first run required absent from the
+/// next read of that view the run sends as the other caller: each caller sees only its own rows.
+///
+/// A target that answers every caller every row passes both runs' `contains` alone; the first
+/// run's rows, still stored, are the ones it shows the other caller.
+fn hidden_from_the_other_caller(
+    ir: &EssIr,
+    first: &[ScenarioStep],
+    steps: Vec<ScenarioStep>,
+) -> Vec<ScenarioStep> {
+    let pinned = pinned_to_the_caller(ir);
+    if pinned.is_empty() {
+        return steps;
+    }
+    // The rows each caller was shown, by view, in the order the first run expects them.
+    let mut shown: Vec<Shown<'_>> = Vec::new();
+    let mut caller = None;
+    for step in first {
+        match step {
+            ScenarioStep::ReadAs {
+                caller: carried, ..
+            } => caller = Some(carried),
+            ScenarioStep::ExpectView {
+                view,
+                expectation: ViewExpectation::Contains { fields },
+            }
+            | ScenarioStep::EventuallyView {
+                view,
+                expectation: ViewExpectation::Contains { fields },
+                ..
+            } if pinned.contains(view.name()) => {
+                if let Some(caller) = caller.filter(|caller| !caller.is_empty()) {
+                    let row = Shown {
+                        by: caller,
+                        view: view.to_string(),
+                        fields,
+                    };
+                    if !shown.contains(&row) {
+                        shown.push(row);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::with_capacity(steps.len());
+    let mut reader = caller.cloned();
+    let mut hidden: BTreeSet<String> = BTreeSet::new();
+    for step in steps {
+        if let ScenarioStep::ReadAs { caller, .. } = &step {
+            reader = Some(caller.clone());
+        }
+        let excludes: Vec<ScenarioStep> =
+            match (&step, reader.as_ref().filter(|caller| !caller.is_empty())) {
+                (
+                    ScenarioStep::ExpectView {
+                        view,
+                        expectation: ViewExpectation::Contains { .. },
+                    }
+                    | ScenarioStep::EventuallyView {
+                        view,
+                        expectation: ViewExpectation::Contains { .. },
+                        ..
+                    },
+                    Some(reader),
+                ) if pinned.contains(view.name()) && hidden.insert(view.to_string()) => shown
+                    .iter()
+                    .filter(|shown| shown.view == view.to_string() && shown.by != reader)
+                    .map(|shown| excluding(&step, shown.fields))
+                    .collect(),
+                _ => Vec::new(),
+            };
+        out.push(step);
+        out.extend(excludes);
+    }
+    out
+}
+
+/// A row a read in the first run showed the caller `by` of `view`.
+#[derive(PartialEq)]
+struct Shown<'a> {
+    by: &'a BTreeMap<String, Node>,
+    view: String,
+    fields: &'a BTreeMap<String, ScenarioValue>,
+}
+
+/// `read`, an expectation that the view it reads holds a row, turned into one that it holds no row
+/// with `fields`.
+fn excluding(read: &ScenarioStep, fields: &BTreeMap<String, ScenarioValue>) -> ScenarioStep {
+    let expectation = ViewExpectation::Excludes {
+        fields: fields.clone(),
+    };
+    match read {
+        ScenarioStep::EventuallyView { view, params, .. } => ScenarioStep::EventuallyView {
+            view: view.clone(),
+            params: params.clone(),
+            expectation,
+        },
+        ScenarioStep::ExpectView { view, .. } => ScenarioStep::ExpectView {
+            view: view.clone(),
+            expectation,
+        },
+        other => other.clone(),
+    }
+}
+
+/// Every view whose filter pins a field of the row to a caller attribute, in name order: an
+/// `<field> == caller.<attribute>` comparison alone or as an element of its `all:` (ess/39). Such a
+/// view shows one caller none of the rows it shows the other, whose attribute differs.
+fn pinned_to_the_caller(ir: &EssIr) -> BTreeSet<QualifiedName> {
+    fn caller_side(operand: &Operand) -> bool {
+        matches!(operand, Operand::Fact(path)
+            if path.namespace() == CALLER_NAMESPACE && path.segments().len() == 2)
+    }
+    fn pins(predicate: &Predicate) -> bool {
+        match predicate {
+            Predicate::Compare {
+                left,
+                op: CompareOp::Eq,
+                right,
+                ..
+            } => caller_side(left) != caller_side(right),
+            Predicate::All(children) => children.iter().any(pins),
+            _ => false,
+        }
+    }
+    ir.views()
+        .values()
+        .filter(|view| {
+            !ir.entity(&view.source)
+                .fields
+                .iter()
+                .any(|field| field.name == CALLER_NAMESPACE)
+                && view.filter.as_ref().is_some_and(pins)
+        })
+        .map(|view| view.name.clone())
+        .collect()
 }
 
 /// A run's exact counts, appended after the `first` run's steps, counted over both runs.
