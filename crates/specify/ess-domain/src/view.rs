@@ -1336,7 +1336,7 @@ impl ViewSpec {
     /// [`Self::validate`], with the filter reading through `references` of the source, one hop
     /// (ess/28, [`navigation`]), and reading `caller` as the attributes of the caller the view is
     /// read as (ess/39), where the specification's caller rules admit them
-    /// ([`crate::command::caller_value::view_filter`]). Without `caller` a `caller.` read is
+    /// (`crate::command::caller_value::view_filter`). Without `caller` a `caller.` read is
     /// `unobservable_fact`; with it, a read of an attribute it does not hold is left to the
     /// refusal those rules already made.
     pub fn validate_navigating(
