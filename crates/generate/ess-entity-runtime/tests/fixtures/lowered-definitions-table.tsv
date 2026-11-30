@@ -1,4 +1,4 @@
-#	models=511	lines=700
+#	models=512	lines=701
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	components=1
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	definition=6994335e6a9e9266f5f0ce33a640350814ba12cce3c4ce7439fe61643a3a9cdb:5797
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	create	recorded
@@ -433,6 +433,7 @@ crates/verify/ess-conformance/tests/fixtures/system-guard.yaml	inspection-servic
 crates/verify/ess-conformance/tests/fixtures/system-guard.yaml	inspection-service	inspection.check.Check	inspection.check.RecordCheck	accepted, rejected, closed
 crates/verify/ess-conformance/tests/fixtures/system-issued-queue.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/system-narrowed-external-guard.yaml	components=0
+crates/verify/ess-conformance/tests/fixtures/text-split-part.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/two-related-selectors.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/two-rows-one-branch.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/two-sided-pick.yaml	components=0
@@ -694,7 +695,7 @@ system-dir:models/toolchain	infra	toolchain.infra.Observation	create	refused, co
 system-dir:models/toolchain	infra	toolchain.infra.Observation	toolchain.infra.ImportObservation	refused, imported, wrong-state
 system-dir:models/toolchain	release-automation	REFUSED	fca88a6cb61e25f86e28e8a69b4bf8ee5aadc05cb16ff6e4a728fb0ef5f0e657:375
 system-dir:models/toolchain	specify	toolchain.specify.Declaration	definition=f008c7ec58b6b8996de589cd7e5ce17e0cc8ba0610e93e9ac4e1f24d786ff2aa:1384
-system-dir:models/toolchain	specify	toolchain.specify.Model	definition=13fb9023ddcd412da6804dc46912741d92e7a118fa649b65dc288037ad5a00e7:7622
+system-dir:models/toolchain	specify	toolchain.specify.Model	definition=8ad8a2e9fad4fa93b6ba174e4aac55292923474fa7a751f0883f26b021800c23:7640
 system-dir:models/toolchain	specify	toolchain.specify.Model	create	refused, selected
 system-dir:models/toolchain	specify	toolchain.specify.Model	toolchain.specify.CompileModel	refused, compiled, wrong-state
 system-dir:models/toolchain	specify	toolchain.specify.Model	toolchain.specify.ResolveModel	refused, resolved, wrong-state
