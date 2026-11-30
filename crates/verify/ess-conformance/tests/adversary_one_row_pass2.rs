@@ -11,9 +11,12 @@
 //!   withdrawn: a correct check, and the branch's scenario with it, lost.
 //! * Over every model the repository holds: an updating branch beside an `unknown_instance:`
 //!   creation that is withdrawn for the one-row check, or keeps its scenario without a snapshot from
-//!   a filtered read-your-writes identity view, is listed.
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+//!   a filtered read-your-writes identity view, is listed. The default lane synthesizes only the
+//!   models that hold such a branch; the slow lane reads every model from the synthesized corpus.
+
+mod support_corpus;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use ess_compiler::ir::{EntityHandle, EssIr, ResolvedCondition, ResolvedEffect, ResolvedInstance};
 use ess_compiler::{resolve::compile, source::SourceMap};
@@ -141,97 +144,18 @@ fn adv2_one_row_filtered_only_view_keeps_the_reopened_check() {
     );
 }
 
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        if path.is_dir() {
-            if !["target", "node_modules", ".git", ".engineering"].contains(&name.as_str()) {
-                walk(&path, out);
-            }
-        } else if path
-            .extension()
-            .is_some_and(|ext| ext == "yaml" || ext == "yml")
-        {
-            out.push(path);
-        }
-    }
-}
+/// The fixture this file starts from, by the label the repository walk gives it.
+const FIXTURE: &str =
+    "crates/specify/ess-compiler/tests/fixtures/create-or-update-stored-fields.yaml";
 
-const UNAFFORDABLE: &str =
-    "crates/generate/ess-synth/tests/fixtures/conditional-measures-generated.yaml";
-
-fn compiled(documents: Vec<(Source, RawSpecFile)>, sources: &SourceMap) -> Option<EssIr> {
-    let spec = Specification::assemble(documents).ok()?;
-    compile(&spec, sources).ok()
-}
-
-fn repository_models(root: &Path) -> Vec<(String, EssIr)> {
-    let mut files = Vec::new();
-    walk(root, &mut files);
-    files.sort();
-    let mut found = Vec::new();
-    let mut systems = Vec::new();
-    for path in &files {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            continue;
-        };
-        if !text.lines().any(|line| line.starts_with("format: ess/")) {
-            continue;
-        }
-        if path.file_name().is_some_and(|name| name == "system.yaml") {
-            systems.push(path.parent().unwrap().to_path_buf());
-        }
-        let label = path.strip_prefix(root).unwrap().display().to_string();
-        if label == UNAFFORDABLE {
-            continue;
-        }
-        let Ok(raw) = RawSpecFile::parse(&text) else {
-            continue;
-        };
-        let mut sources = SourceMap::new();
-        sources.insert(label.clone(), text);
-        if let Some(ir) = compiled(vec![(Source::new(label.clone()), raw)], &sources) {
-            found.push((label, ir));
-        }
-    }
-    for dir in systems {
-        let mut members = Vec::new();
-        walk(&dir, &mut members);
-        members.sort();
-        let mut sources = SourceMap::new();
-        let mut documents = Vec::new();
-        let mut unparsed = false;
-        for path in members {
-            let text = std::fs::read_to_string(&path).unwrap();
-            let label = path.strip_prefix(&dir).unwrap().display().to_string();
-            match RawSpecFile::parse(&text) {
-                Ok(raw) => {
-                    sources.insert(label.clone(), text);
-                    documents.push((Source::new(label), raw));
-                }
-                Err(_) => unparsed = true,
-            }
-        }
-        if unparsed {
-            continue;
-        }
-        let name = dir.strip_prefix(root).unwrap().display().to_string();
-        if let Some(ir) = compiled(documents, &sources) {
-            found.push((format!("system-dir:{name}"), ir));
-        }
-    }
-    found
-}
+/// The text a refusal of a scenario for the one-row check carries.
+const ONE_ROW_CHECK: &str = "one-row check";
 
 /// An updating branch's scenario id, the entity it updates and that entity's identity field.
 type Branch = (String, EntityHandle, String);
 
 /// The updating branches beside an `unknown_instance:` creation of one entity: the only branches
-/// [`one_row_losses`] reads.
+/// [`one_row_losses`] reads, so a model without one has no line whatever its suite holds.
 fn one_row_branches(ir: &EssIr) -> Vec<Branch> {
     let mut out = Vec::new();
     for command in ir.commands().values() {
@@ -265,38 +189,32 @@ fn one_row_branches(ir: &EssIr) -> Vec<Branch> {
     out
 }
 
-/// For each of `branches` ([`one_row_branches`]): a line where its scenario is withdrawn for the
-/// one-row check, and one per filtered read-your-writes identity view of its entity its scenario
+/// For each updating branch of `ir` beside an `unknown_instance:` creation ([`one_row_branches`]):
+/// a line where its scenario is among `withdrawn`, the scenarios refused for the one-row check,
+/// and one per filtered read-your-writes identity view of that entity its scenario in `suite`
 /// takes no snapshot from, with the instance its snapshots name.
-fn one_row_losses(ir: &EssIr, branches: &[Branch], synthesis: &Synthesis) -> Vec<String> {
+fn one_row_losses(
+    ir: &EssIr,
+    suite: &ConformanceSuite,
+    withdrawn: &BTreeSet<String>,
+) -> Vec<String> {
     let mut out = Vec::new();
-    for (id, entity, identity) in branches {
-        let withdrawn = synthesis.refusals.iter().any(|refusal| {
-            refusal
-                .scenario
-                .as_ref()
-                .is_some_and(|scenario| scenario.to_string() == *id)
-                && format!("{:?}", refusal.cause).contains("one-row check")
-        });
-        if withdrawn {
+    for (id, entity, identity) in one_row_branches(ir) {
+        if withdrawn.contains(&id) {
             out.push(format!("{id}: withdrawn for the one-row check"));
             continue;
         }
-        let Some((_, scenario)) = synthesis
-            .suite
+        let Some((_, scenario)) = suite
             .scenarios
             .iter()
-            .find(|(key, _)| key.to_string() == *id)
+            .find(|(key, _)| key.to_string() == id)
         else {
             continue;
         };
-        let steps: Vec<serde_json::Value> = scenario
+        let snapped: Vec<(String, String)> = scenario
             .steps
             .iter()
             .map(|step| serde_json::to_value(step).expect("a step serializes"))
-            .collect();
-        let snapped: Vec<(String, String)> = steps
-            .iter()
             .filter(|step| step["step"] == "snapshot_subject")
             .map(|step| {
                 (
@@ -309,12 +227,12 @@ fn one_row_losses(ir: &EssIr, branches: &[Branch], synthesis: &Synthesis) -> Vec
             })
             .collect();
         for view in ir.views().values().filter(|view| {
-            view.source == *entity
+            view.source == entity
                 && !view.is_aggregate()
                 && view.filter.is_some()
                 && view.params.is_empty()
                 && view.consistency == Consistency::ReadYourWrites
-                && view.field(identity).is_some()
+                && view.field(&identity).is_some()
         }) {
             let name = view.name.to_string();
             if !snapped.iter().any(|(snap, _)| *snap == name) {
@@ -327,36 +245,86 @@ fn one_row_losses(ir: &EssIr, branches: &[Branch], synthesis: &Synthesis) -> Vec
     out
 }
 
-#[test]
-fn adv2_one_row_no_repository_model_loses_a_one_row_snapshot() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .unwrap();
-    let models = repository_models(&root);
-    assert!(models.len() > 100, "the walk reads the repository's models");
-    // A model without an updating branch beside an `unknown_instance:` creation has no line
-    // whatever its suite holds, so only the models with one are synthesized: synthesizing every model
-    // ran 95 s on CI, over the 60 s test budget.
-    let shaped: Vec<(&String, &EssIr, Vec<Branch>)> = models
+/// The scenarios `synthesis` refused for the one-row check.
+fn withdrawn_by(synthesis: &Synthesis) -> BTreeSet<String> {
+    synthesis
+        .refusals
         .iter()
-        .map(|(label, ir)| (label, ir, one_row_branches(ir)))
-        .filter(|(_, _, branches)| !branches.is_empty())
+        .filter(|refusal| format!("{:?}", refusal.cause).contains(ONE_ROW_CHECK))
+        .filter_map(|refusal| refusal.scenario.as_ref().map(ToString::to_string))
+        .collect()
+}
+
+/// The losses of `synthesis` for the model `ir`, as [`one_row_losses`] lists them.
+fn lost_in(ir: &EssIr, synthesis: &Synthesis) -> Vec<String> {
+    one_row_losses(ir, &synthesis.suite, &withdrawn_by(synthesis))
+}
+
+/// The same check over the models the repository holds that have an updating branch beside an
+/// `unknown_instance:` creation, synthesized here: every other model has no line whatever its suite
+/// holds (`one_row_branches`), so this is the whole check of the slow-lane walk below without
+/// synthesizing the other models, which took 67.8 s and was killed at 95 s on CI.
+#[test]
+fn adv2_one_row_no_model_with_the_branch_loses_a_one_row_snapshot() {
+    let root = support_corpus::root();
+    let models = support_corpus::models(&root);
+    assert!(models.len() > 100, "the walk reads the repository's models");
+    let shaped: Vec<(String, EssIr)> = models
+        .into_iter()
+        .filter(|(label, _)| !support_corpus::UNAFFORDABLE.contains(&label.as_str()))
+        .filter_map(|(label, model)| support_corpus::compiled(model).ok().map(|ir| (label, ir)))
+        .filter(|(_, ir)| !one_row_branches(ir).is_empty())
         .collect();
-    let labels: Vec<&str> = shaped.iter().map(|(label, _, _)| label.as_str()).collect();
+    let labels: Vec<&str> = shaped.iter().map(|(label, _)| label.as_str()).collect();
     assert!(
-        labels.contains(
-            &"crates/specify/ess-compiler/tests/fixtures/create-or-update-stored-fields.yaml"
-        ),
-        "the walk finds the updating branch beside an `unknown_instance:` creation of the \
-         fixture this file starts from; it found them in {labels:?}"
+        labels.contains(&FIXTURE),
+        "the walk finds the updating branch beside an `unknown_instance:` creation of the fixture \
+         this file starts from; it found them in {labels:?}"
     );
     let lost: Vec<String> = shaped
         .iter()
-        .flat_map(|(label, ir, branches)| {
-            one_row_losses(ir, branches, &synthesize(ir))
+        .flat_map(|(label, ir)| {
+            lost_in(ir, &synthesize(ir))
                 .into_iter()
                 .map(move |line| format!("{label}: {line}"))
+        })
+        .collect();
+    assert_eq!(lost, Vec::<String>::new());
+}
+
+/// Over every model the repository holds, its suite and refusals read from the synthesized corpus
+/// (`tests/support_corpus`): synthesizing them all in the test took 67.8 s on CI and was killed at
+/// its 95 s override in the 0.99.23 pull request, over the 60 s test budget.
+/// [`adv2_one_row_no_model_with_the_branch_loses_a_one_row_snapshot`] keeps the check in the
+/// default lane.
+#[test]
+#[ignore = "slow lane: reads every model's suite from the synthesized corpus"]
+fn adv2_one_row_no_repository_model_loses_a_one_row_snapshot() {
+    let models = support_corpus::compiled_entries(&|_| true);
+    assert!(models.len() > 100, "the walk reads the repository's models");
+    assert!(
+        models.iter().any(|(entry, _)| entry.label == FIXTURE),
+        "the walk reads the fixture this file starts from"
+    );
+    let panicked: Vec<String> = models
+        .iter()
+        .filter(|(entry, _)| entry.stage == "PANIC")
+        .map(|(entry, _)| format!("{}: synthesis panicked: {:?}", entry.label, entry.panic))
+        .collect();
+    assert_eq!(panicked, Vec::<String>::new());
+    let lost: Vec<String> = models
+        .iter()
+        .filter_map(|(entry, ir)| entry.suite().map(|suite| (entry, ir, suite)))
+        .flat_map(|(entry, ir, suite)| {
+            let withdrawn: BTreeSet<String> = entry
+                .refusals
+                .iter()
+                .filter(|refusal| refusal.cause.contains(ONE_ROW_CHECK))
+                .filter_map(|refusal| refusal.scenario.clone())
+                .collect();
+            one_row_losses(ir, &suite, &withdrawn)
+                .into_iter()
+                .map(move |line| format!("{}: {line}", entry.label))
         })
         .collect();
     assert_eq!(lost, Vec::<String>::new());

@@ -452,13 +452,9 @@ fn relink(
         }
     }
     match &value {
-        Some(value) => {
-            sent.insert(input, value.clone());
-        }
-        None => {
-            sent.remove(&input);
-        }
-    }
+        Some(value) => sent.insert(input.clone(), value.clone()),
+        None => sent.remove(&input),
+    };
     if let Some(settled) = settled {
         match value.clone() {
             Some(value) => {
@@ -474,8 +470,64 @@ fn relink(
                 settled.remove(field);
             }
         }
+        recopy(ir, creating, &input, link, settled);
     }
     Ok(value)
+}
+
+/// Each field the act creating the subject copies through the input it is relinked by
+/// (`{related: {via: input.<input>, field: <far>}}`) and `settled` holds, settled as the row `link`
+/// points at holds it: the act copies from the row it is now sent naming, so the value it copied
+/// from the row it named before no longer holds. A row's identity is its instance, a field no step
+/// of the row wrote is `null`, and a field the row did not determine, or no row, leaves it
+/// undetermined. A lease copying its workspace's `sharing` kept the old workspace's value after
+/// its creation was pointed at a workspace a move's guard selects.
+fn recopy(
+    ir: &EssIr,
+    creating: &ResolvedOutcome,
+    input: &str,
+    link: &Link<'_>,
+    settled: &mut BTreeMap<String, super::super::Determined>,
+) {
+    for set in creating.sets.iter().filter(|set| set.conversion.is_none()) {
+        let ResolvedPayloadValue::RelatedField {
+            via: ResolvedRelatedVia::Input { field: via, .. },
+            through,
+            entity: related,
+            field: far,
+            ..
+        } = &set.value
+        else {
+            continue;
+        };
+        if via != input || !through.is_empty() || !settled.contains_key(&set.target) {
+            continue;
+        }
+        let copied = match link {
+            Link::Row(row) if ir.entity(related).identity.name == *far => {
+                Some(ScenarioValue::instance(row.instance.clone()))
+            }
+            Link::Row(row) if row.unwritten.contains(far) && !row.settled.contains_key(far) => {
+                Some(ScenarioValue::Literal { value: Node::Null })
+            }
+            Link::Row(row) => row.settled.get(far).map(|held| held.value.clone()),
+            Link::Absent | Link::Fresh(_) => None,
+        };
+        match copied {
+            Some(value) => {
+                settled.insert(
+                    set.target.clone(),
+                    super::super::Determined {
+                        value,
+                        type_ref: set.target_type.clone(),
+                    },
+                );
+            }
+            None => {
+                settled.remove(&set.target);
+            }
+        }
+    }
 }
 
 /// The subject `setup` arranged for `command`, its stored `link` pointed at `row`, a row arranged

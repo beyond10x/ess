@@ -67,6 +67,10 @@ const MARKED: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "crates/verify/ess-conformance/tests/adversary_one_row_pass2.rs",
+        &["adv2_one_row_no_repository_model_loses_a_one_row_snapshot"],
+    ),
+    (
         "crates/verify/ess-conformance/tests/adversary_u22_pass1.rs",
         &[
             "a_refusal_the_step_bound_cut_short_names_the_bound",

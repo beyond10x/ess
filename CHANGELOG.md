@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.99.23] — 2026-11-29
+
+### Fixed
+
+- `ess verify conform synthesize` answers a creator search the row-set count search asked before under the same arguments from memory, and stops trying count vectors that give rows to a selector another refusal of the branch needs empty once one has failed: a command with several row-set refusals whose filters test that a related row does not exist took time that grew with each such refusal (twice as long per refusal), and every suite keeps its bytes.
+- `ess verify conform synthesize` decides a guard over a related row that compares one of its fields with the input naming the row the command acts on (`when_related: {via: input.review_id, predicate: change_id != input.change_id}`) on the identity of the row the scenario is sent naming. It was decided on another value of that input, so a review of another change was taken for one of the change sent: the scenario of a later refusal (`head != input.head`) failed against a target answering the earlier one. Such a branch no arrangement reaches is refused with `ESS-SYNTH-003`, as before 0.99.20.
+- `ess verify conform synthesize` settles a field a row copies from a related row at its creation (`sharing: {related: {via: input.workspace_id, field: sharing}}`) from the related row an arranging move points that creation at. The value copied from the row it named before was kept, so a scenario expected `SharedReadOnly` on a lease created on an `Exclusive` workspace and failed against the interpreted target.
+
+Language: 0 general, 0 one-to-one, 0 part (general share 0%; cumulative 17%).
+
 ## [0.99.22] — 2026-11-29
 
 ### Fixed
