@@ -47,7 +47,7 @@ scope:
   path: docs/design/omitted-or-null-presence.md
 - confidence: inferred
   path: website/docs/reference/entity-runtime-lowering.md
-revision: 23
+revision: 24
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:39:53Z", actor: "human:timo", revision: 14, decided_on: {"recorded":{"review_outcome":2,"verification":1}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:39:54Z", actor: "human:timo", revision: 15, decided_on: {"recorded":{"review_outcome":2,"verification":1}}}
@@ -229,7 +229,9 @@ Owed to the requester of `coalesce` over a list (2026-11-29, a component written
 
 ## Schedule
 
-Scheduled for release **0.99.25**, 2026-11-29, taken on the default under host-operator's word of 2026-11-29: the first feature release after 0.99.23 (synthesis fixes) and 0.99.24 (test budget and the synthesis performance gate).
+**Moved to release 0.99.26** (2026-11-30). Reason: the operator, on Timo's word relayed by host-operator (2026-11-30 00:18 CET), put an adopter's work first: 0.99.24 carries the fix for a generated server that refuses to start on a `{generated: true}` field synthesis does not count, and 0.99.25 carries the caller-attribute stories (`story:caller-attributes-are-readable-in-a-when-related-predicate`, `story:a-caller-read-in-a-row-reading-guard-is-witnessed-by-two-callers`, `story:generated-targets-answer-a-caller-read-in-a-row-reading-guard`). The scope below is unchanged and moves with it; where it says 0.99.25, read 0.99.26.
+
+Earlier schedule (2026-11-29): scheduled for release **0.99.25**, taken on the default under host-operator's word of 2026-11-29: the first feature release after 0.99.23 (synthesis fixes) and 0.99.24 (test budget and the synthesis performance gate).
 
 Why: the accepted ADR `architecture-decision-record:a-missing-input-keeps-and-null-clears` (accepted 2026-10-23) targeted 0.70.0 for this half. It did not ship; only the wire half did, in 0.69.0 (`presence: omitted_or_null`, `ess/31`). The target is therefore past by many releases, and this story is the one that carries the keep-versus-clear half. The release number replaces the ADR's 0.70.0.
 

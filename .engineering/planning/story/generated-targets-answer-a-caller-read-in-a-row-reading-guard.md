@@ -27,7 +27,7 @@ scope:
   path: crates/generate/ess-synth/src/determined.rs
 - confidence: inferred
   path: crates/generate/ess-synth/tests/caller_values.rs
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:44:44Z", actor: "human:timo", revision: 5, decided_on: {"recorded":{"review_outcome":1}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:44:45Z", actor: "human:timo", revision: 6, decided_on: {"recorded":{"review_outcome":1}}}
@@ -98,3 +98,11 @@ accept, redesigned: as the parent story; this story carries the projections and 
 ## Source
 
 github:beyond10x/ess#636
+
+## Schedule
+
+Scheduled for release **0.99.25** (2026-11-30, the operator on Timo's word relayed by host-operator, 00:18 CET), with the two other caller-attribute stories: `story:caller-attributes-are-readable-in-a-when-related-predicate` (validate and compile), `story:a-caller-read-in-a-row-reading-guard-is-witnessed-by-two-callers` (synthesis) and `story:generated-targets-answer-a-caller-read-in-a-row-reading-guard` (generated servers), built in that order, one commit each.
+
+The adopter need: delegated session control. Who may stop or restart a session is checked against the caller's attribute on a related row, so the adopter's specification waits on a caller read inside a row-reading guard. On 2026-11-29 (23:56 CET) the operator first placed these stories at the head of the first feature wave after 0.99.25; on 2026-11-30 (00:18 CET) the adopter's project was put first and they moved into 0.99.25 itself, ahead of `story:an-input-keeps-missing-and-null-apart` (now 0.99.26).
+
+Implementation started 2026-11-30 on branch `feat/caller-row-guards`. A release number is a target, not a promise: if 0.99.25 ships without this story, this section is changed with the reason.

@@ -49,7 +49,7 @@ scope:
   path: crates/verify/ess-conformance/tests/fixtures/synthesis-suite-bytes-table.tsv
 - confidence: inferred
   path: crates/verify/ess-conformance/tests/stored_rows_decided_once_work.rs
-revision: 41
+revision: 42
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T21:40:06Z", actor: "human:operator", revision: 38}
 - {from: "proposed", to: "active", at: "2026-11-29T21:40:08Z", actor: "human:operator", revision: 39}
@@ -351,3 +351,7 @@ Acceptance added by this decision:
 - The release gate of the benchmark story synthesizes the pinned public specifications with `--jobs 4` and records the cost per scenario of each (wall time over scenarios synthesized), host and load named.
 - Ceiling: no pinned specification costs per scenario more than 2 times what 0.99.2 cost on it, and no release costs per scenario or peak memory more than 25 % above the previous release's record. A release over either ceiling does not pass the gate; the cause gets a section here or a defect story, as the row-set regression did.
 - 0.99.2's cost per scenario on each pinned specification is measured once, from its release archive, and committed with the benchmark's record. Where the ceiling is exceeded when the gate first runs, the story's remaining causes (section "Remaining") are worked in the order of the profile until it holds; the earlier acceptance (at most 300 s on the first downstream specification, measured to the end) stays.
+
+## The performance lane's known regression (2026-11-30)
+
+Pull request 864 (the work of `story:every-synthesis-time-and-memory-regression-is-visible-on-the-commit-that-causes-it-and-each-release-records-its-numbers`, head `7a707fab67`, open when this was written) adds a performance lane that synthesizes pinned public specifications. One pinned large specification does not finish within the lane's bound on 0.99.22 or on the head (0.99.2 took 39.4 ms per scenario on it), so the lane's input for it carries `known_regression: story:synthesis-time-on-large-specifications-after-0-97-3`, this story's id: the lane reports the comparison with the cost floor for that input without failing while this story is open, and the comparison against the last release stays strict. The lane refuses the line once this story is implemented or closed, so the exception ends with the story. Decided by the operator on 2026-11-30 (00:26 CET): the pinned specifications keep their names (they are public), and only this one input takes the exception.

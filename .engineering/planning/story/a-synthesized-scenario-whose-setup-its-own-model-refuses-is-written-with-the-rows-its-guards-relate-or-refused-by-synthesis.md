@@ -14,7 +14,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:a-guard-compares-a-link-field-with-an-input
 - informed_by: story:a-setup-runs-refusal-names-the-real-cause-where-its-branch-has-a-scenario-of-its-own
-revision: 17
+revision: 18
 ---
 ## Summary
 
@@ -237,3 +237,14 @@ Two further groups of synthesis refusals, reproduced on neutral models on both r
 Delivered on branch `fix/unmapped-sweep`, commit `36775bfe59`. The first group drives the copying creator through `related_guard::drive` with the copied row held; test `crates/verify/ess-conformance/tests/copied_field_guard_on_a_related_row.rs` (7 refusals before, 14 scenarios after, every one passing the interpreted target). The second reads a row's captured instances as the literal identity they were created under (`literal_instances`), fixes the identity of the row beside as the input (`beside_compared`), and sends the held row an input names (`subject_fact::held_identified`); test `related_field_equals_an_input.rs` (red before, 10 scenarios after, every one passing). Two committed suites moved, both refusal scenarios now arranged on the identity the send carries, and each fixture's own interpreter test passes; the change names them beside their pins.
 
 Release: shipped in 0.99.20 (tagged on `19dc74ffc2`, never published) and carried by 0.99.21, pull request 860, in preparation and not tagged when this was written (2026-11-29 12:48 CET). Not in this change: the nested row test over minted rows, the draft story `a-selector-rows-test-over-a-related-entity-whose-tie-key-is-a-minted-identity-is-arranged-by-the-identity-its-creator-answers`.
+
+## Two regressions of 36775bfe59, fixed for 0.99.23 (2026-11-29)
+
+A downstream's reproductions on 0.99.22 (2026-11-29) found two wrong scenarios, both brought in by this story's delivery `36775bfe59` (the 0.99.20 hotfix, whose parent is the 0.99.19 tag; 0.99.20 was never published, so both are in 0.99.21 and 0.99.22). 0.99.19 refused both outcomes, and its suites passed.
+
+- **C, a refusal over a related row compared with the subject's input.** A command whose refusal compares a field of a related row with an identity the send carries got a scenario that expected that refusal and observed a neighbouring one (9 scenarios, 8 passing). Cause: `literal_instances` in `related_guard.rs` made the related row's field decidable against the input identity, but the send replaces that identity with the subject's. Fix: `subject_compared` decides it on the subject sent and on the identities the setup bound. The outcome is refused ESS-SYNTH-003 again, as on 0.99.19 (8 scenarios, 8 passing). Test `related_guard_reads_the_subject_input`, `a_related_row_compared_with_the_subjects_input_is_decided_on_the_subject_sent`.
+- **B, a guard on a copied field beside a grant with two branches.** The arranged row carried the copied field's value of the other branch, and the outcome observed was the accepting one (12 scenarios, 11 passing). Cause: the relink in `stored.rs` rewired the creating step's input but kept the field already copied through it. Fix: the field is copied again after the relink (12 of 12 passing). Test `copied_field_guard_beside_two_moves`, `a_copied_field_guard_is_arranged_through_the_move_its_row_selects`.
+
+Both fixes are commit `bd61e62258` on branch `fix/agentic-b15`, from `hotfix/0.99.23`. On the downstream's whole specification: 1116 scenarios, 1116 passing, synthesis 110 s against 154 s on 0.99.22, the suite byte for byte as 0.99.22's. Two other specifications are unchanged. Decision D2 (2026-11-29, operator): both fixes are folded into 0.99.23, which was not yet tagged, instead of a 0.99.24 of their own. The fold is ready at `b7e31c27f9` (2026-11-30), with CI of pull request 863 running. Not released until 0.99.23 is public with its four archives and `SHA256SUMS`.
+
+The ids are owed to the downstream with 0.99.23. Not sent from the store.

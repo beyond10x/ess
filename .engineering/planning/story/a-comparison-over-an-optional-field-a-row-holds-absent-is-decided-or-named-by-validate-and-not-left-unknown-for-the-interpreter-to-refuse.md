@@ -12,7 +12,7 @@ tags:
 relations:
 - serves: vision:O2
 - informed_by: story:an-absent-optional-under-false-and-unknown-is-arranged
-revision: 10
+revision: 11
 ---
 ## Need
 
@@ -144,3 +144,7 @@ What this adds to the story, under D160 = B (the same decision, a further operan
 - C: the message and the synthesized run only, no `validate` finding. Leaves a guard `validate` accepts and the interpreter cannot decide.
 
 Acceptance rows added: on the neutral model above, the hint form at the refusing format is refused naming `input.handle` and `when: defined(input.handle)`, below it warned; `when: defined(input.handle)` beside the hint form validates, synthesizes a run with the input left out against a held row, and the interpreter passes it; the interpreter's undecidable text on the plain form names `handle == input.handle` and `defined(input.handle)`; every new test runs in 60 s or less.
+
+## Decisions taken (2026-11-29)
+
+**AI-D1 = A**, taken on 2026-11-29 (23:43 CET) under host-operator's word, by the standard Timo set that day: "whats the cleaner change, not the faster one - i need clean stuff, and correct stuff". A comparison with an `Optional` input operand and no `defined(input.<f>)` around it is warned at every format now, and refused from the newest open format when it lands (policy 2), as D160 was gated. The answers and the IR bytes do not move. No release is scheduled for it.

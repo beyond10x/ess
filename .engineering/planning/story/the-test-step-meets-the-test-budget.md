@@ -36,7 +36,7 @@ scope:
   path: crates/generate/ess-synth/tests/generated_view_queries.rs
 - confidence: cited
   path: crates/verify/ess-conformance/tests
-revision: 34
+revision: 35
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-21T21:10:59Z", actor: "human:timo", revision: 5}
 - {from: "proposed", to: "active", at: "2026-11-21T21:11:00Z", actor: "human:timo", revision: 6}
@@ -545,3 +545,9 @@ Acceptance, added:
 - No test of the list above runs over 60 s in a CI run of a pull request or of a release, and the runner configuration holds no override for it; the two slow-lane overrides left (`244b`, the `u22` step-bound test) are removed or each has a story naming its product cost.
 - The slow-lane step of `ess-conformance` ends within 120 s at 6 test threads on a pull request that changes synthesis (the `u22` story) and on one that does not; the measured time is recorded here.
 - A synthesis source change moves the stamp, and a pull request whose stamp equals the base's runs no `u22` sweep (D1 A), pinned by a case of `ci_lanes.rs` for each side.
+
+## Round 2 results and the explorer tests (2026-11-29 and 2026-11-30)
+
+**Round 2 results** (branch `fix/test-budget-round2`, head `6654e41a18`, which carries `main` as merged in round 1, `14a18e9e8c`; gate 7 of 7; the pull request follows once pull request 862 is merged, as one integration pull request): D1 A is built. The `u22` sweeps (24 tests) are marked as a synthesis sweep; the `diff` job's `synthesis` step compares the synthesis stamp with the base's, and the slow job runs them only under `SYNTHESIS_SWEEPS` (`task test-slow --without-synthesis` otherwise); `ci_lanes` cases for both sides. Measured on the build node at 4 CPUs and 4 test threads, sweeps off: the `ess-conformance` slow run 92.8 s (37 tests; slowest `244b` 47.0 s, the `u22` step-bound test 39.5 s), `ess-cli` 19.6 s, `ess-synth` 17.5 s, the corpus step 13 s; the whole `task test-slow` 200 s wall (143 s in the four package runs, 57 s outside them: the corpus, `cargo xtask` and the task overhead). **Still over the 120 s step budget**: the step, not one test, is the defect left; its 57 s outside the test runs are the first place to look.
+
+**Explorer tests** (2026-11-30, commit `786440c447` on `integration/test-budget-1129`, gate 8 of 8): three explorer tests on one CI shard built their Go and TypeScript packages cold side by side (54.7 s, 56.6 s, a kill at 60 s). `task explore-lanes` builds the 26 packages once per run, keyed by the emitted sources, in `build-tests`, the feature-off build, the test shards and `test-packages`; the tests read them (the three side by side: 35.3 s to 22.1 s on the build node; the slowest explorer test 21.5 s under load). The same first-test shape in `ess-synth`'s shared Rust dependency target (up to 44.7 s) is `story:the-ess-synth-tests-read-the-shared-rust-dependency-target-from-a-setup-step-so-the-first-one-on-a-cold-shard-ends-within-60-s` (new draft).

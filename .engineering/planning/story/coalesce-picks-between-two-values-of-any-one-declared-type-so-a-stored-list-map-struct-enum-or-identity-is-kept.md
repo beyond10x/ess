@@ -12,7 +12,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:an-input-keeps-missing-and-null-apart
 - informed_by: story:a-guard-says-what-an-absent-value-compares-as
-revision: 1
+revision: 2
 ---
 ## Need
 
@@ -84,3 +84,7 @@ A downstream component's request of 2026-11-29 (written against 0.99.9): `coales
 ## Owed lines
 
 Owed to the requester of `coalesce` over a list (2026-11-29, a component written against 0.99.9): the id is owed to the requester, `story:coalesce-picks-between-two-values-of-any-one-declared-type-so-a-stored-list-map-struct-enum-or-identity-is-kept` (draft, not scheduled, open under CO-D1), with the answer: today a stored list, map, struct, enum or identity is kept where its input is left out only by two outcome branches (`when: defined(input.<f>)` copying `input.<f>`, and one leaving `<f>` out); `coalesce` over such a field is refused `ESS-COMMAND-002` on 0.99.22, and `missing: unchanged` over a list is in scope of `story:an-input-keeps-missing-and-null-apart` (scheduled 0.99.25). Not sent from the store.
+
+## Decisions taken (2026-11-29)
+
+**CO-D1 = A** and **CO-D2 = A**, taken on 2026-11-29 (23:43 CET) under host-operator's word, by the standard Timo set that day: "whats the cleaner change, not the faster one - i need clean stuff, and correct stuff". `coalesce(x, d)` is typed over any one declared type, as the `coalesce` row of grid O decided whole, at the newest open format when it lands (policy 2). The acceptance, written for A and A, is no longer provisional. No release is scheduled for it.

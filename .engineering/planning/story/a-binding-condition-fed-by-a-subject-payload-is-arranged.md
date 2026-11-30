@@ -14,7 +14,7 @@ scope:
   path: crates/verify/ess-conformance/src/synthesize/binding_effects.rs
 - confidence: inferred
   path: crates/verify/ess-conformance/tests/binding_condition_related.rs
-revision: 5
+revision: 6
 ---
 ## Need
 
@@ -249,3 +249,11 @@ rule does not cover.
 ## Source
 
 github:beyond10x/ess#705
+
+## A presence condition whose member a publisher's guard also names (2026-11-29)
+
+A downstream's specification on 0.99.22 (2026-11-29) refuses every scenario of one binding with ESS-SYNTH-010 (flow, mapping, delivery, on-failure, condition-false, condition-absent). The binding invokes only when `defined(event.<id>)`. The publishing command fills that member from its input `<id>`, and one of its branches guards on the same name: `defined(<id>) and <id> != input.<id>`, a stored field compared with the input.
+
+Diagnosed, not fixed (branch `fix/agentic-b15`, 2026-11-29): `unguarded()` in `crates/verify/ess-conformance/src/synthesize/binding_condition.rs` refuses to vary an input whenever its name appears as any token in any branch condition of the publishing command. Here the token is the stored field of that name, not the input, so the refusal is too wide. Narrowing the token match alone is not enough. The varied value is written into the run after the subject was arranged, so a sound fix must decide the branch again on the arranged subject for each varied value. That is not small and was not folded into a hotfix. It belongs to this story: a binding condition fed by a publisher's value that synthesis must arrange. The acceptance gains one row: on a neutral model of this shape (a publisher with a guard on a stored field that shares the input's name, and a binding conditioned on `defined(event.<id>)`), synthesis writes the binding's scenarios and the interpreter passes them.
+
+The id is owed to the downstream with the release that carries it. Not sent from the store.
