@@ -2806,3 +2806,64 @@ fn identity_and_row_set_guards_stay_an_obligation() {
         }
     }
 }
+
+// ---- a caller read in a guard that reads rows (ess/39, beyond10x/ess#636) ----------------------
+
+/// The repro of beyond10x/ess#636: `Bind` refuses a parent another caller's account holds.
+const ROW_GUARDS: &str =
+    include_str!("../../../verify/ess-conformance/tests/fixtures/caller-row-guards.yaml");
+
+/// The generated Rust and Go behaviour of `Bind` reads the caller's account through the context
+/// port and compares the related row's with it.
+#[test]
+fn a_related_row_predicate_reading_the_caller_is_generated_over_the_context_port() {
+    let ir = compile_text(ROW_GUARDS);
+    assert_eq!(
+        SynthesisPlan::of(&ir).disposition_of(CapabilityKind::CommandBehavior, "example.g.Bind"),
+        Some(&SynthesisDisposition::Generated)
+    );
+    let rust = synthesize_for(&ir, Target::Rust).expect("Rust");
+    let behaviour = &rust.artifacts["crates/example-types/src/behaviour.rs"].contents;
+    let bind = &behaviour[behaviour.find("fn bind(").expect("Bind's behaviour")..];
+    let elsewhere = &bind[bind.find("// `elsewhere`").expect("its branch")..];
+    let elsewhere = &elsewhere[..elsewhere.find("// `bound`").expect("the next branch")];
+    assert!(
+        elsewhere.contains("related.data.account_id")
+            && elsewhere.contains("try_caller_account_id"),
+        "{elsewhere}"
+    );
+    let go = synthesize_for(&ir, Target::Go).expect("Go");
+    let behaviour = &go.artifacts["types/behaviour/behaviour.go"].contents;
+    let bind = &behaviour[behaviour
+        .find("func (b *Generated) Bind(")
+        .expect("Bind's behaviour")..];
+    let elsewhere = &bind[bind.find("// `elsewhere`").expect("its branch")..];
+    let elsewhere = &elsewhere[..elsewhere.find("// `bound`").expect("the next branch")];
+    assert!(
+        elsewhere.contains("related.Data.AccountId") && elsewhere.contains("readCallerAccountId"),
+        "{elsewhere}"
+    );
+}
+
+/// A row-set guard reading the caller keeps the row-set obligation, named.
+#[test]
+fn a_row_set_guard_reading_the_caller_stays_owed_by_name() {
+    let text = ROW_GUARDS.replacen(
+        "        when_related: {via: input.parent_id, predicate: account_id != caller.account_id}\n",
+        "        when_related: {entity: example.g.Parent, where: {all: [parent_id == input.parent_id, account_id == caller.account_id]}, exists: false}\n",
+        1,
+    );
+    assert_ne!(text, ROW_GUARDS);
+    match SynthesisPlan::of(&compile_text(&text))
+        .disposition_of(CapabilityKind::CommandBehavior, "example.g.Bind")
+    {
+        Some(SynthesisDisposition::Obligation(obligation)) => {
+            let why = obligation.reason.describes();
+            assert!(
+                why.contains("a guard over the rows a selector selects"),
+                "{why}"
+            );
+        }
+        other => panic!("`Bind` stays an obligation, not {other:?}"),
+    }
+}

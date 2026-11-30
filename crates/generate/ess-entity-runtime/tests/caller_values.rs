@@ -122,3 +122,68 @@ fn attributes_nothing_reads_are_not_refused() {
     let ir = contract(&[ATTRIBUTES]);
     assert!(!refused_codes(&ir).contains(&LoweringCode::CallerUnsupported));
 }
+
+/// beyond10x/ess#636 at `ess/39`: `Bind` refuses a related row another caller's account holds.
+const ROW_GUARDS: &str =
+    include_str!("../../../verify/ess-conformance/tests/fixtures/caller-row-guards.yaml");
+
+/// Every refusal lowering `grants-service` of `text` gives, as `(code, path)`.
+fn row_guard_refusals(text: &str) -> Vec<(LoweringCode, String)> {
+    let raw = RawSpecFile::parse(text).unwrap();
+    let specification = Specification::assemble([(Source::new("caller-row-guards.yaml"), raw)])
+        .unwrap_or_else(|errors| panic!("{errors}"));
+    let ir = ess_compiler::resolve::compile(&specification, &SourceMap::new()).unwrap();
+    let plan = SynthesisPlan::of(&ir);
+    let service = extract(&ir, &plan, &ComponentName::new("grants-service").unwrap()).unwrap();
+    let options = LoweringOptions {
+        definition_versions: ["example.g.Parent", "example.g.Grant"]
+            .into_iter()
+            .map(|name| {
+                (
+                    QualifiedName::new(name).unwrap(),
+                    NonZeroU32::new(1).unwrap(),
+                )
+            })
+            .collect(),
+        scales: BTreeMap::new(),
+    };
+    let Err(refused) = lower(&service, &options) else {
+        panic!("lowering refuses");
+    };
+    refused
+        .into_vec()
+        .into_iter()
+        .map(|diagnostic| (diagnostic.code, diagnostic.path))
+        .collect()
+}
+
+#[test]
+fn a_related_row_predicate_reading_the_caller_is_refused_by_name() {
+    let refusals = row_guard_refusals(ROW_GUARDS);
+    assert!(
+        refusals
+            .iter()
+            .any(|(code, path)| *code == LoweringCode::CallerUnsupported
+                && path.contains("example.g.Bind")
+                && path.contains("elsewhere")),
+        "{refusals:#?}"
+    );
+}
+
+#[test]
+fn a_row_set_guard_reading_the_caller_keeps_the_row_set_refusal() {
+    let text = ROW_GUARDS.replacen(
+        "        when_related: {via: input.parent_id, predicate: account_id != caller.account_id}\n",
+        "        when_related: {entity: example.g.Parent, where: {all: [parent_id == input.parent_id, account_id == caller.account_id]}, exists: false}\n",
+        1,
+    );
+    assert_ne!(text, ROW_GUARDS);
+    let refusals = row_guard_refusals(&text);
+    assert!(
+        refusals.contains(&(
+            LoweringCode::RowSetUnsupported,
+            "example.g.Bind.elsewhere.when_related".to_owned()
+        )),
+        "{refusals:#?}"
+    );
+}

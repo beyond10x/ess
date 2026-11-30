@@ -344,3 +344,88 @@ fn a_related_row_of_another_callers_account_is_refused_forbidden_and_names_the_a
     );
     assert!(operation.contains("'403':"), "{operation}");
 }
+
+/// [`ROW_GUARDS`] with each `(from, to)` replaced, each `from` found exactly once, and `bound`
+/// writing a literal account: the guard is then the only caller read of `Bind`.
+fn row_guards_with(edits: &[(&str, &str)]) -> EssIr {
+    let text = edits
+        .iter()
+        .chain([&(
+            "account_id: {caller: account_id}}\n        emits: [example.g.Bound]",
+            "account_id: \"unbound\"}\n        emits: [example.g.Bound]",
+        )])
+        .fold(ROW_GUARDS.to_owned(), |text, (from, to)| {
+            assert_eq!(text.matches(from).count(), 1, "{from}");
+            text.replacen(from, to, 1)
+        });
+    let raw = RawSpecFile::parse(&text).unwrap();
+    let spec = Specification::assemble([(Source::new("caller-row-guards.yaml"), raw)])
+        .unwrap_or_else(|errors| panic!("{errors}"));
+    compile(&spec, &SourceMap::new()).unwrap()
+}
+
+/// `name`'s operation lists `account_id` under `x-ess-caller`, read by the guard alone.
+fn lists_the_guards_read(ir: &EssIr, name: &str) {
+    let command = &ir.commands()[&format!("example.g.{name}").parse().unwrap()];
+    assert_eq!(
+        ess_gen::http::caller_attributes(ir, command),
+        ["account_id"]
+    );
+    let openapi = artifact(ir, "openapi");
+    let operation = operation(&openapi, name);
+    assert!(
+        operation.contains("x-ess-caller:\n      - account_id"),
+        "{operation}"
+    );
+}
+
+#[test]
+fn a_caller_read_in_a_related_row_predicate_alone_is_listed() {
+    let ir = row_guards_with(&[]);
+    lists_the_guards_read(&ir, "Bind");
+    assert!(operation(&artifact(&ir, "openapi"), "Bind").contains("'403':"));
+}
+
+#[test]
+fn a_caller_read_in_a_row_set_guard_is_listed_and_refused_forbidden() {
+    let ir = row_guards_with(&[(
+        "        when_related: {via: input.parent_id, predicate: account_id != caller.account_id}\n",
+        "        when_related: {entity: example.g.Parent, where: {all: [parent_id == input.parent_id, account_id == caller.account_id]}, exists: false}\n",
+    )]);
+    lists_the_guards_read(&ir, "Bind");
+    let bind = &ir.commands()[&"example.g.Bind".parse().unwrap()];
+    assert_eq!(ess_gen::http::status(&bind.outcomes[1]), "403");
+}
+
+#[test]
+fn a_caller_read_in_a_set_effects_where_is_listed() {
+    let ir = row_guards_with(&[
+        (
+            "    may: [example.g.Open, example.g.Bind]",
+            "    may: [example.g.Open, example.g.Bind, example.g.Rename]",
+        ),
+        (
+            "\nerrors:\n",
+            "\n  - name: example.g.Rename
+    input: [{name: moved_to, type: String}]
+    outcomes:
+      - name: renamed
+        updates: example.g.Parent
+        instances: {where: account_id == caller.account_id}
+        sets: {account_id: input.moved_to}
+        emits: [example.g.Renamed]
+        payload:
+          example.g.Renamed: {moved_to: input.moved_to}
+errors:\n",
+        ),
+        (
+            "events:\n",
+            "events:\n  - name: example.g.Renamed\n    fields:\n      - {name: moved_to, type: String}\n",
+        ),
+        (
+            "      commands: [example.g.Open, example.g.Bind]\n    publishes:\n      events: [example.g.Opened, example.g.Bound]",
+            "      commands: [example.g.Open, example.g.Bind, example.g.Rename]\n    publishes:\n      events: [example.g.Opened, example.g.Bound, example.g.Renamed]",
+        ),
+    ]);
+    lists_the_guards_read(&ir, "Rename");
+}
