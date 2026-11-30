@@ -10,7 +10,7 @@ tags:
 relations:
 - informed_by: epic:downstream-reported-gaps
 - serves: vision:O2
-revision: 2
+revision: 3
 ---
 ## Statement
 
@@ -61,8 +61,9 @@ at the point of failure; it is a diagnostic change, not a language one, and is n
 ## Reversed
 
 2026-11-30: reversed by `story:an-entity-may-be-a-stored-record-without-a-lifecycle` (its
-`## Decisions`, SL-D6). The one-state idiom puts a required `state` member of an invented enum into
-every published contract of the record, so it is no answer under
-`docs/design/generic-language-features.md` § Policy, policy 1. A one-state lifecycle stays valid
-and means a state the row never leaves; a record with no state omits `lifecycle:` at the format that
-story opens. The statement above holds until that story is released.
+`## Decisions`, SL-D6 and LC-D1 = A, Timo 2026-11-30 04:40 CET, relayed by host-operator). The
+one-state idiom puts a required `state` member of an invented enum into every published contract of
+the record, so it is no answer under `docs/design/generic-language-features.md` § Policy, policy 1.
+A one-state lifecycle stays valid and means a state the row never leaves; a record with no state
+omits `lifecycle:` at the format that story opens. The statement above holds until that story is
+released.

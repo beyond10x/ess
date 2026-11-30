@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:an-entity-may-be-a-stored-record-without-a-lifecycle
 kind: story
-status: draft
+status: active
 title: An entity may be a stored record without a lifecycle
 summary: 'An entity that omits lifecycle: is refused (missing field, 0.93.0 and 0.99.22); accepted: lifecycle: becomes optional and an entity without one is stateless, with no state member, no hidden state, and every state read refused by name (adopter reports 2026-10-19, 0.93.0, 2026-11-30)'
 tags:
@@ -13,7 +13,10 @@ tags:
 relations:
 - serves: vision:O2
 - decomposes: epic:adopter-gaps-domain-language
-revision: 8
+revision: 11
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-30T03:54:33Z", actor: "human:timo", revision: 10}
+- {from: "proposed", to: "active", at: "2026-11-30T03:54:36Z", actor: "human:timo", revision: 11}
 ---
 ## Need
 
@@ -180,6 +183,11 @@ fact and invents nothing.
 - **SL-D6, the earlier decline.** `specification:a-stateless-record-declares-a-one-state-lifecycle`
   is reversed by this decision; it carries a section saying so.
 - The normative example's `billing.invoice.Account` is not changed by this story.
+
+- **LC-D1 = A**, Timo 2026-11-30 04:40 CET ("A", relayed by host-operator): `lifecycle:` becomes
+  optional at a new source format; an entity without one is stateless (no `state` member, every
+  state read refused by name). Supersedes the decline recorded in
+  `specification:a-stateless-record-declares-a-one-state-lifecycle` (2026-10-19).
 
 ## Schedule
 
