@@ -18,7 +18,7 @@ relations:
 - informed_by: story:runtime-realizes-a-scheduled-job
 - informed_by: story:an-ordered-selection-may-be-counted-as-a-value-with-rows-before-this-one-and-its-head-may-be-the-subject-of-a
 - informed_by: story:ess-cli-flag-and-repeated-sources
-revision: 8
+revision: 9
 ---
 ## Need
 
@@ -92,3 +92,14 @@ Written for option B.
 - docs/design/system-issued-commands.md, periodic-binding-triggers.md, binding-list-selection.md  cited
 
 Borders: `story:a-system-issued-creating-command-is-witnessed` (active; AM-1), `story:a-periodic-binding-may-run-on-a-wall-clock-schedule` (draft; AM-2), `story:periodic-binding-trigger-contract` (implemented), `story:runtime-realizes-a-scheduled-job` (implemented), `story:payload-source-reads-the-head-of-an-ordered-selection` (implemented), `story:a-set-effect-selection-reads-the-row-it-references-and-a-bulk-delete-removes-children-before-parents` (draft), `story:a-specification-may-declare-the-records-another-system-owns-without-claiming-ownership-and-check-a-job-over` (draft, blocked).
+
+## An event-triggered fan-out over a count (2026-11-28)
+
+A downstream building a chain of event bindings reported on 2026-11-28 (ess 0.99.2) a fan-out that is triggered by an event, not by a schedule: one invocation of a command per index `0..n-1`, where `n` is a field of a row the event's id names. It cannot be declared today; the downstream drives it from the host.
+
+This is the fan-out this story asks about, with two differences to keep in view when RN-D1 is picked:
+
+- The cause is an event, so under option B the fan-out belongs to the binding's `invoke:` ("`invoke:` may repeat over a typed list"), not only to a run cause. The range is a count, `0..n-1`, which is not a list the event carries; B must say whether a bounded integer range is a typed list of indexes (and with which bound), or whether the downstream's host builds the list.
+- `n` is a field of a stored row. `story:feature-request-440` declines that a binding reads stored state (one snapshot, redelivery, no store). So the count reaches the binding on the event, or the invoked command is one call that does the whole range (a set effect over rows, `instances:` or `affects:` with `each:`), which is one call and cannot give each index its own outcome. Option B therefore also decides where the count is read.
+
+Under option A (no run; the handler fans out) this report is declined as out of the language, with the set-effect idiom for the cases where one call may change every row. No decision moves; the report is evidence for RN-D1 from a further adopter, and its shape (range from a count, cause is an event) is added to what B's fan-out has to cover.

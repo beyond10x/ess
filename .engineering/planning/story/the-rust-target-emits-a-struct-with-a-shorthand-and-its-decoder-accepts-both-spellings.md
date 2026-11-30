@@ -28,7 +28,7 @@ scope:
   path: crates/generate/ess-synth/tests
 - confidence: inferred
   path: website/docs/guides/synthesize.md
-revision: 13
+revision: 15
 ---
 ## Need
 
@@ -160,3 +160,7 @@ Derived 2026-11-25 by `story-scoper`, read against tag `0.99.1`. Every line is *
 ## Delivery
 
 Commits `c57416bbef` (SB-U1), `2996fced71` (SB-U2), `2c0eacebb3` (SB-U3) and `38e1e95c49` (SB-U4) on the branch `feat/a-synthesized-rust-crate-carries-typed-decoders-without-a-server`, the branch of the typed-decoders story, pushed at `38e1e95c49`. The whole check ran 32 lines, exit 0. No byte pin moved.
+
+0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG: `ess generate synthesize --target rust` emits a struct with a shorthand (`ess/27`) in both layouts instead of refusing it; its decoder reads the shorthand field's value alone, a number included, as the object holding only that field, and refuses any other value at its path. The `go` and `web` targets still refuse such a struct by name.
+
+0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.

@@ -21,7 +21,7 @@ scope:
   path: docs/design/filtered-related-reads.md
 - confidence: cited
   path: website/docs/guides/specify/bindings-and-components.md
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-10-05T20:40:15Z", actor: "human:timo", revision: 6, decided_on: {"recorded":{"review_outcome":2}}}
 - {from: "proposed", to: "active", at: "2026-10-05T20:40:16Z", actor: "human:timo", revision: 7, decided_on: {"recorded":{"review_outcome":2}}}
@@ -56,3 +56,17 @@ Noted, not in scope: the refusal of a `{related: …}` or `{subject: …}` mappi
 - website/docs/guides/specify/bindings-and-components.md  cited — new section beside the accessor limit (192)
 - docs/design/filtered-related-reads.md  cited — snapshot rule the guide cites
 - crates/specify/ess-domain/tests/binding_stored_read_idiom.rs  inferred — idiom, guide-section and refusal-kept cases
+
+## Later reports (2026-11-28)
+
+A downstream building a chain of event bindings reported on 2026-11-28 (ess 0.99.2) that a binding's command input can be mapped only from the event, never from a row the binding reads. Two shapes:
+
+1. An input of the invoked command is taken from three fields of the row A the event's id names. The downstream declared literals instead.
+2. An input is taken from a field f of the row A an event id names, where f holds the identity of another row B. The downstream declared a conversion between two identity types it did not mean, to get at it.
+
+Both are the need of this story, from a third adopter, and the decline stands: the page `website/docs/guides/specify/binding-stored-state.md` says "A binding maps what the occurrence carries ... It does not read stored state, because a binding belongs to no component and so has no store behind its mapping". The idiom it names answers both shapes:
+
+- Shape 1: the binding maps the identity of A, and the invoked command reads the three fields with `{related: {via: input.<id>, field: <f>}}` in `sets:` or `payload:`, under its one snapshot. The command's input no longer carries the three values.
+- Shape 2: where the invoked command acts on B, the triggering branch publishes f with `{subject: f}` and the binding maps it (the page's "named by a stored field of the row the trigger acts on" case); where the event is not published by a branch that has A as its subject, f travels on the event, which the publisher holds.
+
+What the idiom does not give, and the downstream's reading of it as a gap: a command whose input contract is fixed by another caller cannot be changed to read the row. That is a design choice of the downstream's command, not a missing construct; no decision of this story changes. Nothing is added to the Acceptance.

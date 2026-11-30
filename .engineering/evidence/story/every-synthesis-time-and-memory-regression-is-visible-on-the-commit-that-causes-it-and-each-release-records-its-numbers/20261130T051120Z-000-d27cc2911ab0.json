@@ -1,0 +1,15 @@
+{
+  "at": "2026-11-30T05:11:20Z",
+  "actor": "human:operator",
+  "artifact": "story:every-synthesis-time-and-memory-regression-is-visible-on-the-commit-that-causes-it-and-each-release-records-its-numbers",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "redaction",
+    "literal_sha256": "358df5f5b2eacea08d36a25dd6a2b4bbbd0dcb49e63092328b0310278143403a",
+    "literal_chars": 23,
+    "replacement": "The owner's order 2026-11-29",
+    "count": 1,
+    "reason": "public text names a person"
+  }
+}

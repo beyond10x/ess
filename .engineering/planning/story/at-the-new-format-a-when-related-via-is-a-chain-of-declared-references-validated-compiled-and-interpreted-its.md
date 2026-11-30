@@ -12,7 +12,7 @@ relations:
 - derived_from: story:navigation-reaches-any-depth-in-guards
 - depends_on: story:at-ess-38-instance-and-each-in-name-a-member-of-a-struct-input-and-the-documents-list-every-addressing
 - depends_on: story:the-specification-format-ess-38-is-open-as-the-newest-reads-and-compiles-every-specification-exactly-as-ess
-revision: 9
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-24T03:24:57Z", actor: "human:timo", revision: 5}
 - {from: "proposed", to: "active", at: "2026-11-24T03:24:58Z", actor: "human:timo", revision: 6}
@@ -207,3 +207,15 @@ middle row answering the `exists: false` branch).
 Without the chain the rule has no typed form: one hop reaches the revision and not its draft's
 document, and an extra `document_id` input on the revision's creator would let the revision carry
 its document, which moves the rule into a copy the model does not check.
+
+## A further consumer, 2026-11-29: a guard through two relations
+
+A further downstream, public (a library of specification blocks, a hardening pass of 2026-11-29 on ess 0.99.17 and `main` at `71903756b0`), reports a guard through two relations: a command refuses on a property of a row reached from the addressed row by a reference, then a second reference of that row. Reproduced by the reporter on both: the document is refused at `validate` by the parser, before any check of the model:
+
+```text
+<file>: invalid type: sequence, expected a string
+```
+
+It is the refusal of the neutral reproduction above and of the second consumer's, so the story's chain `via:` is the construct it needs and the acceptance already holds the shape. The story is active and not built; the synthesis half (`story:synthesis-witnesses-a-when-related-chain-with-a-decoy-at-each-step-and-a-missing-middle-row-and-generated-rust`) is active too.
+
+Correction by the same downstream, 2026-11-29 (a later sweep of its specification blocks): the report above misplaced the limit. A guard over the row reached through two relations, written as a row-set guard, does reach the row: the guard is read and decided. The limit is in synthesis, which then drops the lifecycle of the reached entity (its commands and transitions lose their scenarios). So the refusal of a chain `via:` is a gap in the spelling this story designs, and the loss of the reached entity's lifecycle is a synthesis defect with a row-set guard that this story does not own; the correction is recorded here so that the section above is not read as "the row cannot be reached". It was reported without a reproduction that this section could cite, so no story is drafted for the synthesis loss until one is given.

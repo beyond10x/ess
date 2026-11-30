@@ -33,7 +33,7 @@ scope:
   path: crates/verify/ess-conformance/src/report.rs
 - confidence: cited
   path: crates/verify/ess-conformance/src/witness.rs
-revision: 14
+revision: 17
 transitions:
 - {from: "draft", to: "proposed", at: "2026-09-12T01:29:11Z", actor: "human:timo", revision: 12, imported: true}
 - {from: "proposed", to: "active", at: "2026-09-12T01:29:14Z", actor: "human:timo", revision: 13, imported: true}
@@ -63,3 +63,19 @@ Reader and writer move together behind one format version (design page, "What st
 ## State
 
 2026-11-02 (store hygiene H0 of wave W1, reconcile roadmap section 2d; decision D9 option A, kept active with a dated note): Integer half done (`crates/specify/ess-primitives/tests/canonical_number_serialization.rs`); Decimal half lands with `story:a-rust-runner-compares-a-decimal-by-exact-value` in W5.
+
+## A runtime refused the string a Decimal is written as (2026-11-29): a finding, no ESS change
+
+Reported by a runtime that reads ESS-written documents: it refused a `Decimal` that arrived as a string, and is changing on its own side to accept it. This section records the finding against the story that owns the wire spelling of a number. It asks ESS for nothing and opens no story of its own.
+
+What ESS writes, checked on the 0.99.22 release binary (no build) with the repository's `examples/billing` (`billing.invoice.Money.amount` is a `Decimal`): `ess generate types --path examples/billing --root billing.invoice.Money --target typescript` writes `"amount": string;` in `types.ts`. The guide states the rule: the model path "reuses ESS's existing JSON wire mapping: decimal strings, wire field names, optional object properties ..." (`website/docs/guides/generate-artifacts.md:451`). The design page's table gives the schema spelling `{"type":"string","format":"decimal","pattern":DECIMAL_PATTERN}` and the generated codecs `Decimal(string)` and `Decimal(String)` (`docs/design/review-primitive-semantics.md:35`).
+
+Where the spellings differ: a conformance candidate carries a `Decimal` as a JSON number (`docs/design/review-primitive-semantics.md:42-45` and `:266-269`; read from the page, not re-run on 0.99.22). The page lists that disagreement as to be resolved in one direction by stage two (`:321`), which is the Decimal half of this story's acceptance: "decimals as exact decimal strings where the schema already says so". Until that half is done, a reader of ESS documents meets the string in every schema and generated type and the number in a conformance candidate, and accepts both.
+
+Owner of the mapping: this story and the design page above. `decision-blocker:decimal-canonical-serialization-crosses-repositories` (cleared) records that a change of the spelling crosses repositories: every relying reader moves before any writer changes.
+
+2026-11-29 (21:01 CET): the requesting runtime fixed it on its own side. It now accepts a `Decimal` as a string and as a number, and writes a string. No ESS change, as above.
+
+## Owed lines
+
+The id of this story and of its section of 2026-11-29 (a Decimal on the wire) is owed to the requesting runtime, with the finding that ESS writes a Decimal as a decimal string in schemas and generated types and as a number in a conformance candidate. Not sent from the store.

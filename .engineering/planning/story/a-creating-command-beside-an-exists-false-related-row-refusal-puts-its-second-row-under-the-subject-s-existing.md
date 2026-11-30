@@ -11,7 +11,7 @@ refs:
   reference: beyond10x/ess#795
 relations:
 - serves: vision:O2
-revision: 4
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-24T02:31:06Z", actor: "human:timo", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-24T02:31:07Z", actor: "human:timo", revision: 4}
@@ -206,3 +206,25 @@ Under `Fixed`:
 ## Decisions
 
 - Decision: accept as proposed (both parts of the issue's expected behaviour).
+
+## Delivery
+
+0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG: synthesis checks the order of a view that ranks rows under one parent where the creating command refuses a missing parent, puts the further row under the parent the scenario already holds so the scenario expects `counts` and `ranked`, and where a second row under one parent truly cannot be arranged keeps `ESS-SYNTH-014` and names the branch that refuses the second row (beyond10x/ess#795).
+
+0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.
+
+## Report (2026-11-30)
+
+A downstream report (2026-11-30, ess 0.99.14) names `ESS-SYNTH-014` for an ordered view in a model with a
+caller attribute. Reproduced on a neutral model on 0.99.14: a `Board` created with `account_id: {caller:
+account_id}`, `OpenNote(board_id, rank)` refusing a missing board (`when_related: {via: input.board_id,
+exists: false}`), a `when_subject:` caller guard on `CloseNote`, and a view with `params: [board_id]`,
+`filter: board_id == param.board_id`, `order_by: [rank asc]`: 3 refusals `ESS-SYNTH-014`.
+
+On 0.99.22 the same model with `relations: [{name: notes, kind: owns, target: Note, cardinality:
+many, via: board_id}]` on `Board` synthesizes with 0 refusals (this story's 0.99.18 fix), caller read
+or not. Without that relation, the `Note`'s `board_id` being a plain field of the board's identity
+type, 0.99.22 still refuses the 3 scenarios `ESS-SYNTH-014` ("has a scenario … without its order of
+`NotesOnBoards`", reason "no declared move reaches it from `Open`"), and so does the same model with no
+caller attribute at all. The Outcome above does not ask for the relation, so this residual is this
+story's, not a new one.

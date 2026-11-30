@@ -4,12 +4,13 @@ id: story:conform-author-and-run-say-what-they-need-before-reading-nothing
 kind: story
 status: draft
 title: conform author reads the manifest's scenarios or says it read none, and conform run's help names the report format current suites need
-summary: conform author silently reads 0 files; conform run needs --report-format 2 unannounced (adopter item 6, beyond10x/a2a); gap (UX).
+summary: Without --scenarios, conform author, synthesize, run and mutate leave the manifest's scenarios out silently; they name them, and --scenarios <manifest dir> runs the list (adopter reports 2026-10-22 and 2026-11-30); run's help names the report format
 tags:
 - adopter-report
 - defect
 - ess-0.70.0
 - feature-request
+- issues-2026-11-30
 - severity-medium
 relations:
 - serves: vision:O2
@@ -25,7 +26,7 @@ scope:
   path: crates/edge/ess-cli/tests/conform_report.rs
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 9
+revision: 13
 ---
 ## Need
 
@@ -136,3 +137,83 @@ Fixture: a model directory whose manifest lists two scenario files, written by t
 - cited: `website/docs/reference/cli.md` (generated)
 
 confidence: high
+
+## Request of 2026-11-30
+
+A downstream specification (2026-11-30) asks that `ess verify conform run` run the `scenarios:`
+list of its `ess-inputs.yaml`, reading that `run` takes one `--scenarios` directory per run.
+
+What `ess-inputs.yaml` declares (`format: ess-inputs/1` or `/2`): `specification:` and
+`scenarios:`, each a list of exact relative paths, nested at any depth and of any extension; no
+directory entry, glob or include (`docs/design/review-authored-discovery.md`, "Manifest shape").
+A model argument never selects the scenarios list (rule 1 there); `validate` compiles a nonempty
+list.
+
+Reproduced on ess 0.99.22 (2026-11-30): a neutral directory whose manifest lists one model file
+and two scenario files in two subdirectories (`authored/a/one.yaml`, `authored/b/two.yaml`):
+
+```console
+$ ess specify validate --path .
+cascade v1 — 1 file(s), 2 scenario(s), valid
+$ ess verify conform run --target interpreted --path . --report-format 2 --report-out r0.json
+  7 scenarios: 7 passed, 0 failed, 0 error, 0 unsupported
+$ ess verify conform run --target interpreted --path . --scenarios . --report-format 2 --report-out r1.json
+  passed cascade.feed/authored/cancel-discards-pending
+  passed cascade.feed/authored/cancel-discards-pending-again
+  9 scenarios: 9 passed, 0 failed, 0 error, 0 unsupported
+$ ess verify conform run --target interpreted --path . --scenarios authored --report-format 2 --report-out r2.json
+error: refused --scenarios authored: no .yaml or .yml scenario files found directly in this directory; subdirectories are present but are not searched; pass the intended child directory or scenario file with --scenarios
+```
+
+So the list runs today with one flag value, the manifest's own directory, whatever directories its
+entries lie in. The gap is the first run: two listed scenarios are left out and nothing says so,
+the same silence `## Need` records for `author` and `synthesize`.
+
+**The CLI rule when both are given**, stated by this story for every verb that reads authored
+scenarios (`author`, `synthesize`, `run` where it synthesizes, `mutate`):
+
+- `--scenarios` given selects alone: a file is that file; a directory with an `ess-inputs.yaml` is
+  exactly its `scenarios:` list; a directory without one is its immediate `.yaml`/`.yml` files. It
+  is never merged with the list of the manifest `--path` reads. Naming the manifest's directory
+  for both flags is how the list is run.
+- `--scenarios` omitted selects none. Where the manifest `--path` reads lists scenarios, stderr
+  names each listed entry and `--scenarios <that directory>`; stdout, the exit status, the report
+  and the suite bytes stay as they are.
+- `run --suite` reads no manifest and warns of nothing: a committed suite holds what was compiled
+  into it.
+
+**IL-D1, the default.** That the list be read without the flag was asked before and declined with
+this idiom (beyond10x/ess#735 in `story:an-authored-scenario-retires-the-refusal-it-covers`, and
+`specification:authored-scenarios-are-selected-by-scenarios-and-discharge-no-obligation`). This
+request brings no case the flag does not serve, so the decline stands. Considered: (B) from a new
+manifest format the list becomes the default and `--scenarios` replaces it. Costs a manifest format
+whose only change is what one flag value already says, and two meanings of an omitted flag by
+manifest version. Reopened by: an owner's change of rule 1 of the discovery design.
+
+Acceptance, added:
+
+- `run_without_scenarios_names_the_manifest_entries_it_ignored`
+  (`crates/edge/ess-cli/tests/authored_scenarios.rs`): the reproduction's first run prints both
+  entries and `--scenarios` on stderr; its stdout, exit status and report are byte-identical to
+  today's. The same case for `mutate --target interpreted`.
+- `run_with_the_manifest_directory_runs_every_listed_scenario`: the second run passes both
+  authored scenarios from their two subdirectories.
+- `no_warning_when_no_manifest_scenario_was_ignored` also covers `run` and `mutate`, and a run
+  with `--suite`.
+- `website/docs/guides/verify/author-scenarios.md` states the rule above with the reproduction's
+  layout, and `website/docs/reference/cli.md` is regenerated.
+
+## Schedule
+
+After 0.99.25 (operator, 2026-11-30). Builds on its earlier decision (no default changes); no format, no owner pick. Among the
+requests of the downstream specification of 2026-11-30, ranked: 1–3 its three earlier drafts
+(`story:a-bearer-or-api-key-scheme-may-bind-its-credential-by-reference-to-one-actor-and-the-generated-server-authenticates-with-it`,
+`story:a-stale-specification-pin-of-a-binding-is-refused-with-the-digest-to-restate-and-says-whether-the-binding-is-otherwise-valid`,
+`story:a-generated-server-with-unmet-obligations-names-the-routes-that-would-serve-and-may-start-answering-each-unmet-route-unfinished`);
+4 `story:a-refusal-for-a-missing-related-row-may-answer-before-the-held-state-branches-of-its-command`; 5 `story:a-command-guard-compares-a-value-with-the-digest-of-several-named-inputs-hex-sha256-tuple-and-the-interpreted`;
+6 this story. Rank 4 and 5 move a
+check the suite cannot see today into it; rank 6's need is met today by one flag value.
+
+## Owed lines
+
+2026-11-30: the id is owed to the requester. Not sent from the store.

@@ -15,7 +15,7 @@ relations:
 - informed_by: story:a-success-beside-two-related-rows-held-to-one-input-is-witnessed
 - informed_by: story:caller-attributes-are-readable-in-a-when-related-predicate
 - informed_by: story:a-related-selector-compares-a-row-field-with-a-subject-field
-revision: 4
+revision: 5
 ---
 ## Need
 
@@ -105,3 +105,7 @@ The comparison is on an open type (`String`), so a branch per value, the idiom t
 story's: `story:a-guard-compares-fields-of-two-named-rows`, where both rows are read through the
 input path. The two stories overlap on the construct (two related rows compared in one guard) and
 differ in the spelling of the second row; whichever lands first decides the spelling of the other.
+
+## A third consumer, 2026-11-28: a related row compared with the subject
+
+A third consumer (2026-11-28, on 0.99.2, finding F2) needs the sibling of this story's comparison: a guard that compares a field of a related row with a field of the command's own subject row, not with a field of a second related row. Both read two rows in one predicate, so the spelling and the witness this story chooses for `a.x == b.x` should cover the subject as the second row; the acceptance gains one case where it is. No reproduction of our own yet; the reporter's model is private.

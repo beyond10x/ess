@@ -31,7 +31,7 @@ scope:
   path: schemas/ui/ess-ui.schema.yaml
 - confidence: inferred
   path: website/docs/reference/ess-ui.md
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-08T15:49:57Z", actor: "human:timo", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-08T15:49:58Z", actor: "human:timo", revision: 4}
@@ -179,3 +179,16 @@ This story is the one that covers the rendering half of the need: a column or re
 Acceptance line added by this report: a document whose field path crosses a list gives the same result in both renderers, or is refused by `ess ui check` at the field's node path, under the pick of LR-D1; the acceptance of the story above holds either way.
 
 Fact for LR-D1, from the downstream application whose documents raised it (2026-11-27): 3 dotted field paths that cross a list are in use in its documents. Option A refuses those 3 documents' paths at `ess ui check`, and option B reads each as a list of its members' values in both renderers; the count is the cost A puts on that one adopter and is not a reason for either option.
+
+## Downstream report 2026-11-28 (ess-ui/1 requirement report)
+
+A downstream that described an existing operator UI in `ess-ui/1` on 0.99.2 (9 screens and a chat, 37 views read, 41 sections; received 2026-11-28) lists two statements of its source UI under `unmapped` that belong to this story:
+
+- a section that shows a list field of a row, the records one row holds, as rows under it: the rendering half this story owns (`as: list` with `fields:`);
+- a nested field path in a column: a dotted name over a field that holds a record, read as one top-level field name (reported on 0.99.2; not rerun here).
+
+Facts, read on `main` at `3dc2eabde1` and in the 0.99.9 release, whose generated reference is byte-identical to `main`'s: a column's `field` is a `name` (`website/docs/reference/ess-ui.md`, Field), and the page states no meaning for a path, through a list or through a record. LR-D1 asks the question for a path through a list only.
+
+- **LR-D2, a dotted path through a record member.** A: both renderers read `a.b` as member `b` of the record field `a`, and `ess ui check --model` refuses a segment the record type does not declare, at the field's node path (recommended: a record member is one value, so the path names one cell, and it is the half LR-D1 leaves open). B: the path is refused as a path through a list is under LR-D1 A. Cost: a member shows only through a view field of its own. C: change nothing. Cost: the dotted name stays a top-level name in one renderer and a path in the other.
+
+Acceptance added by this report: a column `{field: a.b}` over a row whose `a` is a record shows member `b` in both renderers, or `ess ui check` refuses it at the field's node path, under the pick of LR-D2.

@@ -6,7 +6,7 @@ status: implemented
 title: A payload source reads the head of an ordered selection
 relations:
 - serves: vision:O2
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-10-19T21:15:01Z", actor: "human:timo", revision: 4}
 - {from: "proposed", to: "active", at: "2026-10-19T21:15:02Z", actor: "human:timo", revision: 5}
@@ -84,3 +84,7 @@ Departures from the decisions above, accepted by the coordinator:
 - Generated Rust and Go report a named obligation; generating selector reads becomes its own story.
 - Unit U5 is added: synthesis with several selectors per command.
 - Scope is corrected to `command.rs`, `synthesize/row_set.rs`, `interpret/execute/row_set.rs` + `values.rs` and `determined.rs`.
+
+## Reported: generated code lists the head as an obligation, 2026-11-29
+
+A downstream, 2026-11-29, ess 0.99.17: `{related: {entity, where, order_by, first}}` in `sets:`, in a payload, in an error payload and in an `affects:` entry validates and runs in the interpreter, while generated Rust and Go list the head as an obligation instead of running it, and Entity Runtime lowering refuses it (`ROW_SET`). The story's own section says generated Rust and Go report a named obligation and that generating selector reads "becomes its own story"; a search of the store on 2026-11-29 found no such story. The report is the first from an adopter; the neighbour that orders generated selection is `story:generated-behaviour-reads-selection-plan` (implemented). A story for generated code running the ordered head is not filed here: it is one generic feature with generated steps and with the other obligations a generated target keeps, to be designed from reports of the generators together.

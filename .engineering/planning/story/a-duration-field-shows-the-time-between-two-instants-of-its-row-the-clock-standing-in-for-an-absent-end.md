@@ -10,7 +10,7 @@ tags:
 relations:
 - serves: vision:O2
 - depends_on: story:a-time-date-or-timestamp-field-declares-whether-it-is-drawn-in-utc-or-the-reader-s-local-zone
-revision: 4
+revision: 8
 ---
 ## Need
 
@@ -146,3 +146,32 @@ reuses).
 ## Source
 
 A downstream application, 2026-11-24, second report, G10.
+
+## Downstream report 2026-11-28 (ess-ui/1 requirement report)
+
+A downstream that described an existing operator UI in `ess-ui/1` on 0.99.2 (received 2026-11-28) lists under `unmapped` a column format for an age, the time from an instant of the row to now, shown as `3 min ago`. That is the time since one instant with the clock as its end, the form EL-D1 decides. What this report adds is the way the age is shown: words in the largest whole unit, not `h:mm:ss`.
+
+A column format for a time of day, which the same report lists, is released: `as: time` shows the time of day in UTC (`website/docs/reference/ess-ui.md`, Field, on `main` at `3dc2eabde1` and in 0.99.2).
+
+- **EL-D2, how an age is shown.** A: `h:mm:ss`, as every `as: duration` field is shown. Cost: an age of three days reads `72:00:00`. B: a field with `since` and no end may say `shown: relative`, which writes the largest whole unit and `ago` (`3 min ago`, `2 h ago`, `4 d ago`) in both renderers, in the fixed English words the runtimes already write (recommended: one optional key on the construct EL-D1 adds, no second spelling of an age). C: change nothing: the column stays a host slot.
+
+Acceptance added by this report: under EL-D2 B, a field `since: created_at` with `shown: relative` over a row created 180 s before the virtual clock reads `3 min ago` in both renderers, and an `ess-ui-test/1` test pins it.
+
+## Requested again: how long ago (2026-11-30)
+
+A downstream porting an operator console to `ess-ui/1`, which it renders with its own hand-built renderer (request of 2026-11-30, 19 items), asks in item 16, the fourth in its order, for relative time ("how long ago") for a timestamp. The requester's acceptance: `ess ui check` accepts a document that uses it, and the reference page shows it.
+
+Facts, 0.99.22, a neutral collection:
+
+- `{field: created_at, as: relative}`: `error enum_values pages/items/sections/list/columns/created_at: `relative` is not a value of `as`; the schema's `Field.as` lists audio, badge, bytes, choice, color, cron, date, date_range, duration, file, json, link, list, map, number, percent, rich_text, secret, tags, text, time, timestamp, toggle`.
+- `{field: created_at, as: duration, since: created_at}`: `error document_loads pages/items/sections/list/columns/created_at: unknown field `since``.
+
+EL-D1 A (`since: <instant field>` with no end, the clock the end) and EL-D2 B (`shown: relative`, `3 min ago`) cover it unchanged. It belongs in the document, not the renderer: the age of a row is a fact the clock and the row give, and what text a value reads as is the document's and pinned by `ess-ui-test/1` (`as`, `unit`, `scale`); how it looks is the renderer's and the tokens' (`docs/design/ui-style-tokens.md` § The gap). Acceptance added by this request: `ess ui check` accepts `{as: duration, since: created_at, shown: relative}`, and the reference shows `since` and `shown`.
+
+## Schedule
+
+After 0.99.25 (operator, 2026-11-30); rank from the adopter's order 13, 6, 1, 16, 19: rank 4 (item 16).
+
+## Owed lines
+
+2026-11-30: the id is owed to the requester (item 16). Not sent from the store.

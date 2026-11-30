@@ -38,7 +38,7 @@ scope:
   path: website/docs/guides/synthesize.md
 - confidence: inferred
   path: website/docs/reference/cli.md
-revision: 26
+revision: 28
 ---
 ## Need
 
@@ -297,6 +297,10 @@ Derived 2026-11-25 by `story-scoper`, read against tag `0.99.1`. Every line is *
 Commits `0a55c9b57f` (U1), `db3b964241` (U2), `0f54c9a516` (U3) and `b070c140ab` (U4) on the branch `feat/a-synthesized-rust-crate-carries-typed-decoders-without-a-server`, pushed. The whole check ran 21 lines, exit 0. No pull request yet: this story and the shorthand story ship in one (D127).
 
 Pull request 836, head `aa04d59d34`, open when this was written; it adds no format key; flags `--package` and `--no-workspace-table`.
+
+0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG: `--layout crate` reads and writes the crate's own types as JSON without a server (`wire` and `json` modules, `decode_<type>` and `encode_<type>`, entity snapshot codecs whose decoder refuses a broken invariant), and takes `--package <name>` and `--no-workspace-table`, both refused with exit status 2 by the workspace layout.
+
+0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.
 
 ## Status
 

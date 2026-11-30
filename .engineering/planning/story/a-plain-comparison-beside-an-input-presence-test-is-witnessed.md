@@ -15,7 +15,7 @@ tags:
 relations:
 - decomposes: epic:zero-open-issues-2026-11
 - serves: vision:O2
-revision: 1
+revision: 2
 ---
 ## Need
 
@@ -39,3 +39,12 @@ Found by the second adversary pass over
    unchanged.
 2. No suite-bytes row moves except for a model guarding a related row on an input presence test
    beside a plain comparison.
+
+## A row-set selector with an input presence test (2026-11-29)
+
+The same class in a row-set selector, found on the 0.99.22 release binary while checking a uniqueness guard over an omitted `Optional` input (`story:a-comparison-over-an-optional-field-a-row-holds-absent-is-decided-or-named-by-validate-and-not-left-unknown-for-the-interpreter-to-refuse`, section of 2026-11-29). Neutral model: an entity with `handle: Optional<String>`, a creating command with `handle: Optional<String>` copied into the row, and a refusal `taken` before the creating branch `opened`.
+
+- `taken: {when_related: {entity: E, where: {all: [defined(handle), defined(input.handle), handle == input.handle]}, exists: true}}`: `validate` exits 0; `ess verify conform synthesize` writes 1 scenario and refuses `opened`: `refusal[ESS-SYNTH-001]: outcome <Command>/opened has no scenario …/outcome/opened`, "no witness: `<Command>/opened: `taken` is not decidedly passed over: its row set is True` is `row set`, which has no arrangement of rows the declared commands produce on which the rows its selector selects take this branch". An empty store, or the input left out, passes `taken` over.
+- The same test written as the branch's own `when: defined(input.handle)` beside `where: {all: [defined(handle), handle == input.handle]}` synthesizes 2 scenarios with no refusal, and the interpreter decides the authored run with the input left out.
+
+The acceptance of this story gains the case: the in-selector form synthesizes `opened`, as the `when:` form does.

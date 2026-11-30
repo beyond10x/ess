@@ -36,7 +36,7 @@ scope:
   path: crates/generate/ess-synth/tests/generated_view_queries.rs
 - confidence: cited
   path: crates/verify/ess-conformance/tests
-revision: 28
+revision: 36
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-21T21:10:59Z", actor: "human:timo", revision: 5}
 - {from: "proposed", to: "active", at: "2026-11-21T21:11:00Z", actor: "human:timo", revision: 6}
@@ -496,3 +496,68 @@ is not claimed.
 ## Status
 
 Step 1 is in [PR 846](https://github.com/beyond10x/ess/pull/846) (CI running). Step 2 is open.
+
+## Tests found over the bound, 2026-11-28 and 2026-11-29
+
+Three more budget defects, reported by the release sessions; the logs are not in the tree and no test name is given for the first group.
+
+- Eight runtime-agreement tests in `ess-conformance` ran up to 110 s under parallel load (2026-11-28 23:35 CET, hotfix 0.99.17 gate); none is named in the report.
+- 37 `ess-cli` tests marked slow ran up to 180 s under the `ci` profile (same time), the longest `explore_concurrent` at 180 s. A test the runner-kill unit exempts from the 60 s kill is a defect with its own story, as this story says above.
+- Seven `output_ownership` tests of `ess-cli` (process-cut and io-failure cases, no synthesis in them) were killed at 60 s on the development host, and one ran 103 s without the kill when run alone (2026-11-29 06:12 CET, hotfix 0.99.19 gate, a loaded host); the change under gate did not touch `ess-cli`. The binary needs its own measurement apart from load before a ceiling is set.
+
+Acceptance, added: every test above runs in 60 s or less on a loaded development host, or leaves the test step for the `slow` lane with its reason named; the runtime-agreement tests build their expensive product once (a committed file with a digest, or a fixture built once per run), and the `output_ownership` tests state what each waits for.
+
+`explore_concurrent` of `ess-cli`, per-test limits above the bound (reported 2026-11-29, one more budget defect): four tests of that binary carry per-test limits of 195 s and 223 s in the runner configuration, and they pass alone in 131 s. Each is over the 60 s bound by 2 times or more, and the limits are a raised timeout, which `AGENTS.md` (§ "Tests stay fast") says is not a fix. The measured time alone, with no load, is the cause to find: a product built or synthesized inside each of the four tests, or one process per test, against the shared fixture the rule asks for.
+
+Acceptance, added: the four tests run in 60 s or less each, with the override entries for them removed from the runner configuration, or they leave the test step for the `slow` lane with their reason named; the tests of the binary read one product built once per run (a committed file with a digest, or a fixture built once), and their cost before and after is recorded here.
+
+## Delivery
+
+0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG, Changed: CI and the local gate kill every test-running step at its limit and fail naming the step and its time (120 s, 60 s for the doc-test steps, or a measured ceiling for the three steps known to be over 120 s) and print the ten slowest tests; the nextest profiles `ci` and `slow` kill a test at 60 s and count it failed, except the tests seen over 50 s on CI, which are listed with their measured times and may only be dropped or lowered.
+
+0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.
+
+## The slot build node holds no .git, 2026-11-29
+
+The slot build node holds no `.git` (found 2026-11-29 while gating a release branch on it): its copy of the tree has no repository, so the build script of `ess-xtask` refuses there. The gate's xtask steps ran only with a throwaway repository file made on the node, and 10 to 13 `test-xtask` tests failed in one run under the substituted `GIT_DIR`. The defect is slot's, not this repository's: a gate run on that node is not the local gate this story's budget is measured on until the node carries what the build script reads, and slot's own store is the place for the story that fixes it. Recorded here so that a red `ess-xtask` build or xtask step on that node is not read as a test over its bound.
+
+## Rounds 1 and 2 of the budget defects, 2026-11-29
+
+Three kinds of entry for the budget defects of 2026-11-29: the tests that ran over the bound on CI that day, the two rounds that removed the overrides, and what is left.
+
+**Seen over the bound on CI, 2026-11-29** (each a defect of this story, none a flake to rerun):
+
+- `ess-conformance` `adversary_one_row_pass2`, `adv2_one_row_no_repository_model_loses_a_one_row_snapshot`: killed at 95 s in the release run of 0.99.21 (shard 8; it passed on the pull request before). Fixed from 65 s to 2.3 s on branch `fix/test-budget-one-row` (commit `894c40e797`), override removed.
+- `ess-conformance` `adversary_273_pass1`, `sweep_every_input_identity_an_event_copies_is_compared`: killed at 70 s in a pull request run of 0.99.22 (shard 10; its override was 70 s, measured 58.2 s on CI earlier). Under round 1 it leaves the list of overrides.
+- `ess-conformance` `synthesis_suite_bytes_table`, `every_repository_model_keeps_its_synthesized_bytes`: killed at 67 s in the slow lane of the release run of 0.99.22 (override 67 s; no byte mismatch). It reads the shared synthesized corpus under round 1 (0.58 s on the build node).
+- The release run of 0.99.23's preparation, slow lane on the build node, 631 s: five tests over 60 s (two of `287` as wasm host builds, a `u22` sweep at 240 s, a `w3_266_267` dump at 277 s, a `u22` test at 66 s). Round 2 takes the wasm pair and D1 below the `u22` sweeps; its results do not name the `w3_266_267` dump, which stays open until measured.
+
+**Round 1** (pull request 862, branch `integration/test-budget-1129`, green 33 of 33 on `95f046da8e`; main merged as `14a18e9e8c`; open when this was written): three branches from the one-row fix, `fix/test-budget-cli` (40 of 40 overrides removed; a task `ui-tui-desk` builds the desk once, 128 s in the `build-tests` job), `fix/test-budget-synth` (26 of 35 removed, 4 lowered) and `fix/test-budget-conf` (39 of 43 removed; a task `synthesized-corpus` writes the synthesized corpus once under `target/`, tests read it). Runner overrides 119 to 13, and 2 at the default.
+
+**Round 2** (branch `fix/test-budget-round2`, head `1e1dca264f`, gate 7 of 7): overrides 13 to 2, both in the slow lane: `244b` window-free bytes at 115 s and the `u22` step-bound test at 99 s, each one product synthesis (55 to 65 s in a debug build; no smaller chain is cut short: 23 smaller shapes probed). The two wasm tests of `ess-synth` went from 81.9 s to 0.4 s and from 78.4 s to 1.4 s (their hosts are built by a task, once, shared); a cross-process dependency target is shared by the Rust-building tests; the step-limit test of `ci_lanes` was a flake at a one-second clock boundary and is deterministic.
+
+**What is not met.** The slow-lane step of `ess-conformance` ends under 120 s only at the build node's width (69 s with 61 tests); the whole `task test-slow` took 171 s with its setup, and at 6 test threads the `ess-conformance` step took 211 to 223 s, because the `u22` seed sweeps add up to 573 to 822 s of the summed test time (63 % of it). Decision D1 (2026-11-29, taken by the host operator): A, the sweeps run only when the synthesis stamp differs from the base's (the sources of synthesis changed), not on every pull request; B (release lane only), C (halve the seeds) and D (accept) were the others. The round 2 branch is to implement A; the cost of the sweeps themselves is `story:the-cost-per-seed-of-the-u22-sweeps-is-cut-so-that-a-synthesis-pull-request-s-slow-lane-ends-within-120-s` (new draft), so that a pull request that changes synthesis has a slow lane under 120 s.
+
+**A finding for the profile** (not adopted, `story:the-test-build-compiles-the-four-core-synthesis-crates-at-opt-level-1-when-it-cuts-the-slowest-tests` carries it): building four core crates at `opt-level = 1` cut two tests from 72 s to 25 s and from 64 s to 23 s.
+
+Acceptance, added:
+
+- No test of the list above runs over 60 s in a CI run of a pull request or of a release, and the runner configuration holds no override for it; the two slow-lane overrides left (`244b`, the `u22` step-bound test) are removed or each has a story naming its product cost.
+- The slow-lane step of `ess-conformance` ends within 120 s at 6 test threads on a pull request that changes synthesis (the `u22` story) and on one that does not; the measured time is recorded here.
+- A synthesis source change moves the stamp, and a pull request whose stamp equals the base's runs no `u22` sweep (D1 A), pinned by a case of `ci_lanes.rs` for each side.
+
+## Round 2 results and the explorer tests (2026-11-29 and 2026-11-30)
+
+**Round 2 results** (branch `fix/test-budget-round2`, head `6654e41a18`, which carries `main` as merged in round 1, `14a18e9e8c`; gate 7 of 7; the pull request follows once pull request 862 is merged, as one integration pull request): D1 A is built. The `u22` sweeps (24 tests) are marked as a synthesis sweep; the `diff` job's `synthesis` step compares the synthesis stamp with the base's, and the slow job runs them only under `SYNTHESIS_SWEEPS` (`task test-slow --without-synthesis` otherwise); `ci_lanes` cases for both sides. Measured on the build node at 4 CPUs and 4 test threads, sweeps off: the `ess-conformance` slow run 92.8 s (37 tests; slowest `244b` 47.0 s, the `u22` step-bound test 39.5 s), `ess-cli` 19.6 s, `ess-synth` 17.5 s, the corpus step 13 s; the whole `task test-slow` 200 s wall (143 s in the four package runs, 57 s outside them: the corpus, `cargo xtask` and the task overhead). **Still over the 120 s step budget**: the step, not one test, is the defect left; its 57 s outside the test runs are the first place to look.
+
+**Explorer tests** (2026-11-30, commit `786440c447` on `integration/test-budget-1129`, gate 8 of 8): three explorer tests on one CI shard built their Go and TypeScript packages cold side by side (54.7 s, 56.6 s, a kill at 60 s). `task explore-lanes` builds the 26 packages once per run, keyed by the emitted sources, in `build-tests`, the feature-off build, the test shards and `test-packages`; the tests read them (the three side by side: 35.3 s to 22.1 s on the build node; the slowest explorer test 21.5 s under load). The same first-test shape in `ess-synth`'s shared Rust dependency target (up to 44.7 s) is `story:the-ess-synth-tests-read-the-shared-rust-dependency-target-from-a-setup-step-so-the-first-one-on-a-cold-shard-ends-within-60-s` (new draft).
+
+## Tests found over the bound on the build node, 2026-11-30
+
+Measured over 60 s on the build node (2026-11-30, by the branch that fixes the generated startup obligation; none of these is caused by that change):
+
+- `ess-synth`, `external_request_binding`: up to 91 s (the 2026-11-26 line above holds one case of it at 160 s on CI);
+- `ess-synth`, `nested_response_wasm`: 106 s, and `one_time_wasm`: 105 s, held by `story:the-ess-synth-tests-nested-response-wasm-one-time-wasm-and-emit-swap-served-run-within-60-s-because-each-builds-its-wasm-host-or-served-service-once-per-run-not-inside-the-test`;
+- `ess-conformance`, `adv_e_u2_byte_identity_probe`: 243 s, and `adv_e_u6_byte_identity_probe`: 370 to 378 s on the branch and 405 s on `main` (slow lane), both held by `story:the-slow-nextest-profile-kills-a-test-at-1200-s-while-adv-e-u6-byte-identity-probe-is-marked-over-1318-s-and`.
+
+Each is a defect under the budget (the organization's rule "Tests stay fast"): fixed on its own, not waited out and not by a raised timeout. The two named stories carry the times as a section; `external_request_binding` has no story of its own yet and is covered by the cases of this story's "Tests found over the bound after this story was written".

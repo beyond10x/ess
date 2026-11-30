@@ -37,7 +37,7 @@ scope:
   path: crates/generate/ess-synth/tests/refusal_policy_runtime.rs
 - confidence: inferred
   path: docs/design/conditional-binding-failure-policies.md
-revision: 9
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-27T09:01:53Z", actor: "human:operator", revision: 6}
 - {from: "proposed", to: "active", at: "2026-11-27T09:01:53Z", actor: "human:operator", revision: 7}
@@ -266,3 +266,9 @@ Corrections to the text above, from the unit's two adversary passes (`review-res
 ## Status
 
 Merged to `main` 2026-11-27 21:10 CET in [PR 844](https://github.com/beyond10x/ess/pull/844) (`fd6049733d`); not released.
+
+## Delivery
+
+0.99.18 is in release (2026-11-29): prepared as pull request 857 (`release/0.99.18`, preparation commit `660e0a0661`, gate 6/6 on 2026-11-29 04:26 CET); the tag does not exist yet and the release is not published when this was written (2026-11-29 06:30 CET). Its CHANGELOG: `ess generate synthesize --target rust` emits a binding whose `on_failure:` selects a policy per refusal of the invoked command (`drop: [...]`, `retry: {outcomes, attempts, final}`, `escalate: {emits, except}`) and a binding with a bounded `retry: {attempts, final}`, where it refused the workspace naming `bindings.<binding>.on_failure`; a bounded retry counts every attempt of one occurrence against `attempts`, whichever refusal selected it, and ends at once on a `final:` refusal without escalating.
+
+0.99.18 is released (2026-11-29 08:23 CET): public at https://github.com/beyond10x/ess/releases/tag/0.99.18 with four archives and `SHA256SUMS`, authored by the organization bot. Pull request 857 was merged as `ed2a5f51c4` and the tag was pushed on that commit. The line above that says the release is in preparation states what was true before this one.
