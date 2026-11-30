@@ -5857,6 +5857,12 @@ fn arranged_at_on(
         // under, as the send names it, and this row is steered toward it: its creator, reading a
         // row of that entity through the same value, names the row beside ([`drive`]).
         fixed.extend(beside_compared(ir, command, field, others, &fixed));
+        // So is an input naming the row the command acts on, where a predicate over this row
+        // compares a field of it with that input (`change_id != input.change_id`): the send names
+        // the row arranged, so this row is decided on the identity that row was created under.
+        fixed.extend(subject_compared(
+            ir, command, outcome, field, &setup, &fixed,
+        ));
         // The rows beside are held while the row is searched for: one filed under a row beside —
         // a machine added to the site the send names — is created by a run decided on that row as
         // it was arranged, and never arranges a second row under its name.
@@ -6067,6 +6073,45 @@ fn beside_compared(
         .filter_map(|other| {
             let identity = created_identity(ir, &other.row.steps, &other.row.instance)?;
             Some((other.via.field().to_owned(), identity))
+        })
+        .collect()
+}
+
+/// The input fields naming a row the arrangement holds — `outcome`'s subject, or the existing row
+/// a sibling branch acts on, which a refusal is sent naming (`setup.bound`) — with the literal
+/// identity the arrangement created that row under, where a predicate of `command` over the row
+/// `focus` names reads the field as `input.<field>` and `fixed` does not decide it yet. A row
+/// field compared with it was otherwise decided on a candidate input the send then replaced with
+/// the arranged row: a review of another change was taken as one of the change sent. A row whose
+/// identity was minted is left out.
+fn subject_compared(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    focus: &str,
+    setup: &Setup,
+    fixed: &BTreeMap<String, Node>,
+) -> BTreeMap<String, Node> {
+    let subject = outcome
+        .subject
+        .as_ref()
+        .zip(setup.instance.as_ref())
+        .and_then(|(subject, instance)| match &subject.instance {
+            ResolvedInstance::Supplied { field } => Some((&field.name, instance)),
+            ResolvedInstance::Observed { .. } => None,
+        });
+    let over = predicates_over(command, focus);
+    subject
+        .into_iter()
+        .chain(setup.bound.iter())
+        .filter(|(named, _)| {
+            named.as_str() != focus
+                && !fixed.contains_key(named.as_str())
+                && reads_input_field(&over, named)
+        })
+        .filter_map(|(named, instance)| {
+            let identity = created_identity(ir, &setup.steps, instance)?;
+            Some((named.clone(), identity))
         })
         .collect()
 }

@@ -157,6 +157,7 @@ pub(super) const STATE: &[(&str, &str, Handling)] = &[
         Handling::Counter,
     ),
     ("synthesize/row_set.rs", "ATTEMPTS", Handling::Counter),
+    ("synthesize/row_set.rs", "SEARCHES", Handling::Counter),
     ("synthesize/row_set.rs", "SELECTORS", Handling::Counter),
     ("synthesize/row_set.rs", "TRIED", Handling::Counter),
     ("synthesize/run_memo.rs", "ASKED", Handling::Counter),
@@ -532,6 +533,7 @@ work! {
     strict_refused: u64 = related_guard::taken_strict_refused().0;
     strict_searched: u64 = related_guard::taken_strict_refused().1;
     attempts: u64 = row_set::taken_attempts();
+    searches: u64 = row_set::taken_searches();
     selectors: u64 = row_set::taken_selectors();
     tried: u64 = row_set::taken_tried();
     run_asked: u64 = run_memo::taken_asked();
@@ -587,6 +589,7 @@ impl Work {
         "synthesize/related_guard.rs:OWN_WORK",
         "synthesize/related_guard.rs:STRICT_REFUSED",
         "synthesize/row_set.rs:ATTEMPTS",
+        "synthesize/row_set.rs:SEARCHES",
         "synthesize/row_set.rs:SELECTORS",
         "synthesize/row_set.rs:TRIED",
         "synthesize/run_memo.rs:ASKED",
@@ -644,6 +647,7 @@ impl Work {
         related_guard::add_own_work((self.own_arranged, self.own_strict, self.own_deepest));
         related_guard::add_strict_refused((self.strict_refused, self.strict_searched));
         row_set::add_attempts(self.attempts);
+        row_set::add_searches(self.searches);
         row_set::add_selectors(self.selectors);
         row_set::add_tried(self.tried);
         run_memo::add_asked(self.run_asked);

@@ -42,8 +42,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use ess_compiler::ir::{
     EntityHandle, EssIr, ResolvedBody, ResolvedCommand, ResolvedCondition, ResolvedEffect,
     ResolvedInstance, ResolvedOutcome, ResolvedPayloadField, ResolvedPayloadValue,
-    ResolvedPublishedRead, ResolvedRelatedVia, ResolvedRowSelection, ResolvedTypeRef, RowMember,
-    Selected,
+    ResolvedPublishedRead, ResolvedRelatedVia, ResolvedRowSelection, ResolvedRowSetTest,
+    ResolvedTypeRef, RowMember, Selected,
 };
 use ess_compiler::ir::{EventHandle, ResolvedBinding};
 use ess_domain::binding::BindingName;
@@ -2081,11 +2081,76 @@ struct Siblings<'s> {
     arranged: &'s [Arrangement],
 }
 
+/// What the searches of [`arrange_row`] for a row-set branch's rows found — the decoys, the
+/// selected rows and the related rows of each attempt ([`Plan::arrange`]) — each kept under the key
+/// of everything that search reads: the entity, the goal, the distinction, the owner, what its
+/// `accept` reads, and the model, actors and thread context the branch is prepared in
+/// ([`super::prepare_memo::context_key`]).
+///
+/// Every attempt of a branch's search arranges each selector's rows again after what the
+/// selectors before it left, and the attempts differ only in the counts of the earlier selectors.
+/// A decoy, row or related row is searched by creating rows toward its goal, which reads nothing
+/// those earlier rows hold but the names they took (its distinction) and the owner rows the steps
+/// hold; and every branch of the command, and every way of arranging it, searches the same ones
+/// again. A command of seven row-set refusals over two entities asked a creator about 30 times per
+/// attempt over some hundreds of attempts per branch, nearly all of them a decoy no creator places
+/// that an earlier attempt had asked already, and its synthesis ran for more than 15 minutes where
+/// its earlier releases took 24 s.
+///
+/// Kept per model while the model is remembered ([`super::made::kept`]), else for the one search.
+/// Answering from memory does not change what a search decides: the beside searches it cut count
+/// as cut again ([`super::related_guard::cuts`]).
+struct Searched {
+    /// The model, actors and thread context of the branch's preparation.
+    context: super::memo_key::Key,
+    rows: std::rc::Rc<SearchedRows>,
+}
+
+/// The rows [`Searched`] keeps, by context and search.
+type SearchedRows = std::cell::RefCell<
+    BTreeMap<(super::memo_key::Key, super::memo_key::Key), (Option<Arrangement>, usize)>,
+>;
+
+impl Searched {
+    /// The memory of the searches for `ir`'s row sets under the thread's current context.
+    fn new(ir: &EssIr, actors: &BTreeMap<QualifiedName, ActorRef>) -> Self {
+        let context = super::memo_key::of(format_args!(
+            "{}",
+            super::prepare_memo::context_key(ir, actors)
+        ));
+        let rows =
+            super::made::kept(ir, "row-set searches", SearchedRows::default).unwrap_or_default();
+        Self { context, rows }
+    }
+
+    /// The row `search` finds, answered from memory where a search under `key` ran before.
+    fn row(
+        &self,
+        key: super::memo_key::Key,
+        search: impl FnOnce() -> Option<Arrangement>,
+    ) -> Option<Arrangement> {
+        let known = self.rows.borrow().get(&(self.context, key)).cloned();
+        if let Some((row, cuts)) = known {
+            super::related_guard::add_cuts(cuts);
+            return row;
+        }
+        // No borrow is held while searching: a search below may ask the memory too.
+        let before = super::related_guard::cuts();
+        let row = search();
+        let cuts = super::related_guard::cuts().saturating_sub(before);
+        self.rows
+            .borrow_mut()
+            .insert((self.context, key), (row.clone(), cuts));
+        row
+    }
+}
+
 /// The rows one attempt arranges: a decoy per conjunct of `filter`, then `count` rows it selects,
 /// the first of them refuting `foralls[violate]` where `violate` names one, then — where `count`
 /// is not zero — a decoy per conjunct again. Each selected row's value of every field in `copied`
 /// differs from zero, from every decoy's and from every row `siblings` arranged; no decoy is a row
-/// a sibling selector selects.
+/// a sibling selector selects. A decoy or selected row searched before under the same key is
+/// answered from `searched`.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn arrange_rows(
     ir: &EssIr,
@@ -2104,6 +2169,7 @@ fn arrange_rows(
         Option<&Linked>,
         Option<&Arrangement>,
     ),
+    searched: &Searched,
 ) -> Option<Vec<Arrangement>> {
     let owners_held = held_owners(ir, entity, before, under);
     let owner = Owner {
@@ -2111,6 +2177,23 @@ fn arrange_rows(
         held: &owners_held,
         linked,
         subject,
+    };
+    // Everything a search of this selector reads beside its goal, its distinction and what its
+    // `accept` reads.
+    let owner_key = super::memo_key::of(format_args!(
+        "{entity:?}|{}|{under:?}|{owners_held:?}|{:?}|{subject:?}",
+        super::memo_key::Actors(actors),
+        linked.map(|linked| (&linked.conjunct, &linked.fields, &linked.held, &linked.rows)),
+    ));
+    let copied_values = |rows: &[Arrangement]| -> Vec<Vec<Option<Node>>> {
+        rows.iter()
+            .map(|row| {
+                copied
+                    .iter()
+                    .map(|field| held(row, field).cloned())
+                    .collect()
+            })
+            .collect()
     };
     // Whether the steps so far, and `row`'s after them, leave every row-set command they send
     // taking the branch it is required to: a row arranged through such a command is kept only
@@ -2174,10 +2257,16 @@ fn arrange_rows(
                     })
             };
             let distinction = next(ir, entity, taken);
+            let key = super::memo_key::of(format_args!(
+                "decoy|{owner_key}|{miss:?}|{distinction:?}|{missed}|{filter:?}|{:?}|{copied:?}|{:?}",
+                siblings.filters,
+                copied_values(selected),
+            ));
             // A decoy no creating command arranges with the rows before it decided is left out:
             // it would catch a target ignoring that conjunct, and the scenario stands without it.
-            if let Some(row) = arrange_row(ir, entity, &miss, actors, (distinction, owner), &accept)
-            {
+            if let Some(row) = searched.row(key, || {
+                arrange_row(ir, entity, &miss, actors, (distinction, owner), &accept)
+            }) {
                 if follows(arranged, &row) {
                     arranged.push(row);
                 }
@@ -2275,7 +2364,14 @@ fn arrange_rows(
             let goal = goal_for(nth);
             let accept = |row: &Arrangement| truth(row, &goal) == Truth::True && fresh(row, &[]);
             let distinction = next(ir, entity, taken);
-            let row = arrange_row(ir, entity, &goal, actors, (distinction, owner), &accept)?;
+            let key = super::memo_key::of(format_args!(
+                "row|{owner_key}|{goal:?}|{distinction:?}|{copied:?}|{:?}|{:?}",
+                copied_values(&decoys),
+                copied_values(siblings.arranged),
+            ));
+            let row = searched.row(key, || {
+                arrange_row(ir, entity, &goal, actors, (distinction, owner), &accept)
+            })?;
             if !follows(&arranged, &row) {
                 return None;
             }
@@ -2732,6 +2828,7 @@ fn arrange_row(
     (distinction, owner): (Distinction, Owner<'_>),
     accept: &dyn Fn(&Arrangement) -> bool,
 ) -> Option<Arrangement> {
+    SEARCHES.with(|count| count.set(count.get() + 1));
     let optional: BTreeSet<&str> = ir
         .entity(entity)
         .fields
@@ -2982,6 +3079,9 @@ struct Plan<'p> {
     /// What the selectors arranged so far left, one level per selector, for the counts and the
     /// refuted `forall` of the attempt that arranged them ([`Plan::arrange`]).
     levels: std::cell::RefCell<Vec<Level>>,
+    /// What the searches for this branch's rows found, and every search before it under the same
+    /// context ([`Searched`]).
+    searched: Searched,
 }
 
 /// What one attempt of [`Plan::arrange`] arranges: the steps, the rows and the witness gaps.
@@ -3032,6 +3132,7 @@ impl<'p> Plan<'p> {
         outcome: &'p ResolvedOutcome,
         (selections, unders, links): Selections<'p>,
         (closed, supplied): Closing<'_>,
+        searched: Searched,
     ) -> Self {
         let decided = |predicate: &Predicate, linked: Option<&Linked>| {
             linked.map_or_else(
@@ -3102,6 +3203,7 @@ impl<'p> Plan<'p> {
                 .collect(),
             crowded: std::cell::Cell::new(false),
             levels: std::cell::RefCell::new(Vec::new()),
+            searched,
         }
     }
 
@@ -3277,6 +3379,7 @@ impl<'p> Plan<'p> {
             actors,
             &mut *taken,
             (&*steps, under, self.links[at].as_ref(), subject),
+            &self.searched,
         )
         .ok_or(at)?;
         for row in &rows {
@@ -3328,6 +3431,7 @@ impl<'p> Plan<'p> {
             actors,
             taken,
             steps,
+            searched: &self.searched,
         }
     }
 
@@ -4285,6 +4389,7 @@ fn prepare_with(
         outcome,
         (&selections, &unders, &links),
         (&closed, &supplied),
+        Searched::new(ir, actors),
     );
     plan.held_under = attempt.held_under;
     // A head is arranged only where a creating command steers its first key: a field set from the
@@ -4352,7 +4457,13 @@ fn prepare_with(
     // a branch no rows can take, every attempt after the first whose rows were decided. What is
     // left is cut at `ARRANGEMENTS` attempts, the branch refused as having more than synthesis
     // tries.
+    //
+    // Nor is an attempt arranging a row for a selector the branch needs to select none
+    // ([`emptied`]): such a row is a row of a set the branch requires empty, and it fails there
+    // whatever the other selectors arrange. Those are passed over once an attempt has failed on its
+    // rows, so the failure a refused branch names is the one the first such attempt met.
     let unstandable = unstandable(ir, command, outcome);
+    let emptied = emptied(ir, command, outcome, &plan, (&unders, &links));
     let variants = plan.variants();
     let mut first_failure: Option<String> = None;
     let mut tried = 0;
@@ -4372,7 +4483,15 @@ fn prepare_with(
                 .collect();
             // The selector up to which every attempt agreeing with these counts fails as these did.
             let mut agreed = 0;
-            for violate in &variants {
+            // The first selector arranging a row the branch needs none of: every attempt agreeing
+            // with these counts up to it fails.
+            let barred = first_failure
+                .as_ref()
+                .and_then(|_| (0..counts.len()).find(|at| emptied[*at] && counts[*at] > 0));
+            if let Some(at) = barred {
+                agreed = at;
+            }
+            for violate in variants.iter().filter(|_| barred.is_none()) {
                 if violate.is_some_and(|(at, _)| counts[at] == 0) {
                     continue;
                 }
@@ -5620,6 +5739,97 @@ fn unstandable(ir: &EssIr, command: &ResolvedCommand, outcome: &ResolvedOutcome)
         .any(|selection| !created(&selection.entity))
 }
 
+/// Per selector, the link its rows are filed under and the linked row it reads, as
+/// `prepare_with` resolves them.
+type LinksOf<'a> = (&'a [Option<(Predicate, Arrangement)>], &'a [Option<Linked>]);
+
+/// Per selector of `plan`, whether every row it selects is a row of a set `outcome` needs empty,
+/// so no attempt arranging one for it stands. A set is needed empty where [`consistent`] decides
+/// `outcome` on the rows ([`rows_decide`]) and the set is the selector of a refusal answering
+/// before `outcome` that refuses on any selected row (`exists: true`, no input guard), or of
+/// `outcome` itself where it is taken on none (`exists: false`). Another selector's rows are rows
+/// of that set where its filter holds every conjunct of the set's filter — written over the same
+/// input, without a related-row test or a published operand, and over the same linked row or
+/// subject — since the arrangement takes only rows its whole filter holds of, and nothing arranged
+/// after them moves or deletes them: every later row is created afresh. A row of the set left
+/// undecided fails as well, as an unknown set.
+fn emptied(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    plan: &Plan<'_>,
+    (unders, links): LinksOf<'_>,
+) -> Vec<bool> {
+    let count = plan.selections.len();
+    let decided = !matches!(
+        outcome.condition,
+        ResolvedCondition::ExistingInstance
+            | ResolvedCondition::UnknownInstance
+            | ResolvedCondition::WrongState
+            | ResolvedCondition::InputAbsent
+    ) && (outcome.error.is_none()
+        || !matches!(outcome.condition, ResolvedCondition::When { .. }))
+        && rows_decide(ir.format(), command, outcome);
+    if !decided {
+        return vec![false; count];
+    }
+    let before = precedence::answers_before(ir.format(), command, outcome);
+    let refuses_any = |branch: &ResolvedOutcome, selection: &ResolvedRowSelection, exists: bool| {
+        matches!(
+            &branch.condition,
+            ResolvedCondition::RelatedSet {
+                selection: guarded,
+                test: ResolvedRowSetTest::Exists(test),
+                input: None,
+            } if guarded == selection && *test == exists
+        )
+    };
+    let conjuncts = |predicate: &Predicate| -> Vec<Predicate> {
+        match predicate {
+            Predicate::All(children) => children.clone(),
+            // A filter that was its link alone holds of every row filed under that link.
+            Predicate::Always => Vec::new(),
+            other => vec![other.clone()],
+        }
+    };
+    let link = |at: usize| {
+        (
+            unders[at].as_ref().map(|(link, row)| (link, &row.instance)),
+            links[at]
+                .as_ref()
+                .map(|linked| (&linked.conjunct, &linked.fields)),
+        )
+    };
+    // The selectors whose set `outcome` needs empty, by their filters' conjuncts.
+    let sets: Vec<(usize, Vec<Predicate>)> = (0..count)
+        .filter(|at| {
+            let selection = plan.selections[*at];
+            selection.reads.is_empty()
+                && related_rows::tests(&plan.filters[*at]).is_ok_and(|tests| tests.is_empty())
+                && (refuses_any(outcome, selection, false)
+                    || before.iter().any(|branch| {
+                        branch.error.is_some() && refuses_any(branch, selection, true)
+                    }))
+        })
+        .map(|at| (at, conjuncts(&plan.filters[at])))
+        .collect();
+    (0..count)
+        .map(|at| {
+            let selection = plan.selections[at];
+            let own = related_rows::stripped(&plan.filters[at]);
+            let held = conjuncts(&own);
+            selection.reads.is_empty()
+                // A row whose identity the filter pins is one record with a decoy sharing it.
+                && !(subject_fact::identity_selectors(ir) && pins_identity(ir, &selection.entity, &own))
+                && sets.iter().any(|(set, needed)| {
+                    plan.selections[*set].entity == selection.entity
+                        && link(*set) == link(at)
+                        && needed.iter().all(|conjunct| held.contains(conjunct))
+                })
+        })
+        .collect()
+}
+
 thread_local! {
     /// How many arrangements [`prepare`] has tried on this thread (beyond10x/ess#624).
     static TRIED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -5641,6 +5851,29 @@ pub(super) fn taken_tried() -> u64 {
 /// Adds `more` to the count of [`TRIED`] on this thread.
 pub(super) fn add_tried(more: u64) {
     TRIED.with(|it| it.set(it.get() + more));
+}
+
+thread_local! {
+    /// How many rows [`arrange_row`] has searched for on this thread by creating rows toward a goal,
+    /// rather than taken from what a search under the same key found ([`Searched`]).
+    static SEARCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// What `run` returns, and how many rows [`arrange_row`] searched for on this thread while it ran.
+pub(super) fn searches_counting<R>(run: impl FnOnce() -> R) -> (R, u64) {
+    let before = SEARCHES.with(std::cell::Cell::get);
+    let out = run();
+    (out, SEARCHES.with(std::cell::Cell::get) - before)
+}
+
+/// The count of [`SEARCHES`] on this thread.
+pub(super) fn taken_searches() -> u64 {
+    SEARCHES.with(std::cell::Cell::get)
+}
+
+/// Adds `more` to the count of [`SEARCHES`] on this thread.
+pub(super) fn add_searches(more: u64) {
+    SEARCHES.with(|it| it.set(it.get() + more));
 }
 
 thread_local! {
