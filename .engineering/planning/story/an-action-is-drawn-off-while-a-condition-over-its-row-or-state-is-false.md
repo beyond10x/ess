@@ -11,7 +11,7 @@ tags:
 - issues-2026-11-28
 relations:
 - serves: vision:O2
-revision: 1
+revision: 4
 ---
 ## Need
 
@@ -67,3 +67,28 @@ Accept, redesigned: the statement is taken, the spelling is ESS's.
 ## Source
 
 A downstream that described an existing operator UI in `ess-ui/1`, requirement report of 2026-11-28, group 2 (a row state in which the action is off).
+
+## Requested again, with a reason (2026-11-30)
+
+A downstream porting an operator console to `ess-ui/1`, which it renders with its own hand-built renderer (request of 2026-11-30, 19 items), asks in item 13, the first in its order, for an action disabled with a reason: the action stays in its place and off, and the reader sees why. The requester's acceptance: `ess ui check` accepts a document that uses it, and the reference page shows it.
+
+Fact, 0.99.22, a neutral row action `{name: approve, does: desk.Approve, bind: {id: row.id}, enabled: row.state == pending}`: `error document_loads pages/items/sections/list/row_actions/approve: unknown field `enabled`, expected one of `name`, `does`, `bind`, `opens`, `navigate`, `export`, `upload`, `copy`, `sets`, `label`, `as`, `icon`, `tone`, `choice`, `loads`, `checked`, `confirm`, `optimistic`, `bulk`, `visible`, `endpoint``, exit 1.
+
+The reason is meaning a renderer cannot derive: which text explains the state is a fact of the row (a field the server fills, such as why a request is blocked) or of the document. So AO-D2 is read again, and its recommendation moves from A to B:
+
+- **AO-D2, a reason shown (revised 2026-11-30).** A: no reason text in this story. Cost: item 13 is half met. B: `enabled` takes an expression or `{when: <expr>, reason: <expr>}`, the record shape `{value, when}` already has in a read parameter and a `bind` entry; `reason` is literal text or an expression over the roots `enabled` reads (`row.<field>` from the data), shown with the drawn-off action in both renderers (where and how is the renderer's) and read by an `ess-ui-test/1` `expect` (recommended). C: `disabled_reason: <expr>` beside `enabled`. Cost: two keys for one state, and a reason without `enabled` means nothing.
+- AO-D1 A and the off drawing stand. Recommended: A for AO-D1, B for AO-D2. Not architecture and not a security boundary; taken on default if unanswered.
+
+Acceptance added by this request, under AO-D2 B:
+
+1. `ess ui check` accepts a row action with `enabled: {when: row.state == pending, reason: row.blocked_reason}`, and with `--model` refuses a `reason` path the view lacks at the action's node path.
+2. On a row in state `approved` whose `blocked_reason` is `Already approved`, both renderers draw the action off and show that text with it; an `expect` step reads the text in the terminal and in the Playwright spec.
+3. The reference shows `enabled` with both forms.
+
+## Schedule
+
+After 0.99.25 (operator, 2026-11-30); rank from the adopter's order 13, 6, 1, 16, 19: rank 1 (item 13).
+
+## Owed lines
+
+2026-11-30: the id is owed to the requester (item 13). Not sent from the store.

@@ -13,7 +13,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:a-ui-expression-joins-texts
 - informed_by: story:ui-binding-contract
-revision: 2
+revision: 5
 ---
 ## Need
 
@@ -93,3 +93,19 @@ A confirmation text and its condition, from the same list, are released and stay
 - **NW-D5, an undo beside a notice.** A: an entry of `notice` may name one action, drawn in the notice and run by the reader, which `ess ui check --model` holds to the model like every action (`does` and `bind`; recommended: the reversing command is a command of the model, so "undo" is no new concept, only a place for an action). B: a key `undo: <command>` on the action. Cost: a word that means nothing to the model and one action shape for one case. C: change nothing: the reversing command stays a row action.
 
 Acceptance added by this report: under NW-D4 A, a notice whose `when` is false for row `r2` reads today's notice there and the written text on row `r1`; under NW-D5 A, the action named in the notice of outcome `approved` is drawn in the notice and its command is sent with the row's fields, in both renderers.
+
+## Requested again: a notice per row case (2026-11-30)
+
+A downstream porting an operator console to `ess-ui/1`, which it renders with its own hand-built renderer (request of 2026-11-30, 19 items), asks in item 7 for a notice line per row case: the text shown after the command ran differs with the row's case. The requester's acceptance: `ess ui check` accepts a document that uses it, and the reference page shows it.
+
+Fact, 0.99.22, a neutral row action `{name: approve, does: desk.Approve, bind: {id: row.id}, notice: {approved: Approved}}`: `error document_loads pages/items/sections/list/row_actions/approve: unknown field `notice`, expected one of `name`, `does`, `bind`, …, `visible`, `endpoint``.
+
+NW-D1 A with NW-D4 A covers it unchanged: an entry of `notice` may be `{text, when}`, `when` over the row. A line drawn in the row by its case, with no command, is written today with an `item` text node and `visible: row.<field> == <case>` (`specification:ess-ui-a-second-read-an-address-parameter-rows-grouped-by-a-field-a-line-per-row-case-and-a-pill-use-existing-constructs`). Acceptance added by this request: `ess ui check` accepts a `notice` entry `{text, when}`, and the reference shows it.
+
+## Schedule
+
+After 0.99.25 (operator, 2026-11-30); rank from the adopter's order 13, 6, 1, 16, 19: rank 10 (item 7).
+
+## Owed lines
+
+2026-11-30: the id is owed to the requester (item 7). Not sent from the store.

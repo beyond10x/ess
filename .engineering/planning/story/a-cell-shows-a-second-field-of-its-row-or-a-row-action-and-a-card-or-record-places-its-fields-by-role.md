@@ -12,7 +12,7 @@ tags:
 relations:
 - serves: vision:O2
 - informed_by: story:a-column-or-record-field-opens-a-page-of-the-document-and-a-test-acts-on-that-cell
-revision: 1
+revision: 4
 ---
 ## Need
 
@@ -74,3 +74,27 @@ Accept, redesigned: the requester's statements are taken, the spelling is ESS's.
 ## Source
 
 A downstream that described an existing operator UI in `ess-ui/1`, requirement report of 2026-11-28: group 1 (a second field in a cell, a record placed by role) and group 2 (a row action as an icon in a cell).
+
+## Requested again: a meta role and a second line (2026-11-30)
+
+A downstream porting an operator console to `ess-ui/1`, which it renders with its own hand-built renderer (request of 2026-11-30, 19 items), asks for item 4, fields placed by role (title, subtitle, meta), and item 14, a second line under a cell. The requester's acceptance: `ess ui check` accepts a document that uses it, and the reference page shows it.
+
+Facts, 0.99.22, a neutral `style: cards` collection:
+
+- `columns: [{field: title, role: title}, {field: owner, role: subtitle}, {field: state, role: meta}]`: `error document_loads pages/items/sections/list/columns/title: unknown field `role`, expected one of `field`, `name`, `label`, `as`, `unit`, `scale`, `choice`, `sortable`, `visible`, `binds`, `label_from`, `labels`, `tone`, `tone_by`, `suggests`, `note`, `help``.
+- `columns: [{field: owner, also: [email]}, state]`: `unknown field `also``, the same expected list.
+
+Item 14 is CE-D1 A as it stands. Item 4 names a third role, so CE-D3 is read again:
+
+- **CE-D3, a field's role in a card or a record (revised 2026-11-30).** A: `Field.role: title | subtitle | meta`; at most one `title` and one `subtitle` per card or record, refused twice by `ess ui check`; any number of `meta` fields, drawn as small facts after the title and the subtitle in declaration order; fields without a role follow as today (recommended: the three roles the requester names, each with a placing rule). B: `title | subtitle` only. Cost: the small facts are drawn as ordinary labelled fields.
+- Recommended: A, A, A. Not architecture and not a security boundary; taken on default if unanswered.
+
+Acceptance added by this request: `ess ui check` accepts the two columns above under CE-D1 A and CE-D3 A; a card whose fields take the three roles draws title, subtitle, then the `meta` fields, in both renderers; the reference shows `role` and `also`.
+
+## Schedule
+
+After 0.99.25 (operator, 2026-11-30); rank from the adopter's order 13, 6, 1, 16, 19: rank 8 (item 4; item 14 is rank 16).
+
+## Owed lines
+
+2026-11-30: the id is owed to the requester (items 4 and 14). Not sent from the store.
