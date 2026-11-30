@@ -34,6 +34,14 @@ const BOUND: u64 = 260;
 /// anew.
 const RELATED_BOUND: u64 = 450;
 
+/// A chain of rows, each naming the one before it and a unit defined on a pool.
+const CHAIN: &str = include_str!("fixtures/a-chain-of-rows-on-units.yaml");
+
+/// The related rows and inputs the synthesis of [`CHAIN`] may check for the branch they select:
+/// 10,132 when a row no input selects the branch on is passed over, 13,192 when every candidate
+/// input is decided on it.
+const PASSED_OVER_BOUND: u64 = 11_500;
+
 fn ir(text: &str) -> EssIr {
     let raw = RawSpecFile::parse(text).unwrap_or_else(|error| panic!("{error}\n{text}"));
     let spec = Specification::assemble([(Source::new("board.yaml"), raw)])
@@ -238,6 +246,25 @@ fn a_related_row_many_refusals_read_is_decided_within_a_bound() {
         tried <= RELATED_BOUND,
         "related rows and inputs were checked {tried} times for the branch they select, more than \
          {RELATED_BOUND}\nscenarios: {:#?}\nrefusals: {:#?}",
+        ids(&synthesis),
+        refusals(&synthesis)
+    );
+}
+
+/// A unit is refused on a retired pool whatever it is sent, and only there: on a retired pool no
+/// input selects the creation, and on an active one none selects that refusal. Such a row is passed
+/// over before its inputs are searched, so none of them is decided on it; tried input by input, one
+/// command of a downstream specification decided every candidate on 4,996 such rows. The suite is
+/// the one the byte table pins.
+#[test]
+fn a_related_row_no_input_selects_the_branch_on_is_passed_over() {
+    let ir = ir(CHAIN);
+    let (synthesis, tried) = related_selections_tried(|| synthesize(&ir));
+    eprintln!("related rows and inputs checked: {tried}");
+    assert!(
+        tried <= PASSED_OVER_BOUND,
+        "related rows and inputs were checked {tried} times for the branch they select, more than \
+         {PASSED_OVER_BOUND}\nscenarios: {:#?}\nrefusals: {:#?}",
         ids(&synthesis),
         refusals(&synthesis)
     );

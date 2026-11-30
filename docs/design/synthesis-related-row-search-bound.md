@@ -1,8 +1,8 @@
 # Bounding the related-row witness search in synthesis
 
-Status: proposed, 2026-11-30. A decision is open, and nothing is implemented. The measurements
-come from release builds of 0.99.25's integration branch with counters added; those builds were
-not committed.
+Status: decided, 2026-11-30. D is the chosen option and is implemented in `with_row_where`
+(`refused_whatever_input`, see [Decision](#decision)). A, B and C are not. The measurements below come from release builds
+of 0.99.25's integration branch with counters added; those builds were not committed.
 
 ## The problem
 
@@ -215,6 +215,30 @@ A is rejected by measurement. C bounds neither the unit's time nor the memory it
 take. B is the next decision if the unit is still over budget once D is in: it is the only
 option that bounds the multiplication itself, and it does so by changing output, by a named
 count.
+
+## Decision
+
+D, implemented as follows.
+
+- **What decides a row.** `refused_whatever_input` reads only the `when_related:` predicates that
+  read no input, as the guard `selects` reads them: the row alone decides such a predicate, so it
+  reads the same beside every input. A row is passed over where the branch's own predicate is
+  false there, or where another branch `selects` reads holds there under no input guard and the
+  branch is no refusal `answering_refusal` could take before it. A predicate reading the input is
+  never decided without one: there `defined(input.<field>)` reads as false, not unknown, and the
+  probe's `leaves_to` reading skipped a row an input takes (`related-guard-absent-input.yaml` lost
+  a scenario).
+- **A failed input search.** A row search keeps a failed input search only as its cause where no
+  row is found. Where nothing is found and the input search of a row passed over fails, the
+  related-row search runs again trying every row, so the cause is the one it always was. The
+  search of a provided row stops at its first failure and passes no row over.
+- **Measured.** On the unit (one command, `--jobs 2`, 6 GiB cap), 4,996 rows are passed over in
+  its three readings and no search runs again. Time goes from 70–82 s to 70–75 s, and the peak
+  from 2.10–2.15 GB to 2.03 GB: the work left is in the rows whose refusal depends on the input.
+  The suite and refusals are byte for byte the same. On `a-chain-of-rows-on-units.yaml`, the
+  related rows and inputs decided go from 13,192 to 10,132, the bound
+  `stored_rows_decided_once_work.rs` holds.
+- **Next.** B stays the next decision for the unit.
 
 ## Not in this design
 

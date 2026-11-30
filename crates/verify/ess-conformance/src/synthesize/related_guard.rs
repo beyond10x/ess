@@ -2580,37 +2580,7 @@ fn selects<'c>(
     };
     let facts = flatten(ir, command, input).map_err(RefusalCause::WitnessRejected)?;
     let mut selected = Vec::new();
-    for branch in command.outcomes.iter().filter(|branch| {
-        !state_default(branch)
-            && !matches!(
-                branch.condition,
-                ResolvedCondition::External { .. }
-                    | ResolvedCondition::ExternalWhen { .. }
-                    | ResolvedCondition::ExternalSubject { .. }
-                    | ResolvedCondition::ExistingInstance
-                    // Selected from the addressed row's held state, before this row is read.
-                    | ResolvedCondition::WrongState
-                    // Selected from the addressed row's existence (ess/27), before this row's
-                    // predicates are read.
-                    | ResolvedCondition::UnknownInstance
-                    // Under the one rule (ess/27) selected by the addressed row's held state, or
-                    // by a request with no input document, before this row is read; the
-                    // arrangement leaves them unselected.
-                    | ResolvedCondition::SubjectState { .. }
-                    | ResolvedCondition::StateChange { .. }
-                    | ResolvedCondition::SubjectField { .. }
-                    | ResolvedCondition::SubjectPredicate { .. }
-                    | ResolvedCondition::InputAbsent
-            )
-            // A row-set refusal is decided by the rows the scenario's steps leave, not by this
-            // row. The run arranges rows of its own, which its selector selects none of, so a
-            // refusal its test refutes over no rows (`exists: true`, a name already taken) is
-            // passed over here; one that holds over no rows (`exists: false`) still answers.
-            // Counted as selected, a uniqueness refusal answered every input, so a creator beside
-            // it was never driven (weft's catalog, 2026-11-26). The row-set walk of every finished
-            // scenario checks the rows its steps leave (`row_set::contradictions`).
-            && !refuted_over_no_rows(branch)
-    }) {
+    for branch in command.outcomes.iter().filter(|branch| read_on_row(branch)) {
         if let ResolvedCondition::Related { test, .. } = &branch.condition {
             match test {
                 ResolvedRelatedTest::Absent => continue,
@@ -2650,6 +2620,90 @@ fn selects<'c>(
         [only] => Some(*only),
         _ => None,
     })
+}
+
+/// Whether [`selects`] reads `branch` on a present related row: not a fallback, nor a branch
+/// another family selects before the row is read.
+fn read_on_row(branch: &ResolvedOutcome) -> bool {
+    !state_default(branch)
+        && !matches!(
+            branch.condition,
+            ResolvedCondition::External { .. }
+                | ResolvedCondition::ExternalWhen { .. }
+                | ResolvedCondition::ExternalSubject { .. }
+                | ResolvedCondition::ExistingInstance
+                // Selected from the addressed row's held state, before this row is read.
+                | ResolvedCondition::WrongState
+                // Selected from the addressed row's existence (ess/27), before this row's
+                // predicates are read.
+                | ResolvedCondition::UnknownInstance
+                // Under the one rule (ess/27) selected by the addressed row's held state, or
+                // by a request with no input document, before this row is read; the
+                // arrangement leaves them unselected.
+                | ResolvedCondition::SubjectState { .. }
+                | ResolvedCondition::StateChange { .. }
+                | ResolvedCondition::SubjectField { .. }
+                | ResolvedCondition::SubjectPredicate { .. }
+                | ResolvedCondition::InputAbsent
+        )
+        // A row-set refusal is decided by the rows the scenario's steps leave, not by this
+        // row. The run arranges rows of its own, which its selector selects none of, so a
+        // refusal its test refutes over no rows (`exists: true`, a name already taken) is
+        // passed over here; one that holds over no rows (`exists: false`) still answers.
+        // Counted as selected, a uniqueness refusal answered every input, so a creator beside
+        // it was never driven (a downstream catalog, 2026-11-26). The row-set walk of every
+        // finished scenario checks the rows its steps leave (`row_set::contradictions`).
+        && !refuted_over_no_rows(branch)
+}
+
+/// Whether no input selects `outcome` on the present row `row` ([`chooses`]), whatever it holds
+/// (`docs/design/synthesis-related-row-search-bound.md`, option D): `outcome`'s own predicate over
+/// the row is false there, or another branch [`selects`] reads holds there under no input guard
+/// while `outcome` is no refusal [`answering_refusal`] could take before it.
+///
+/// Only a predicate that reads no input is read, as the guard [`selects`] reads it: the row alone
+/// decides it, so it reads the same beside every input. One reading the input is never decided
+/// here, even where the row seems to settle it: without an input `defined(input.<field>)` reads
+/// as false, not unknown. An external branch, which [`leaves_external`] decides, is never refused
+/// here.
+fn refused_whatever_input(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    entity: &EntityHandle,
+    row: &Arrangement,
+) -> bool {
+    if is_external(outcome) {
+        return false;
+    }
+    let held = |branch: &ResolvedOutcome| match &branch.condition {
+        ResolvedCondition::Related {
+            test: ResolvedRelatedTest::Holds { predicate },
+            ..
+        } if !subject_fact::reads_input(ir, entity, predicate) => {
+            Some(subject_fact::guard_truth_with(
+                ir,
+                entity,
+                &row.settled,
+                &row.unwritten,
+                Some(&row.state),
+                predicate,
+                None,
+            ))
+        }
+        _ => None,
+    };
+    if held(outcome) == Some(Truth::False) {
+        return true;
+    }
+    let answers_first = super::is_input_guarded_refusal(outcome) || is_related_refusal(outcome);
+    !answers_first
+        && command.outcomes.iter().any(|branch| {
+            branch.name != outcome.name
+                && read_on_row(branch)
+                && input_guard(branch).is_none()
+                && held(branch) == Some(Truth::True)
+        })
 }
 
 /// Of the branches `selected` for one request, in declaration order, the refusal that answers it
@@ -7522,10 +7576,16 @@ fn with_row_where(
         }
         Ok(inputs)
     };
+    // The rows passed over unsearched because no input selects `outcome` on them, while
+    // `passing` holds; see `found` below.
+    let passing = std::cell::Cell::new(true);
+    let passed_over: RefCell<Vec<Arrangement>> = RefCell::new(Vec::new());
     // On a row `admits` takes, the first input tried that selects `outcome` there — and, `strict`,
-    // witnesses every quantifier over a stored collection element by element.
+    // witnesses every quantifier over a stored collection element by element. `pass` lets a row
+    // on which no input selects `outcome` be passed over before its inputs are searched.
     let selecting_on = |node: &Arrangement,
-                        strict: bool|
+                        strict: bool,
+                        pass: bool|
      -> Result<Option<BTreeMap<String, Node>>, RefusalCause> {
         if !admits(node) {
             return Ok(None);
@@ -7542,6 +7602,14 @@ fn with_row_where(
             .collect();
         let literal = literal_instances(ir, node, &beside_steps);
         let node = literal.as_ref().unwrap_or(node);
+        // Every input tried would be refused here (design option D): the row is never the one
+        // found, and only its input search could have answered, with a failure.
+        if pass && passing.get() && refused_whatever_input(ir, command, outcome, entity, node) {
+            if chosen.is_none() {
+                passed_over.borrow_mut().push(node.clone());
+            }
+            return Ok(None);
+        }
         let picks = row_picks(ir, command, entity, node);
         // The input as it is sent: every field naming a row whose identity a guard reads holds
         // that row's identity — this row's, and each row's beside it (beyond10x/ess#693).
@@ -7650,9 +7718,10 @@ fn with_row_where(
         .collect();
     let passed: RefCell<Option<rewritten::Rewrite>> = RefCell::new(None);
     let selecting = |node: &Arrangement,
-                     strict: bool|
+                     strict: bool,
+                     pass: bool|
      -> Result<Option<BTreeMap<String, Node>>, RefusalCause> {
-        let found = selecting_on(node, strict)?;
+        let found = selecting_on(node, strict, pass)?;
         if found.is_some() {
             if let Some(rewrite) = rewritten::rewriting(ir, entity, &read, node, &before) {
                 passed.borrow_mut().get_or_insert(rewrite);
@@ -7698,11 +7767,13 @@ fn with_row_where(
         )
     };
     // A row the deployment provides and no outcome creates is resolved as an entity fixture in
-    // each of its states (ess/33); one an outcome creates is arranged by it, as before.
+    // each of its states (ess/33); one an outcome creates is arranged by it, as before. That search
+    // stops at the first row whose input search fails, so it passes no row over unsearched: one
+    // row per state.
     let search = |hints: &[Predicate], strict: bool, under: subject_fact::Under<'_>| {
         if under.is_none() && super::provided::serves(ir, entity) {
             return super::provided::search(ir, entity, Distinction::further(first), |node| {
-                selecting(node, strict)
+                selecting(node, strict, false)
             });
         }
         subject_fact::search_under(
@@ -7713,7 +7784,7 @@ fn with_row_where(
             (Distinction::further(first), label.as_str()),
             arranging,
             under,
-            |node| selecting(node, strict),
+            |node| selecting(node, strict, true),
         )
     };
     // Where a quantifier over a stored collection of the row compares its elements with the input,
@@ -7754,10 +7825,24 @@ fn with_row_where(
     // Where no pin speaks for one, a row of an owned entity is searched for under the row a search
     // is advancing that owns it ([`subject_fact::holding`], beyond10x/ess#553): the review a seal
     // stores, filed under the incident it seals, whose own commands read that incident.
-    let found = match run(None) {
+    let attempt = || match run(None) {
         Ok(found) => Ok(found),
         Err(cause) => retry_under(ir, entity, (pins, known), cause, run),
     };
+    // A row passed over unsearched is never the one found, and a search of rows keeps a failed
+    // input search only as its cause where it finds no row: a row found is the row found trying
+    // every row. Where none is found and the input search of a row passed over fails, the cause
+    // could be that row's, so the search runs again trying every row.
+    let mut found = attempt();
+    if found.is_err()
+        && passed_over
+            .take()
+            .iter()
+            .any(|row| searched_inputs(row, &[]).is_err())
+    {
+        passing.set(false);
+        found = attempt();
+    }
     let (row, input) = found.map_err(|cause| match passed.take() {
         Some(rewrite) => rewritten::refused(command, outcome, entity, &rewrite, &cause),
         None => cause,

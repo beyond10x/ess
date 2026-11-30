@@ -5,6 +5,7 @@
 ### Fixed
 
 - `ess verify conform synthesize` writes the scenarios of a command whose row-set guard sits beside a related row the input names and compares with the input (`when_related: {via: input.guild_id, predicate: {not: {exists: {in: kinds, as: k, that: k.name == input.name}}}}`), choosing the input on the values the arranged row holds, and decides a row-set selector testing `defined(subject.<field>)` on an `Optional` field no step wrote as absent; before, every branch of such a command was refused.
+- `ess verify conform synthesize` passes over a related row on which no input can select the branch it arranges for, because a `when_related:` predicate reading no input decides it there, before it searches and decides inputs on that row, and writes the same suite. One command of a downstream specification passes over 4,996 such rows, and its peak memory falls from 2.15 GB to 2.03 GB.
 
 ## [0.99.25] — 2026-11-30
 
