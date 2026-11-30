@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The `ESS-AUTHOR-042` help and the authoring guide say that a view's `satisfies: defined(<field>)` needs a present mint: `{generated: true}` alone into an `Optional` field lets the implementation leave it absent, on an update as on a creation, and the interpreted target does, so the claim fails there; `{generated: true, present: true}` stamps it. Both recommended `defined(<field>)` for every minted view-row field.
+
 ## [0.99.25] — 2026-11-30
 
 ### Added
