@@ -12,7 +12,7 @@ tags:
 relations:
 - serves: vision:O2
 - informed_by: story:an-entry-of-a-navigation-section-is-a-page-or-an-outside-address-in-one-ordered-list-so-a-menu-needs-no-stub
-revision: 4
+revision: 5
 ---
 ## Need
 
@@ -102,3 +102,19 @@ After 0.99.25 (operator, 2026-11-30); rank from the adopter's order 13, 6, 1, 16
 ## Owed lines
 
 2026-11-30: the id is owed to the requester (items 1, 2 and 17). Not sent from the store.
+
+## The owed list is received (2026-11-30)
+
+The owed list of names is received (host-operator, 2026-11-30, from the requester). Nine names are to be added to `icon.icons`, each with its generic meaning:
+
+- `lifebuoy`: help with a failing item;
+- `inbox`: items waiting;
+- `help`: open questions;
+- `flag`: decisions;
+- `list`: a catalogue;
+- `users`: people or agents;
+- `layers`: a shared queue;
+- `key`: accounts and logins;
+- `cpu`: compute or models.
+
+Already in the list, nothing to add: `archive`, `arrow_right`, `arrow_up`, `check`, `close`, `delete`, `pause`, `play`, `refresh`, `search`. With the nine the list has 38 names (29 on 0.99.22). The pick of the option is NC-D5 in `## Decisions`; the nine names are the extension list that option A (recommended: closed list, each name with a glyph and a meaning, how a name is drawn stays the renderer's) takes. Each name gets its own glyph in both renderers and its meaning in the schema's list, so `icon_names` keeps warning on a name outside it.

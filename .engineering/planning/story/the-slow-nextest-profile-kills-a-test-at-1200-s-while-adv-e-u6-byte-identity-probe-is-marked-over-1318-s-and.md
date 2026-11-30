@@ -12,7 +12,7 @@ tags:
 relations:
 - serves: vision:O2
 - derived_from: story:the-test-step-meets-the-test-budget
-revision: 2
+revision: 3
 ---
 ## Outcome
 
@@ -78,3 +78,7 @@ list `cargo xtask slow-list` still names.
 - `crates/generate/ess-synth/tests/adversary_e_u2_bytes.rs`
 - `crates/generate/ess-synth/tests/adversary_selection_plan_w3_u2_pass1.rs` (the shared model set)
 - `.config/nextest.toml` (unchanged; named so a change is visible)
+
+## Measured again, 2026-11-30
+
+Measured again (2026-11-30, build node, slow lane): `adv_e_u2_byte_identity_probe` 243 s and `adv_e_u6_byte_identity_probe` 370 to 378 s on a branch and 405 s on `main`, so not caused by that branch. Both are far over the 60 s bound and both loop over every model in one test, as this story says; the split per model is still the fix. The umbrella story records the day's other tests over the bound (`story:the-test-step-meets-the-test-budget`).

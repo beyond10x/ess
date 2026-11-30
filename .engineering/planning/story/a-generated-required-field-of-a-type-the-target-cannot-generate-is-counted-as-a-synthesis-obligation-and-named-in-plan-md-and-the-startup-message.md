@@ -12,7 +12,7 @@ tags:
 - issues-2026-11-29
 relations:
 - serves: vision:O2
-revision: 1
+revision: 2
 ---
 ## Finding
 
@@ -53,3 +53,11 @@ The id is owed to the adopter (through host-operator) with the release that carr
 ## Source
 
 An adopter's report, 2026-11-29 (on 0.99.12 and 0.99.22), relayed by host-operator.
+
+## Caller attributes and external-branch answers needed at start (2026-11-30)
+
+The base fix is built (2026-11-30, commit `e65a012026` on `fix/generated-startup-obligation`): `plan.rs` plans a new obligation kind, `assigned value`, named `<command>/<outcome>/sets.<field>`; on the neutral model the report moves from 0 to 1 obligation and the startup message names it. Gate 9 of 11 on the build node at that point (the two others needed harness environment the node did not carry).
+
+Found the same day: the server needs more at start than a generated value, and the same counting must cover it. A caller attribute the server needs at start, and an answer an external branch needs at start, are unmet at start in the same way: the summary counts 0 obligations, `PLAN.md` names no place, and the startup line names no command. The work resumed on the same branch to extend the counting to both, so one rule holds: whatever the generated server cannot supply at start is an obligation of the plan, named with its place in `PLAN.md` and in the startup message, and the summary count equals the startup list.
+
+Acceptance added: on a neutral model with a caller attribute read at start, and on one with an external-branch answer needed at start, the summary counts each, `PLAN.md` names the place, and the server's startup message names the same places; a model that supplies them starts with 0 obligations.
