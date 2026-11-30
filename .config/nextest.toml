@@ -275,11 +275,6 @@ slow-timeout = { period = "151s", terminate-after = 1 }
 filter = "binary_id(ess-conformance::adversary_mutate_pass2) & test(=a_mutant_whose_only_excluded_scenario_is_unchanged_from_the_baseline_survives)"
 slow-timeout = { period = "79s", terminate-after = 1 }
 
-# 78.567 s on CI, run 45970627096 (over 60 s in 7 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::adversary_one_row_pass2) & test(=adv2_one_row_no_repository_model_loses_a_one_row_snapshot)"
-slow-timeout = { period = "95s", terminate-after = 1 }
-
 # 223.028 s on CI, run 45967957305 (over 60 s in 14 of 14 runs)
 [[profile.ci.overrides]]
 filter = "binary_id(ess-conformance::adversary_u22_pass2) & test(=every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario)"
@@ -349,11 +344,6 @@ slow-timeout = { period = "75s", terminate-after = 1 }
 [[profile.ci.overrides]]
 filter = "binary_id(ess-conformance::nested_response_observations) & test(=actual_foreign_readers_refuse_malformed_authority_before_any_target_callback)"
 slow-timeout = { period = "236s", terminate-after = 1 }
-
-# 80.588 s on CI, run 45879426222 (over 60 s in 7 of 14 runs)
-[[profile.ci.overrides]]
-filter = "binary_id(ess-conformance::one_row_instance_bound) & test(=one_row_no_repository_scenario_reads_an_instance_no_earlier_step_binds)"
-slow-timeout = { period = "97s", terminate-after = 1 }
 
 # 67.448 s on CI, run 45898236720 (over 60 s in 3 of 14 runs)
 [[profile.ci.overrides]]

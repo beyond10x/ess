@@ -11,11 +11,15 @@
 //!   whole.
 //! * Moving a variant changes no scenario id.
 //! * The same walk, before any run, over every synthesized scenario of every model the repository
-//!   holds.
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+//!   holds: in the default lane over the models that hold a one-row check, in the slow lane over
+//!   every model, read from the synthesized corpus.
 
-use ess_compiler::{ir::EssIr, resolve::compile, source::SourceMap};
+mod support_corpus;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use ess_compiler::ir::{EssIr, ResolvedCondition, ResolvedEffect, ResolvedInstance};
+use ess_compiler::{resolve::compile, source::SourceMap};
 use ess_conformance::interpret::Interpreted;
 use ess_conformance::report::Status;
 use ess_conformance::scenario::ConformanceSuite;
@@ -306,113 +310,89 @@ fn one_row_roster_variant_order_changes_no_scenario_id() {
     assert_eq!(ids(&roster("Human, Agent, ControlPlane, Daemon")), last);
 }
 
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        if path.is_dir() {
-            if !["target", "node_modules", ".git", ".engineering"].contains(&name.as_str()) {
-                walk(&path, out);
-            }
-        } else if path
-            .extension()
-            .is_some_and(|ext| ext == "yaml" || ext == "yml")
-        {
-            out.push(path);
-        }
-    }
+/// The fixture with a one-row check that the default-lane walk must find.
+const FIXTURE: &str =
+    "crates/specify/ess-compiler/tests/fixtures/create-or-update-stored-fields.yaml";
+
+/// Whether a command of `ir` has an updating branch beside an `unknown_instance:` creation of the
+/// same entity: a branch `one_row` appends its one-row check to.
+fn has_one_row_check(ir: &EssIr) -> bool {
+    ir.commands().values().any(|command| {
+        command.outcomes.iter().any(|creating| {
+            creating.condition == ResolvedCondition::UnknownInstance
+                && creating.subject.as_ref().is_some_and(|created| {
+                    created.effect == ResolvedEffect::Creates
+                        && command.outcomes.iter().any(|updating| {
+                            updating.subject.as_ref().is_some_and(|subject| {
+                                subject.entity == created.entity
+                                    && matches!(
+                                        subject.effect,
+                                        ResolvedEffect::Moves { .. } | ResolvedEffect::Updates
+                                    )
+                                    && matches!(subject.instance, ResolvedInstance::Supplied { .. })
+                            })
+                        })
+                })
+        })
+    })
 }
 
-/// Synthesis of this model takes minutes in a debug build; the suite bytes table excludes it too.
-const UNAFFORDABLE: &str =
-    "crates/generate/ess-synth/tests/fixtures/conditional-measures-generated.yaml";
-
-fn compiled(documents: Vec<(Source, RawSpecFile)>, sources: &SourceMap) -> Option<EssIr> {
-    let spec = Specification::assemble(documents).ok()?;
-    compile(&spec, sources).ok()
-}
-
-/// Every model this tree holds that compiles, by label: each ESS source file alone, and each
-/// directory holding a `system.yaml` as one system, as `synthesis_suite_bytes_table` reads them.
-fn repository_models(root: &Path) -> Vec<(String, EssIr)> {
-    let mut files = Vec::new();
-    walk(root, &mut files);
-    files.sort();
-    let mut found = Vec::new();
-    let mut systems = Vec::new();
-    for path in &files {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            continue;
-        };
-        if !text.lines().any(|line| line.starts_with("format: ess/")) {
-            continue;
-        }
-        if path.file_name().is_some_and(|name| name == "system.yaml") {
-            systems.push(path.parent().unwrap().to_path_buf());
-        }
-        let label = path.strip_prefix(root).unwrap().display().to_string();
-        if label == UNAFFORDABLE {
-            continue;
-        }
-        let Ok(raw) = RawSpecFile::parse(&text) else {
-            continue;
-        };
-        let mut sources = SourceMap::new();
-        sources.insert(label.clone(), text);
-        if let Some(ir) = compiled(vec![(Source::new(label.clone()), raw)], &sources) {
-            found.push((label, ir));
-        }
-    }
-    for dir in systems {
-        let mut members = Vec::new();
-        walk(&dir, &mut members);
-        members.sort();
-        let mut sources = SourceMap::new();
-        let mut documents = Vec::new();
-        let mut unparsed = false;
-        for path in members {
-            let text = std::fs::read_to_string(&path).unwrap();
-            let label = path.strip_prefix(&dir).unwrap().display().to_string();
-            match RawSpecFile::parse(&text) {
-                Ok(raw) => {
-                    sources.insert(label.clone(), text);
-                    documents.push((Source::new(label), raw));
-                }
-                Err(_) => unparsed = true,
-            }
-        }
-        if unparsed {
-            continue;
-        }
-        let name = dir.strip_prefix(root).unwrap().display().to_string();
-        if let Some(ir) = compiled(documents, &sources) {
-            found.push((format!("system-dir:{name}"), ir));
-        }
-    }
-    found
-}
-
+/// The same walk over the repository's models that hold a one-row check ([`has_one_row_check`]),
+/// synthesized here: the slow-lane walk below reads every model, which took 65.8 s on CI when
+/// synthesized in the test.
 #[test]
-fn one_row_no_repository_scenario_reads_an_instance_no_earlier_step_binds() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .unwrap();
-    let models = repository_models(&root);
+fn one_row_no_scenario_of_a_model_with_the_check_reads_an_instance_no_earlier_step_binds() {
+    let root = support_corpus::root();
+    let models = support_corpus::models(&root);
+    assert!(models.len() > 100, "the walk reads the repository's models");
+    let checked: Vec<(String, EssIr)> = models
+        .into_iter()
+        .filter(|(label, _)| !support_corpus::UNAFFORDABLE.contains(&label.as_str()))
+        .filter_map(|(label, model)| support_corpus::compiled(model).ok().map(|ir| (label, ir)))
+        .filter(|(_, ir)| has_one_row_check(ir))
+        .collect();
+    let labels: Vec<&str> = checked.iter().map(|(label, _)| label.as_str()).collect();
     assert!(
-        models.len() > 100,
-        "the walk reads the repository's models: {}",
-        models.len()
+        labels.contains(&FIXTURE),
+        "the walk finds the one-row check of the fixture `create-or-update-stored-fields.yaml`; it \
+         found them in {labels:?}"
     );
-    let unbound: Vec<String> = models
+    let unbound: Vec<String> = checked
         .iter()
         .flat_map(|(label, ir)| {
             unbound_references(&synthesize(ir).suite)
                 .into_iter()
                 .map(move |reference| format!("{label}: {reference}"))
+        })
+        .collect();
+    assert_eq!(unbound, Vec::<String>::new());
+}
+
+/// Over every scenario of every model the repository holds, its suite read from the synthesized
+/// corpus (`tests/support_corpus`): synthesizing them all in the test took 65.8 s on CI, over the
+/// 60 s test budget. The default-lane walk above keeps the models with a one-row check.
+#[test]
+#[ignore = "slow lane: reads every model's suite from the synthesized corpus"]
+fn one_row_no_repository_scenario_reads_an_instance_no_earlier_step_binds() {
+    let entries = support_corpus::entries(&|_| true);
+    assert!(
+        entries.len() > 100,
+        "the walk reads the repository's models: {}",
+        entries.len()
+    );
+    let panicked: Vec<String> = entries
+        .iter()
+        .filter(|entry| entry.stage == "PANIC")
+        .map(|entry| format!("{}: synthesis panicked: {:?}", entry.label, entry.panic))
+        .collect();
+    assert_eq!(panicked, Vec::<String>::new());
+    let unbound: Vec<String> = entries
+        .iter()
+        .filter_map(|entry| entry.suite().map(|suite| (entry, suite)))
+        .flat_map(|(entry, suite)| {
+            unbound_references(&suite)
+                .into_iter()
+                .map(move |reference| format!("{}: {reference}", entry.label))
         })
         .collect();
     assert_eq!(unbound, Vec::<String>::new());

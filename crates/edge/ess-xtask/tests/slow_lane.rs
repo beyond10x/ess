@@ -72,6 +72,10 @@ const MARKED: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "crates/verify/ess-conformance/tests/adversary_one_row_pass2.rs",
+        &["adv2_one_row_no_repository_model_loses_a_one_row_snapshot"],
+    ),
+    (
         "crates/verify/ess-conformance/tests/adversary_u22_pass1.rs",
         &[
             "a_refusal_the_step_bound_cut_short_names_the_bound",
@@ -91,6 +95,10 @@ const MARKED: &[(&str, &[&str])] = &[
     (
         "crates/verify/ess-conformance/tests/enum_presence_guard.rs",
         &["no_corpus_suite_requires_a_branch_the_precedence_takes_elsewhere"],
+    ),
+    (
+        "crates/verify/ess-conformance/tests/one_row_instance_bound.rs",
+        &["one_row_no_repository_scenario_reads_an_instance_no_earlier_step_binds"],
     ),
     (
         "crates/verify/ess-conformance/tests/synthesis_suite_bytes_table.rs",
