@@ -187,7 +187,7 @@ fn an_unquoted_call_that_is_no_function_of_one_fact_is_refused_never_a_string() 
             "redirect_uri != hex(sha256(tuple(redirect_uri, verifier)))",
             "undeclared_reference",
             "`hex` is no function; the functions are `round`, `abs`, `min`, `max`, `coalesce`, \
-             `sha256`, `base64url`, `ascii`",
+             `sha256`, `base64url`, `ascii`, `split_part`",
         ),
         (
             "challenge != frobnicate(input.verifier)",

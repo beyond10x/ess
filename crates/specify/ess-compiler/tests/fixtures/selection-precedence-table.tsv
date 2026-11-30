@@ -1,4 +1,4 @@
-#	models=429	commands=927
+#	models=430	commands=931
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	ir=c87449d062a2da60a227a5a4fe21bf6e78c1108f81fca3463834272ed4c44788:14663
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker.ops.Record	default: recorded
 crates/edge/ess-cli/tests/fixtures/bounded-accessor.yaml	ir=d47970055f083eda582673dfe528f0af87f902defa07339aa014f6c8d50be57f:5099
@@ -1245,6 +1245,11 @@ crates/verify/ess-conformance/tests/fixtures/system-narrowed-external-guard.yaml
 crates/verify/ess-conformance/tests/fixtures/system-narrowed-external-guard.yaml	upkeep.batch.Seal	held_state: expired, not-checked | default: sealed
 crates/verify/ess-conformance/tests/fixtures/system-narrowed-external-guard.yaml	upkeep.batch.SealChecked	held_state: expired, not-checked | default: sealed
 crates/verify/ess-conformance/tests/fixtures/system-narrowed-external-guard.yaml	upkeep.batch.SealLate	held_state: held, expired, not-checked | default: sealed
+crates/verify/ess-conformance/tests/fixtures/text-split-part.yaml	ir=719ad020d1aacc6c2934d968459aade3700d9936c4df862e53513747b0499f84:19178
+crates/verify/ess-conformance/tests/fixtures/text-split-part.yaml	scoped.stage.AddPlan	existence: taken | default: added
+crates/verify/ess-conformance/tests/fixtures/text-split-part.yaml	scoped.stage.AddUnit	existence: taken | default: added
+crates/verify/ess-conformance/tests/fixtures/text-split-part.yaml	scoped.stage.EnterStep	existence: no-unit | present_related: no-plan, other-plan | default: entered
+crates/verify/ess-conformance/tests/fixtures/text-split-part.yaml	scoped.stage.Tag	input_refusal: reserved | default: tagged
 crates/verify/ess-conformance/tests/fixtures/two-related-selectors.yaml	ir=d3d3f32082b2b471847deca786e723e094da5ee0ca25b0c1e54f223d1597be0f:15832
 crates/verify/ess-conformance/tests/fixtures/two-related-selectors.yaml	demo.seats.AddMember	default: added
 crates/verify/ess-conformance/tests/fixtures/two-related-selectors.yaml	demo.seats.AddSeat	default: added

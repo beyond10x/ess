@@ -3059,7 +3059,9 @@ fn beside_acting_on(
 ) -> Option<Result<(Setup, Addressed), RefusalCause>> {
     let (sibling, named) = acting(command)?;
     let entity = sibling.subject.as_ref()?.entity.clone();
-    let steered = steer.and_then(|steer| steered_subject(ir, sibling, actors, distinction, steer));
+    let steered = steer
+        .and_then(|steer| steered_subject(ir, sibling, actors, distinction, steer))
+        .or_else(|| parted_subject(ir, command, sibling, actors, distinction));
     let arranged = match steered {
         Some(steered) => super::related::arrange(ir, sibling, actors, distinction, steered),
         None => prepare_in(ir, sibling, actors, None, distinction),
@@ -5731,18 +5733,7 @@ fn steered_subject(
     steer: &Steer<'_>,
 ) -> Option<Setup> {
     let subject = branch.subject.as_ref()?;
-    let lifecycle = &ir.entity(&subject.entity).lifecycle;
-    let (states, after): (Vec<&super::StateName>, Option<&super::StateName>) = match &subject.effect
-    {
-        ResolvedEffect::Creates => return None,
-        ResolvedEffect::Moves { transition } => {
-            (transition.from.iter().collect(), Some(&transition.to))
-        }
-        ResolvedEffect::Updates | ResolvedEffect::Preserves => {
-            (vec![&lifecycle.initial], Some(&lifecycle.initial))
-        }
-        ResolvedEffect::Deletes => (vec![&lifecycle.initial], None),
-    };
+    let (states, after) = acted_from(ir, subject)?;
     let steering: Vec<Predicate> = steer
         .predicates(ir, &subject.entity, false)
         .into_iter()
@@ -5754,18 +5745,157 @@ fn steered_subject(
     states.into_iter().find_map(|state| {
         let arrangement =
             super::steered_row(ir, &subject.entity, state, actors, distinction, &steering).ok()?;
-        Some(Setup {
-            related_row: BTreeMap::new(),
-            steps: arrangement.steps.into(),
-            instance: Some(arrangement.instance),
-            bound: BTreeMap::new(),
-            source: arrangement.source,
-            after: after.cloned(),
-            before: Some(arrangement.state),
-            settled: arrangement.settled,
-            unobserved: arrangement.unobserved,
-        })
+        Some(acted_on(arrangement, after))
     })
+}
+
+/// The states an existing `subject` is acted on from, and the state the branch leaves it in.
+/// `None` for a branch creating its row.
+fn acted_from<'ir>(
+    ir: &'ir EssIr,
+    subject: &'ir ess_compiler::ir::ResolvedSubject,
+) -> Option<(Vec<&'ir super::StateName>, Option<&'ir super::StateName>)> {
+    let lifecycle = &ir.entity(&subject.entity).lifecycle;
+    Some(match &subject.effect {
+        ResolvedEffect::Creates => return None,
+        ResolvedEffect::Moves { transition } => {
+            (transition.from.iter().collect(), Some(&transition.to))
+        }
+        ResolvedEffect::Updates | ResolvedEffect::Preserves => {
+            (vec![&lifecycle.initial], Some(&lifecycle.initial))
+        }
+        ResolvedEffect::Deletes => (vec![&lifecycle.initial], None),
+    })
+}
+
+/// The setup of the addressed row `arrangement` left, acted on into `after`. It holds no
+/// `{related: …}` row yet: the caller arranges those.
+fn acted_on(arrangement: Arrangement, after: Option<&super::StateName>) -> Setup {
+    Setup {
+        related_row: BTreeMap::new(),
+        steps: arrangement.steps.into(),
+        instance: Some(arrangement.instance),
+        bound: BTreeMap::new(),
+        source: arrangement.source,
+        after: after.cloned(),
+        before: Some(arrangement.state),
+        settled: arrangement.settled,
+        unobserved: arrangement.unobserved,
+    }
+}
+
+/// The addressed row `branch` acts on, created under an identity that holds every separator a
+/// predicate over a related row of `command` cuts that identity at, read through the input naming
+/// the row (`split_part(input.unit_id, ":", 1) != input.plan_id`): its creators are steered by
+/// `split_part(<identity>, ":", 1) != <identity>`, the part read is not the whole text, so the
+/// row is created under a text of parts, its base at the position read and another value beside
+/// it. The related row is then steered onto the part the predicate reads, or beside it
+/// ([`subject_fact::grounded_on_identity`]), and a target reading the whole text or another part
+/// decides the branch the other way (`docs/design/text-split-part.md`). The setup holds no
+/// `{related: …}` row yet: the caller arranges those, as for the plain
+/// [`super::prepare_subject`]. `None` where no predicate cuts the identity, for a branch creating
+/// its row, and where no bounded search finds one.
+fn parted_subject(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    branch: &ResolvedOutcome,
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+    distinction: Distinction,
+) -> Option<Setup> {
+    let subject = branch.subject.as_ref()?;
+    let ResolvedInstance::Supplied { field } = &subject.instance else {
+        return None;
+    };
+    let (states, after) = acted_from(ir, subject)?;
+    let identity = FactPath::from_segments(vec![ir.entity(&subject.entity).identity.name.clone()]);
+    let cuts = identity_cuts(&predicates(command), &field.name);
+    if cuts.is_empty() {
+        return None;
+    }
+    let steering: Vec<Predicate> = cuts
+        .iter()
+        .map(|(derived, _)| Predicate::Compare {
+            left: ess_primitives::predicate::Operand::Derived(
+                derived.with_parent(identity.clone()),
+            ),
+            op: ess_primitives::predicate::CompareOp::Ne,
+            right: ess_primitives::predicate::Operand::Fact(identity.clone()),
+            kind: ess_primitives::predicate::CompareKind::Value,
+        })
+        .collect();
+    states.into_iter().find_map(|state| {
+        let (arrangement, ()) = subject_fact::search_within(
+            ir,
+            &subject.entity,
+            actors,
+            &steering,
+            distinction,
+            "subject",
+            &[],
+            |node| {
+                let parted =
+                    created_identity(ir, &node.steps, &node.instance).is_some_and(|created| {
+                        match created {
+                            Node::Text(text) => cuts
+                                .iter()
+                                .all(|(_, separator)| text.contains(separator.as_str())),
+                            _ => false,
+                        }
+                    });
+                Ok((node.state == *state && parted).then_some(()))
+            },
+        )
+        .ok()?;
+        Some(acted_on(arrangement, after))
+    })
+}
+
+/// Every `split_part` of the input field `field` one of `predicates` compares, with the separator
+/// it cuts at: the call itself, read through `input.<field>`.
+fn identity_cuts(
+    predicates: &[Predicate],
+    field: &str,
+) -> Vec<(ess_primitives::predicate::Derived, String)> {
+    fn walk(
+        predicate: &Predicate,
+        field: &str,
+        found: &mut Vec<(ess_primitives::predicate::Derived, String)>,
+    ) {
+        match predicate {
+            Predicate::All(children) | Predicate::Any(children) => {
+                for child in children {
+                    walk(child, field, found);
+                }
+            }
+            Predicate::Not(inner) => walk(inner, field, found),
+            Predicate::Compare { left, right, .. } => {
+                for operand in [left, right] {
+                    let ess_primitives::predicate::Operand::Derived(
+                        derived @ ess_primitives::predicate::Derived::Call(expr),
+                    ) = operand
+                    else {
+                        continue;
+                    };
+                    let Some((ess_primitives::expr::Expr::Read { path, .. }, separator, _)) =
+                        expr.split_part()
+                    else {
+                        continue;
+                    };
+                    let named = guard_input(path) == Some(field) && path.segments().len() == 2;
+                    let cut = (derived.clone(), separator.to_owned());
+                    if named && !found.contains(&cut) {
+                        found.push(cut);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for predicate in predicates {
+        walk(predicate, field, &mut found);
+    }
+    found
 }
 
 /// `input`, its fields the refusals of `steer` read sent so that none of them is selected on the
@@ -5986,6 +6116,7 @@ fn arranged_at_on(
             &setup.bound,
         );
         let mut fixed = subject_identity(ir, outcome, &setup);
+        fixed.extend(subject_read(ir, command, outcome, &setup));
         // The values a caller chose for the row this branch creates are fixed too, but for a field
         // naming a row — the arrangement owns those — and one already decided.
         if let Some(around) = around {
@@ -6068,6 +6199,39 @@ fn arranged_at_on(
     setup.source.insert(entity_ref(entity));
     prepend_beside(&mut setup, others);
     Ok(((setup, input, lonely), addressed))
+}
+
+/// The input field naming the row the branch acts on — `outcome`'s subject, or the one a sibling
+/// acts on where `outcome` names none — with the identity the arrangement created that row under,
+/// scalar or struct, where a predicate over a related row reads that input as `input.<field>`:
+/// the send names the row, so the predicate is decided on that identity and never on a value
+/// chosen apart from it (`docs/design/text-split-part.md`). Empty where no predicate reads it,
+/// and where the target mints the identity.
+fn subject_read(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    setup: &Setup,
+) -> BTreeMap<String, Node> {
+    let named = match &outcome.subject {
+        Some(subject) => match (&subject.instance, &setup.instance) {
+            (ResolvedInstance::Supplied { field }, Some(instance)) => {
+                Some((field.name.as_str(), instance))
+            }
+            _ => None,
+        },
+        None => acting(command)
+            .and_then(|(_, named)| setup.bound.get(named).map(|instance| (named, instance))),
+    };
+    let Some((field, instance)) = named else {
+        return BTreeMap::new();
+    };
+    if !reads_as_input(&predicates(command), field) {
+        return BTreeMap::new();
+    }
+    created_identity(ir, &setup.steps, instance)
+        .map(|identity| BTreeMap::from([(field.to_owned(), identity)]))
+        .unwrap_or_default()
 }
 
 /// The input field naming `outcome`'s subject, with the struct identity the arrangement created
@@ -6170,7 +6334,8 @@ fn own_arrangement_on(
             });
             let steered = steer
                 .zip(existing)
-                .and_then(|(steer, _)| steered_subject(ir, outcome, actors, distinction, steer));
+                .and_then(|(steer, _)| steered_subject(ir, outcome, actors, distinction, steer))
+                .or_else(|| parted_subject(ir, command, outcome, actors, distinction));
             let setup = match steered {
                 Some(steered) => steered,
                 None => super::prepare_subject(ir, outcome, actors, None, distinction)?,
@@ -7455,10 +7620,12 @@ fn with_row_where(
     // The input field this row is sent through, where an input guard reads it: the send names the
     // row, so the guard reads the identity the row was created under (beyond10x/ess#693). So does a
     // guard over a row beside reading that field: `tools` of a second row must name the identity
-    // this row is sent under, not one chosen before it.
-    let own_via = read(command)
-        .map(|(via, _)| via)
-        .filter(|via| guards_read(&guards, via) || beside_reads(around, via));
+    // this row is sent under, not one chosen before it. So does a predicate over this row reading
+    // that input as `input.<field>` (`split_part(input.unit_id, ":", 1) != input.plan_id`): it is
+    // decided on the identity the row is sent under, `docs/design/text-split-part.md`.
+    let own_via = read(command).map(|(via, _)| via).filter(|via| {
+        guards_read(&guards, via) || beside_reads(around, via) || reads_own_via(&predicates, via)
+    });
     let first = block_start(base, distinction);
     // The rows beside this one (beyond10x/ess#283): their comparisons with the input are tried
     // too, and an input is taken only where each leaves the branch to answer.
@@ -7682,6 +7849,12 @@ fn with_row_where(
         predicates.clone(),
         subject_fact::grounded_on_input(ir, entity, fixed, &predicates),
         own_via.map_or_else(Vec::new, |via| on_identity(ir, entity, &guards, via)),
+        // A predicate over this row reading the input it is sent through is carried onto the
+        // row's identity too, every other input held where the arrangement fixed it
+        // (`docs/design/text-split-part.md`).
+        own_via.map_or_else(Vec::new, |via| {
+            subject_fact::grounded_on_identity(ir, entity, fixed, &predicates, via.field())
+        }),
     ]
     .concat();
     // A search that finds no row meeting the guards decided on the identities sent — this row's,
@@ -7802,27 +7975,42 @@ fn beside_reads(around: Option<Around<'_>>, via: &ResolvedRelatedVia) -> bool {
     let (Some(around), ResolvedRelatedVia::Input { field, .. }) = (around, via) else {
         return false;
     };
-    around.rows.iter().any(|row| {
-        predicates_over(around.command, row.via.field())
-            .iter()
-            .any(|predicate| {
-                predicate.fact_paths().iter().any(|path| {
-                    let segments: Vec<&str> = path.segments().iter().map(String::as_str).collect();
-                    match segments.split_first() {
-                        Some((root, rest))
-                            if *root == ess_domain::command::subject_fact::INPUT_NAMESPACE =>
-                        {
-                            if ess_domain::command::input_path::is_path(field) {
-                                ess_domain::command::input_path::reads_member(rest, field)
-                            } else {
-                                rest.first() == Some(&field.as_str())
-                            }
-                        }
-                        _ => false,
+    around
+        .rows
+        .iter()
+        .any(|row| reads_as_input(&predicates_over(around.command, row.via.field()), field))
+}
+
+/// Whether one of `predicates` over a row reads the input field `field` as `input.<field>`, whole
+/// or a member of it.
+fn reads_as_input(predicates: &[Predicate], field: &str) -> bool {
+    predicates.iter().any(|predicate| {
+        predicate.fact_paths().iter().any(|path| {
+            let segments: Vec<&str> = path.segments().iter().map(String::as_str).collect();
+            match segments.split_first() {
+                Some((root, rest))
+                    if *root == ess_domain::command::subject_fact::INPUT_NAMESPACE =>
+                {
+                    if ess_domain::command::input_path::is_path(field) {
+                        ess_domain::command::input_path::reads_member(rest, field)
+                    } else {
+                        rest.first() == Some(&field)
                     }
-                })
-            })
+                }
+                _ => false,
+            }
+        })
     })
+}
+
+/// Whether one of `predicates` over the row sent through `via` reads that input itself as
+/// `input.<field>`: the input names the row, so the predicate reads the identity the row was
+/// created under, never a value chosen apart from it (`docs/design/text-split-part.md`).
+fn reads_own_via(predicates: &[Predicate], via: &ResolvedRelatedVia) -> bool {
+    match via {
+        ResolvedRelatedVia::Input { field, .. } => reads_as_input(predicates, field),
+        ResolvedRelatedVia::Subject { .. } => false,
+    }
 }
 
 /// `input` with the field `via` reads holding the identity `row` was created under, as the send

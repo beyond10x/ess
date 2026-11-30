@@ -94,7 +94,7 @@ correct implementations disagree on summation order (`aggregate-views.md:1047-10
 | conditional | `if c then a else b`, both arms one type | that type |
 | arithmetic | `+` `-` on Integer and Decimal; `*` on Integer and Decimal; `/` on Integer and Decimal; unary `-`; `round(x, digits, half_even \| half_up \| down)`; `abs`, `min(a, b)`, `max(a, b)` | Integer for `+ - *` over Integers; Decimal otherwise; `/` is always Decimal |
 | time | `Timestamp - Timestamp`; `Timestamp ± Duration`; `Duration ± Duration`; `Duration * Integer`; literals `60s`, `5m`, `1h`; `now` | Duration; Timestamp; Duration; Duration |
-| text | `len(s)` (characters), `utf8_bytes(s)`, `lower(s)`, `upper(s)`, `trim(s)`, `starts_with(s, t)`, `ends_with(s, t)`, `contains(s, t)`, `s + t` (concatenation) | Integer; Integer; String; String; String; Boolean; Boolean; Boolean; String |
+| text | `len(s)` (characters), `utf8_bytes(s)`, `lower(s)`, `upper(s)`, `trim(s)`, `starts_with(s, t)`, `ends_with(s, t)`, `contains(s, t)`, `s + t` (concatenation), `split_part(s, "sep", n)` (`ess/40`, `text-split-part.md`) | Integer; Integer; String; String; String; Boolean; Boolean; Boolean; String; String, or Optional String at a position other than `1` and `-1` |
 | collection | `count(xs)`, `exists(x in xs: p)`, `forall(x in xs: p)`, `distinct(xs)` | Integer; Boolean; Boolean; Boolean |
 | rows | G2 below | — |
 | aggregate | G3 below, in measures only | — |

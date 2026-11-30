@@ -2318,6 +2318,12 @@ impl TypeEnvironment for WithSubject<'_> {
     fn admits_left_calls(&self) -> bool {
         self.inner.admits_left_calls()
     }
+    fn function_below(
+        &self,
+        expr: &ess_primitives::expr::Expr,
+    ) -> Option<(ess_primitives::expr::Function, crate::system::FormatVersion)> {
+        self.inner.function_below(expr)
+    }
     /// From `ess/39` a guard's selector and a set effect's filter read the caller (beyond10x/ess#636).
     fn has_caller(&self) -> bool {
         self.inner.has_caller()
