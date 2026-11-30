@@ -4,16 +4,17 @@ id: story:a-refusal-for-a-missing-related-row-may-answer-before-the-held-state-b
 kind: story
 status: draft
 title: A refusal for a missing related row may answer before the held-state branches of its command
-summary: The one precedence rule answers a missing related row after the held state; declaring it first is ESS-COMMAND-004 and dropping it is ESS-COMMAND-005, so the order wanted has no spelling (downstream report, 2026-11-29)
+summary: The one precedence rule answers a related row's refusal after the held state; declaring it first is ESS-COMMAND-004 and dropping it ESS-COMMAND-005 (downstream reports 2026-11-29 and 2026-11-30, the second with a present row's refusal ahead of when_subject-selected accepting branches; MR-D1 and MR-D3 with the owner)
 tags:
 - external-request
 - issues-2026-11-29
+- issues-2026-11-30
 relations:
 - serves: vision:O2
 - informed_by: story:a-refusal-reading-a-related-rows-state-may-answer-before-held-state-branches
 - informed_by: story:refusal-above-held-state-branch-validates
 - informed_by: story:validation-refuses-an-exists-false-branch-declared-below-a-refusal-it-answers-before
-revision: 1
+revision: 5
 ---
 ## Need
 
@@ -74,3 +75,83 @@ No default: every option but A changes the order of the one precedence rule, whi
 ## Source
 
 A downstream, public, hardening report of 2026-11-29 on ess 0.99.17 and `main` (`71903756b0`): the two refusals above on a command with a held-state refusal and a missing-row refusal.
+
+## Request of 2026-11-30
+
+A downstream specification (2026-11-30) asks for the same order with a refusal that reads a
+present related row as well as a missing one, declared ahead of the accepting branches that
+`when_subject:` selects by stored fields of the addressed row. Because the order is refused, the
+check stays an external read in that specification.
+
+Reproduced on ess 0.99.22 (2026-11-30) with a neutral model at `ess/38`: `demo.work.Account`
+(lifecycle `Active -> Suspended`), `demo.work.Item {item_id, owner: AccountId, size: Integer,
+path: String}`, and `RouteItem` on `Item`:
+
+```yaml
+outcomes:
+  - name: owner-missing
+    when_related: {via: owner, exists: false}
+    error: demo.work.OwnerMissing
+  - name: owner-suspended
+    when_related: {via: owner, predicate: state == Suspended}
+    error: demo.work.OwnerSuspended
+  - name: routed-large
+    when_subject: {predicate: size > 10}
+    updates: demo.work.Item
+    instance: item_id
+    sets: {path: "\"large\""}
+  - name: routed-small
+    updates: demo.work.Item
+    instance: item_id
+    sets: {path: "\"small\""}
+```
+
+```console
+$ ess specify validate --path model.yaml
+  - error[ESS-COMMAND-004]: `routed-large` answers at step 3 of the precedence order and `owner-missing`, declared above it, at step 4; where both hold, the declaration order and the precedence order disagree
+  help: declare `routed-large` before `owner-missing`: step 3 answers first in either order
+```
+
+With `owner-suspended` declared first the same refusal names it. With `routed-large` declared first,
+as the help says, the model validates, and a large item whose owner is suspended or missing is
+routed: neither refusal ever answers it. Dropping the `when_subject:` guard, the idiom RS-D1 A
+names, removes the selection itself, because no other branch kind selects by a stored field of the
+addressed row; RS-D1's own option text foresaw it ("does not serve a command with several
+held-state ordinary branches"). The only order-preserving form today is an `external:` refusal
+marked `before_row: true`, which answers at step 1 and which the suite does not witness.
+
+Covered by this story, not by a new one: the marker of MR-D1 B is the feature, if it also reaches
+the refusal that reads a present row (MR-D3 below).
+
+- **MR-D3 (open, the owner's, decided with MR-D1). What the marker reaches.**
+  - A (recommended): every `when_related:` refusal over a row a stored field names, `exists: false`
+    and a present row's predicate refusal alike, with one marker and one step. The marked refusals
+    answer after the addressed record's existence and before the held state, in declaration order
+    among themselves; a marked predicate refusal answers only where the row exists. This reopens
+    RS-D1 for that shape only: a command that does not use the marker keeps its answers and its IR
+    bytes. Costs one step-pair rule and a second witness kind in synthesis beside B's.
+  - B: `exists: false` only. The refusal that reads a present row stays at step 4 under RS-D1 A,
+    and this request stays an external read.
+  - Recommended A: one marker states "this related-row fact answers before the held state" for
+    both facts a related row offers; B would need a second marker for the same order later.
+
+Acceptance, added for MR-D3 A: the reproduction with both refusals marked and declared above
+`routed-large` validates at the new format and is refused below it naming that format; the
+interpreter answers `owner-missing` for a large item with no owner row, `owner-suspended` for a
+large item whose owner is suspended and `routed-large` for one whose owner is active; synthesis
+writes each of those three scenarios; every new test runs in 60 s or less.
+
+## Schedule
+
+After 0.99.25 (operator, 2026-11-30), and after the owner's pick of MR-D1 and MR-D3. Among the
+requests of the downstream specification of 2026-11-30, ranked: 1–3 its three earlier drafts
+(`story:a-bearer-or-api-key-scheme-may-bind-its-credential-by-reference-to-one-actor-and-the-generated-server-authenticates-with-it`,
+`story:a-stale-specification-pin-of-a-binding-is-refused-with-the-digest-to-restate-and-says-whether-the-binding-is-otherwise-valid`,
+`story:a-generated-server-with-unmet-obligations-names-the-routes-that-would-serve-and-may-start-answering-each-unmet-route-unfinished`);
+4 this story; 5 `story:a-command-guard-compares-a-value-with-the-digest-of-several-named-inputs-hex-sha256-tuple-and-the-interpreted`;
+6 `story:conform-author-and-run-say-what-they-need-before-reading-nothing`. Rank 4 and 5 move a
+check the suite cannot see today into it; rank 6's need is met today by one flag value.
+
+## Owed lines
+
+2026-11-30: the id is owed to the requester. Not sent from the store.

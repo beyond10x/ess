@@ -4,13 +4,16 @@ id: story:a-command-guard-compares-a-value-with-the-digest-of-several-named-inpu
 kind: story
 status: draft
 title: A command guard compares a value with the digest of several named inputs, hex(sha256(tuple(…))), and the interpreted target decides it
+summary: A guard compares a value with hex(sha256(tuple(...))) of several input and stored fields, in one length-prefixed canonical byte form; on 0.99.22 every multi-fact spelling validates as a String literal (downstream requests 2026-11-24 and 2026-11-30)
 tags:
 - gap-p2
 - gap-reports-2026-11-24
+- issues-2026-11-30
 relations:
 - serves: vision:O2
 - depends_on: story:the-specification-format-ess-38-is-open-as-the-newest-reads-and-compiles-every-specification-exactly-as-ess
-revision: 5
+- depends_on: story:at-ess-39-a-command-guard-compares-a-fact-with-an-expression-of-several-facts-and-every-expression-reads-the
+revision: 9
 ---
 ## Need
 
@@ -187,3 +190,101 @@ Tree `bcfc51555`. Received 2026-11-24 from a downstream application, report item
 ## Source
 
 A downstream application, 2026-11-24, report item 15.
+
+## Request of 2026-11-30
+
+A downstream specification (2026-11-30) asks for a digest over several input fields and stored
+fields of the addressed row at once, given as canonical bytes: its request-digest rule (a replay
+of a request is refused when what it carries digests otherwise than what the first request
+stored) stays prose, because only one field can be hashed. Same need as `## Need`, with stored
+fields beside the inputs; this story covers it.
+
+Reproduced on ess 0.99.22 (2026-11-30) with a neutral model at `ess/38`: `demo.req.Request
+{request_id, route: String, digest: String, replays: Integer}`, created by `Send` with
+`digest: {expr: "base64url(sha256(ascii(input.body)))"}`, and `Replay {request_id, body}` on it.
+One fact works:
+
+```yaml
+- name: digest-differs
+  when_subject: {predicate: "digest != base64url(sha256(ascii(input.body)))"}
+  error: demo.req.DigestDiffers
+```
+
+It validates and compiles to `{digest: {ne: {expr: "base64url(sha256(ascii(input.body)))"}}}`.
+Each spelling of two facts, the stored `route` and `input.body`, also validates (exit 0) and means
+something else:
+
+| operand written | compiled predicate |
+|---|---|
+| `base64url(sha256(ascii(route), ascii(input.body)))` | `digest != "base64url(sha256(ascii(route), ascii(input.body)))"` |
+| `base64url(sha256(ascii(route + input.body)))` | `digest != "base64url(sha256(ascii(route + input.body)))"` |
+| `hex(sha256(tuple(route, input.body)))` | `digest != "hex(sha256(tuple(route, input.body)))"` |
+
+The operand is kept as a String literal, so the guard compares the stored digest with that text.
+The `## Need` line "At `ess/38` and below, `tuple` and `hex` are unknown functions and the guard is
+refused" is therefore wrong at 0.99.22; that misreading is a defect of operand reading at every
+format, recorded on
+`story:at-ess-39-a-command-guard-compares-a-fact-with-an-expression-of-several-facts-and-every-expression-reads-the`
+(its section of 2026-11-30). This story's red-first case is red today because the operand is read as
+text, not because it is refused.
+
+**Positions.** `tuple(…)` reads the facts of every root its position reads: in `when_subject:` the
+addressed row's stored fields and `input.<field>`; in a `when_related:` predicate the related row's
+fields and `input.<field>`; in `{expr: …}` under `sets:` and `payload:` `input.<field>` and, on an
+existing subject, `subject.<field>`. A guard operand reading two or more facts is the `Derived`
+variant of the story named above, so this story builds `tuple` on it.
+
+**The canonical byte form (D2 (a), written out).** `tuple(f1, …, fn)`, n ≥ 2, is the
+concatenation, in argument order, of one part per fact: `0x00` when the fact is absent; otherwise
+`0x01`, the byte length of its encoding as eight bytes big-endian, then the encoding:
+
+| fact type | encoding |
+|---|---|
+| String | its UTF-8 bytes, unnormalised |
+| Integer | decimal digits, `-` before a negative, no `+`, no leading zero (`0` for zero) |
+| Decimal | the exact value as plain decimal text: no exponent, no `+`, no trailing zero in the fraction, no `.` without a fraction (`1.0` and `1` both `1`, `-0.50` is `-0.5`) |
+| Boolean | `true` or `false` |
+| Timestamp | UTC RFC 3339 with `Z`, a fraction only when non-zero and without trailing zeros (`2026-11-30T09:00:00Z`, `…:00.25Z`), the spelling the interpreter compares by |
+| Duration | its length in seconds, encoded as a Decimal |
+| Uuid | lowercase, hyphenated 8-4-4-4-12 |
+| an enum | the variant's declared name |
+| a newtype | the encoding of the type it wraps; a `prefix:` is part of the value and of the bytes |
+| Bytes (a Bytes fact, or `sha256(…)` of one fact) | the bytes themselves, not a text form |
+| `Optional<T>` | the presence byte above, then `T`'s encoding |
+
+A `List`, a `Map`, a struct, `Json` and `Binary64` are refused as `type_mismatch`, naming what
+`tuple` takes (`Binary64` has no decimal text every runner prints alike). No type tag is written:
+the specification fixes the type of each position, so two values meet in one position only with
+one type. The length prefix keeps `("ab", "c")` and `("a", "bc")` apart.
+
+**Composition.** An argument is a fact or a one-fact chain of the `ess/27` family: `sha256(x)` puts
+a body's digest beside a route without a text detour, and `coalesce(<fact>, <default>)` makes an
+absent field hash as its default rather than as the presence byte. `tuple` gives Bytes, so it is
+read only through `sha256(…)` and then `hex(…)` or `base64url(…)`, and the result compares with a
+String: `digest != hex(sha256(tuple(route, input.body)))`.
+
+Acceptance, added:
+
+- The request-digest reproduction above, with the `tuple` operand, validates at the new format; the
+  interpreted target answers `replayed` for a replay whose route and body digest as stored, and
+  `digest-differs` when the body alone differs, and again when the stored route alone differs.
+- `{expr: "hex(sha256(tuple(subject.route, input.body)))"}` in `sets:` stores the digest on the
+  interpreted target.
+- The golden vectors add a stored field beside an input, a Bytes argument (`sha256` of one fact),
+  an enum, a newtype with a prefix and a Timestamp with a fraction; a `List` argument is refused
+  naming what `tuple` takes.
+
+## Schedule
+
+After 0.99.25 (operator, 2026-11-30), and after the owner's answer to D1 and D2 (AQ1). Among the
+requests of the downstream specification of 2026-11-30, ranked: 1–3 its three earlier drafts
+(`story:a-bearer-or-api-key-scheme-may-bind-its-credential-by-reference-to-one-actor-and-the-generated-server-authenticates-with-it`,
+`story:a-stale-specification-pin-of-a-binding-is-refused-with-the-digest-to-restate-and-says-whether-the-binding-is-otherwise-valid`,
+`story:a-generated-server-with-unmet-obligations-names-the-routes-that-would-serve-and-may-start-answering-each-unmet-route-unfinished`);
+4 `story:a-refusal-for-a-missing-related-row-may-answer-before-the-held-state-branches-of-its-command`; 5 this story;
+6 `story:conform-author-and-run-say-what-they-need-before-reading-nothing`. Rank 4 and 5 move a
+check the suite cannot see today into it; rank 6's need is met today by one flag value.
+
+## Owed lines
+
+2026-11-30: the id is owed to the requester. Not sent from the store.

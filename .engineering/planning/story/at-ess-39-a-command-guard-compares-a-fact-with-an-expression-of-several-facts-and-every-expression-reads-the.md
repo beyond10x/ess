@@ -10,7 +10,7 @@ tags:
 relations:
 - serves: vision:O2
 - depends_on: story:the-specification-format-ess-38-is-open-as-the-newest-reads-and-compiles-every-specification-exactly-as-ess
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-24T03:51:58Z", actor: "human:timo", revision: 5}
 - {from: "proposed", to: "active", at: "2026-11-24T03:51:59Z", actor: "human:timo", revision: 6}
@@ -228,3 +228,32 @@ Reported on 0.99.18 and 0.99.19 (a downstream's sweep, 2026-11-29): a guard that
 Delivered, as the refusal: a Timestamp compared by any operator with text that is no RFC 3339 instant is refused as `type_mismatch` (`ESS-COMMAND-002`); test `a_timestamp_equated_with_text_that_is_no_instant_is_refused_under_every_operator` in `crates/specify/ess-domain/tests/text_operand_misreads.rs`, red before; no committed model changed validity. Branch `fix/unmapped-sweep`, commit `36775bfe59`. The read of `now + <field>` is the construct this story designs (an expression of several facts) and is not built. Release: 0.99.20 was tagged on `19dc74ffc2` and never published (see the text-operator story: its own control model was red, the refusal was right); 0.99.21 carries the refusal, pull request 860, in preparation and not tagged when this was written (2026-11-29 12:48 CET).
 
 0.99.21 is released (2026-11-29 16:36 CET) and carries the refusal of a Timestamp compared with text that is no instant: https://github.com/beyond10x/ess/releases/tag/0.99.21, four archives and `SHA256SUMS`, authored by the organization bot (pull request 860). 0.99.20, which shipped it first, was tagged on `19dc74ffc2` and never published (see `story:a-text-operator-reads-a-binder-or-a-field-as-its-operand`); a release of that tag is owed, as a backfill run of `release.yml` after 0.99.23 is published, with a note that it is superseded by 0.99.21. Not done when this was written.
+
+## Report of 2026-11-30: operand text read as a String literal
+
+Found on ess 0.99.22 (2026-11-30) while reproducing a downstream digest request: compared with a
+String fact, unquoted operand text that is an expression this format does not read is kept as a
+String literal, validates and compiles to that text. Neutral model at `ess/38`, stored `digest`
+and `route` (String), input `body` (String), in `when_subject:` and in `when:` alike:
+
+| operand written | compiled predicate |
+|---|---|
+| `base64url(sha256(ascii(route), ascii(input.body)))` (two arguments) | `digest != "base64url(sha256(ascii(route), ascii(input.body)))"` |
+| `base64url(sha256(ascii(route + input.body)))` (fact `+` fact) | `digest != "base64url(sha256(ascii(route + input.body)))"` |
+| `hex(sha256(tuple(route, input.body)))` (unknown functions) | `digest != "hex(sha256(tuple(route, input.body)))"` |
+| `frobnicate(input.body)`, in `when:` on `input.route` | `route != "frobnicate(input.body)"` |
+
+Each exits 0 at `ess specify validate`. `website/docs/reference/predicates.md` (§ "From `ess/27`")
+says a misuse of a function is refused as `type_mismatch` and that only the quoted form is the text
+it spells. `## Need` above expects "a product of two facts is read as text and refused as
+`type_mismatch`"; that holds where the compared fact is not a String, and a String admits the text.
+Same class as the Timestamp misread under `## Delivery` (0.99.21).
+
+Proposed with this story: unquoted operand text that parses as a call (`<name>(…)`) or holds an
+operator between facts is never a String literal. A call of a name the format does not have is
+refused as `undeclared_reference` naming the functions it has; a call or an operator the format
+does not admit there is refused as `type_mismatch` naming the format that admits it, or saying
+none does. Quoted, it stays the text it spells. Refused at every format, as the Timestamp fix
+was, so `## Outcome`'s line "text that was a literal stays the literal it was" holds for quoted
+text and for bare words only. Every committed example and fixture model is validated before the
+change is pushed, and any model whose validity changes is named in the delivery.
