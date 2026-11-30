@@ -435,7 +435,21 @@ fn harness(name: &str) -> String {
 fn every_row_set_command_of_the_probe_is_generated() {
     let ir = compile_text(ROW_SETS);
     let plan = SynthesisPlan::of(&ir);
-    assert_eq!(plan.counts().obligations, 0, "{}", plan.to_markdown());
+    let owed: Vec<_> = plan
+        .obligations()
+        .filter(|(capability, _)| capability.kind != CapabilityKind::CallerAttribute)
+        .collect();
+    assert!(
+        owed.is_empty(),
+        "only the caller's attribute a served command reads is owed: {}",
+        plan.to_markdown()
+    );
+    assert_eq!(
+        plan.counts().obligations,
+        1,
+        "the caller attribute `Claim` reads is the one obligation: {}",
+        plan.to_markdown()
+    );
 }
 
 /// The variable naming the Rust harness `task row-sets-harness` built.

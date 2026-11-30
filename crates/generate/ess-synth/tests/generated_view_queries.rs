@@ -2294,7 +2294,21 @@ fn a_view_query_reading_the_caller_is_generated_over_the_context_port() {
         "{}",
         plan.to_markdown()
     );
-    assert_eq!(plan.counts().obligations, 0, "{}", plan.to_markdown());
+    let owed: Vec<_> = plan
+        .obligations()
+        .filter(|(capability, _)| capability.kind != CapabilityKind::CallerAttribute)
+        .collect();
+    assert!(
+        owed.is_empty(),
+        "only the caller's attribute a served command reads is owed: {}",
+        plan.to_markdown()
+    );
+    assert_eq!(
+        plan.counts().obligations,
+        1,
+        "the caller attribute `Write` reads is the one obligation: {}",
+        plan.to_markdown()
+    );
     let rust = synthesize_for(&ir, Target::Rust).expect("Rust");
     let behaviour = &rust.artifacts["crates/example-types/src/behaviour.rs"].contents;
     let query = &behaviour[behaviour
