@@ -17,6 +17,9 @@ use ess_domain::{spec::RawSpecFile, system::Source, Specification};
 use ess_gen::http::{self, Served};
 use ess_synth::{synthesize_laid_out, OutputLayout, Synthesis, Target};
 
+#[path = "support/built_once.rs"]
+mod built_once;
+
 const MODEL: &str = "format: ess/15
 system: ops
 version: v1
@@ -360,20 +363,34 @@ fn lines() -> &'static Vec<Vec<String>> {
         )
         .expect("write");
         std::fs::write(harness.join("src/main.rs"), HARNESS).expect("write");
-        let target = root.join("target");
-        let mut arguments: Vec<String> = [
-            "run",
-            "--offline",
-            "--quiet",
-            "--target-dir",
-            target.to_str().expect("UTF-8"),
-            "--",
-        ]
-        .iter()
-        .map(|argument| (*argument).to_owned())
-        .collect();
-        arguments.extend(route_table(&ir));
-        let ran = cargo(&harness, &arguments);
+        let binary = built_once::built_once(
+            "adversary-served-harness",
+            "adversary-served-harness/1: cargo build --offline in harness/ beside the generated ops/, \
+             CARGO_INCREMENTAL=0",
+            &[&root.join("ops"), &harness],
+            || {
+                let target = root.join("target");
+                let arguments: Vec<String> = [
+                    "build",
+                    "--offline",
+                    "--quiet",
+                    "--target-dir",
+                    target.to_str().expect("UTF-8"),
+                ]
+                .iter()
+                .map(|argument| (*argument).to_owned())
+                .collect();
+                assert!(
+                    cargo(&harness, &arguments).status.success(),
+                    "the harness builds"
+                );
+                target.join("debug/adversary-served-harness")
+            },
+        );
+        let ran = Command::new(&binary)
+            .args(route_table(&ir))
+            .output()
+            .expect("the harness runs");
         let stdout = String::from_utf8_lossy(&ran.stdout).into_owned();
         let _ = std::fs::remove_dir_all(&root);
         assert!(ran.status.success(), "the harness builds and runs");
