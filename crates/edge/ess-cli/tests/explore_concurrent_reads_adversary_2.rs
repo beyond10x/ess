@@ -10,8 +10,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::sync::OnceLock;
+use std::process::Command;
+
+#[path = "support/explore_lanes.rs"]
+mod explore_lanes;
+
+use explore_lanes::{Language, Source};
 
 use serde_json::Value;
 
@@ -23,41 +27,6 @@ fn root() -> PathBuf {
         .join("../../..")
         .canonicalize()
         .expect("the workspace root exists")
-}
-
-fn fixture(name: &str) -> PathBuf {
-    root()
-        .join("crates/verify/ess-conformance/tests/fixtures")
-        .join(name)
-}
-
-fn printed(output: &Output) -> String {
-    format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
-}
-
-fn path_with_ess() -> String {
-    let ess = Path::new(env!("CARGO_BIN_EXE_ess"));
-    let directory = ess.parent().expect("the binary has a directory");
-    match std::env::var("PATH") {
-        Ok(path) => format!("{}:{path}", directory.display()),
-        Err(_) => directory.display().to_string(),
-    }
-}
-
-fn emit(spec: &str, language: &str, out: &Path) -> PathBuf {
-    let output = Command::new(env!("CARGO_BIN_EXE_ess"))
-        .current_dir(root())
-        .args(["verify", "conform", "synthesize", "--path", spec])
-        .args(["--target", language, "--out"])
-        .arg(out)
-        .output()
-        .expect("the `ess` binary runs");
-    assert!(output.status.success(), "{}", printed(&output));
-    out.join("essconform")
 }
 
 const GO_DRIVER: &str = r#"package essconform
@@ -460,80 +429,57 @@ fn read_lane(out: &Path, cases: &[Value], log: &str) -> Lane {
     read
 }
 
-fn go(dir: &Path, spec: &str, cases: &[Value]) -> Lane {
-    let module = dir.join("go");
-    let package = emit(spec, "go", &module);
-    std::fs::write(
-        module.join("go.mod"),
-        "module example.invalid/adversaryreads2\n\ngo 1.24\n",
-    )
-    .unwrap();
-    for (from, to) in [
-        ("explore_target.go", "explore_target_test.go"),
+/// The emitted package with the fixture targets and the drivers above placed in it. Each case runs
+/// once per test run (`support/explore_lanes.rs`).
+const RUNNER: explore_lanes::Runner = explore_lanes::Runner {
+    name: "explore-concurrent-reads-adversary-2",
+    go_module: "example.invalid/adversaryreads2",
+    go_files: &[
         (
-            "explore_concurrent_billing_target.go",
-            "explore_concurrent_billing_target_test.go",
+            "explore_target_test.go",
+            Source::Fixture("explore_target.go"),
         ),
-    ] {
-        std::fs::copy(fixture(from), package.join(to)).unwrap();
+        (
+            "explore_concurrent_billing_target_test.go",
+            Source::Fixture("explore_concurrent_billing_target.go"),
+        ),
+        ("adversary_reads2_driver_test.go", Source::Text(GO_DRIVER)),
+    ],
+    go_run: "TestAdversaryReads2",
+    ts_files: &[
+        ("explore-target.mjs", Source::Fixture("explore-target.mjs")),
+        (
+            "explore-concurrent-billing-target.mjs",
+            Source::Fixture("explore-concurrent-billing-target.mjs"),
+        ),
+        ("adversary-reads2-driver.mjs", Source::Text(TS_DRIVER)),
+    ],
+    ts_driver: "adversary-reads2-driver.mjs",
+    env_cases: "ESS_ADVR_CASES",
+    env_out: "ESS_ADVR_OUT",
+    env_spec: "ESS_ADVR_SPEC",
+};
+
+/// `cases` of `spec` in `language`.
+fn lane(spec: &str, language: Language, cases: &[Value]) -> Lane {
+    if cases.is_empty() {
+        return BTreeMap::new();
     }
-    std::fs::write(package.join("adversary_reads2_driver_test.go"), GO_DRIVER).unwrap();
-    let out = dir.join("out-go");
-    std::fs::create_dir_all(&out).unwrap();
-    let run = Command::new("go")
-        .args(["test", "./essconform", "-run", "TestAdversaryReads2"])
-        .args(["-count=1", "-v", "-timeout", "60m"])
-        .env("ESS_ADVR_CASES", Value::Array(cases.to_vec()).to_string())
-        .env("ESS_ADVR_OUT", &out)
-        .env("ESS_ADVR_SPEC", root().join(spec))
-        .env("PATH", path_with_ess())
-        .env("GOWORK", "off")
-        .env_remove("ESS_EXPLORE_MUTANT")
-        .env_remove("ESS_EXPLORE_GRADE")
-        .current_dir(&module)
-        .output()
-        .expect("`go` is on PATH");
-    let log = printed(&run);
-    assert!(run.status.success(), "{log}");
-    read_lane(&out, cases, &log)
+    let ran = explore_lanes::run(&RUNNER, &root().join(spec), language, cases);
+    read_lane(&ran.out, cases, &ran.log())
 }
 
-fn typescript(dir: &Path, spec: &str, cases: &[Value]) -> Lane {
-    let package = emit(spec, "typescript", &dir.join("typescript"));
-    for name in [
-        "explore-target.mjs",
-        "explore-concurrent-billing-target.mjs",
-    ] {
-        std::fs::copy(fixture(name), package.join(name)).unwrap();
+/// The cases of `all` named in `names`.
+fn named(all: Vec<Value>, names: &[&str]) -> Vec<Value> {
+    for name in names {
+        assert!(
+            all.iter().any(|case| case["name"] == *name),
+            "no case is named `{name}`"
+        );
     }
-    std::fs::write(package.join("adversary-reads2-driver.mjs"), TS_DRIVER).unwrap();
-    std::fs::write(
-        package.join("runtime-test.tsconfig.json"),
-        r#"{"extends":"./tsconfig.json","compilerOptions":{"types":[],"noCheck":true}}"#,
-    )
-    .unwrap();
-    let compiled = Command::new("tsc")
-        .args(["--project", "runtime-test.tsconfig.json"])
-        .current_dir(&package)
-        .output()
-        .expect("`tsc` is on PATH");
-    assert!(compiled.status.success(), "{}", printed(&compiled));
-    let out = dir.join("out-typescript");
-    std::fs::create_dir_all(&out).unwrap();
-    let run = Command::new("node")
-        .args(["--test", "adversary-reads2-driver.mjs"])
-        .env("ESS_ADVR_CASES", Value::Array(cases.to_vec()).to_string())
-        .env("ESS_ADVR_OUT", &out)
-        .env("ESS_ADVR_SPEC", root().join(spec))
-        .env("PATH", path_with_ess())
-        .env_remove("ESS_EXPLORE_MUTANT")
-        .env_remove("ESS_EXPLORE_GRADE")
-        .current_dir(&package)
-        .output()
-        .expect("`node` is on PATH");
-    let log = printed(&run);
-    assert!(run.status.success(), "{log}");
-    read_lane(&out, cases, &log)
+    all.into_iter()
+        .filter(|case| names.contains(&case["name"].as_str().unwrap()))
+        .collect()
 }
 
 fn explore_cases() -> Vec<Value> {
@@ -557,32 +503,49 @@ fn billing_cases() -> Vec<Value> {
     .clone()
 }
 
-/// (TypeScript, Go) for each specification.
+/// (TypeScript, Go) for each specification, holding only the cases a test names.
 struct Lanes {
     explore: (Lane, Lane),
     billing: (Lane, Lane),
 }
 
-fn lanes() -> &'static Lanes {
-    static LANES: OnceLock<Lanes> = OnceLock::new();
-    LANES.get_or_init(|| {
-        let scratch = tempfile::tempdir().expect("a scratch directory");
-        let explore = explore_cases();
-        let billing = billing_cases();
-        Lanes {
-            explore: (
-                typescript(&scratch.path().join("explore"), EXPLORE, &explore),
-                go(&scratch.path().join("explore"), EXPLORE, &explore),
-            ),
-            billing: (
-                typescript(&scratch.path().join("billing"), BILLING, &billing),
-                go(&scratch.path().join("billing"), BILLING, &billing),
-            ),
-        }
-    })
+/// The named cases of each specification, run side by side.
+fn lanes(explore: &[&str], billing: &[&str]) -> Lanes {
+    let groups = [
+        (EXPLORE, named(explore_cases(), explore)),
+        (BILLING, named(billing_cases(), billing)),
+    ];
+    let mut pairs = std::thread::scope(|scope| {
+        let handles: Vec<_> = groups
+            .iter()
+            .map(|(spec, cases)| {
+                (
+                    scope.spawn(move || lane(spec, Language::TypeScript, cases)),
+                    scope.spawn(move || lane(spec, Language::Go, cases)),
+                )
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|(typescript, go)| {
+                let joined = |handle: std::thread::ScopedJoinHandle<'_, Lane>| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                };
+                (joined(typescript), joined(go))
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+    });
+    let mut next = || pairs.next().expect("one pair per specification");
+    Lanes {
+        explore: next(),
+        billing: next(),
+    }
 }
 
-fn both(pair: &'static (Lane, Lane)) -> [(&'static str, &'static Lane); 2] {
+fn both(pair: &(Lane, Lane)) -> [(&'static str, &Lane); 2] {
     [("typescript", &pair.0), ("go", &pair.1)]
 }
 
@@ -754,7 +717,8 @@ fn restored_verdicts(language: &str, lane: &Lane, name: &str) -> (usize, Vec<u64
 /// violation once those rows are restored.
 #[test]
 fn a_stale_read_beside_the_row_of_a_lost_creation_is_not_hidden() {
-    for (language, lane) in both(&lanes().explore) {
+    let lanes = lanes(&["correct-lost-opened", "stale-lost-opened"], &[]);
+    for (language, lane) in both(&lanes.explore) {
         let left_out = decided_rows(language, lane, "correct-lost-opened");
         assert!(
             left_out > 0,
@@ -794,7 +758,8 @@ fn a_stale_read_beside_the_row_of_a_lost_creation_is_not_hidden() {
 /// invoices shows at least one no lost creation can explain: a violation whatever the lost call did.
 #[test]
 fn more_phantoms_than_lost_creations_are_still_a_violation() {
-    for (language, lane) in both(&lanes().billing) {
+    let lanes = lanes(&[], &["double-apply", "double-apply-lost-rejected"]);
+    for (language, lane) in both(&lanes.billing) {
         let plain = ok(language, lane, "double-apply");
         let lost = ok(language, lane, "double-apply-lost-rejected");
         let written = verdicts(lost);
@@ -832,13 +797,21 @@ fn more_phantoms_than_lost_creations_are_still_a_violation() {
 
 #[test]
 fn the_rule_writes_equal_bytes_in_go_and_typescript_and_again() {
+    let lanes = lanes(
+        &[
+            "stale-lost-opened",
+            "correct-lost-opened",
+            "stale-lost-opened-again",
+        ],
+        &["double-apply", "double-apply-lost-rejected"],
+    );
     for (pair, names) in [
         (
-            &lanes().explore,
+            &lanes.explore,
             &["stale-lost-opened", "correct-lost-opened"][..],
         ),
         (
-            &lanes().billing,
+            &lanes.billing,
             &["double-apply", "double-apply-lost-rejected"][..],
         ),
     ] {
@@ -856,10 +829,18 @@ fn the_rule_writes_equal_bytes_in_go_and_typescript_and_again() {
             );
         }
     }
-    for (language, lane) in both(&lanes().explore) {
+    for (language, lane) in both(&lanes.explore) {
         assert!(
             lane["stale-lost-opened"].histories == lane["stale-lost-opened-again"].histories,
             "{language}: one seed recorded twice is two histories"
         );
     }
+}
+
+/// Emits every package this file's tests run, for `task explore-lanes` to compile before them.
+/// A step of that task, never a test of the suite.
+#[test]
+#[ignore = "generator: `task explore-lanes` runs it before the tests"]
+fn write_the_explore_lanes() {
+    explore_lanes::write(&RUNNER, &[EXPLORE, BILLING].map(|spec| root().join(spec)));
 }

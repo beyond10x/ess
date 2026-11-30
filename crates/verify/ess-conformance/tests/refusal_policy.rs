@@ -1063,13 +1063,13 @@ impl ConformanceTarget for Ledger {
 // ---- the generated Go runtime gives the native verdicts, healthy and faulty --------------------
 
 mod support_go;
+mod support_go_once;
 
 #[test]
 fn go_gives_the_native_verdicts_for_every_sender() {
-    let suite = synthesis_of(MODEL).suite;
-    let verdicts = support_go::assert_parity(
+    let package = support_go_once::Package::new("refusal-policy", &synthesis_of(MODEL).suite);
+    let verdicts = package.assert_parity(
         "refusal-policy-native",
-        &suite,
         Interpreted::for_model(ir_of(MODEL)),
     );
     assert_eq!(support_go::not_passed(&verdicts).len(), 0, "{verdicts:#?}");
@@ -1086,9 +1086,8 @@ fn go_gives_the_native_verdicts_for_every_sender() {
         (Mode::RetriesFinal, vec!["rejected"]),
         (Mode::RetriesDrop, vec!["wrong-state"]),
     ] {
-        let verdicts = support_go::assert_parity(
+        let verdicts = package.assert_parity(
             &format!("refusal-policy-{mode:?}").to_lowercase(),
-            &suite,
             Ledger::new(mode),
         );
         let expected: Vec<String> = caught.iter().map(|outcome| id(outcome)).collect();

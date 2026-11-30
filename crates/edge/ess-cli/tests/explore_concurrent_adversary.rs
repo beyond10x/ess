@@ -8,8 +8,11 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::sync::OnceLock;
+
+#[path = "support/explore_lanes.rs"]
+mod explore_lanes;
+
+use explore_lanes::Source;
 
 use serde_json::Value;
 
@@ -20,41 +23,6 @@ fn root() -> PathBuf {
         .join("../../..")
         .canonicalize()
         .expect("the workspace root exists")
-}
-
-fn fixture(name: &str) -> PathBuf {
-    root()
-        .join("crates/verify/ess-conformance/tests/fixtures")
-        .join(name)
-}
-
-fn printed(output: &Output) -> String {
-    format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
-}
-
-fn path_with_ess() -> String {
-    let ess = Path::new(env!("CARGO_BIN_EXE_ess"));
-    let directory = ess.parent().expect("the binary has a directory");
-    match std::env::var("PATH") {
-        Ok(path) => format!("{}:{path}", directory.display()),
-        Err(_) => directory.display().to_string(),
-    }
-}
-
-fn emit(spec: &str, language: &str, out: &Path) -> PathBuf {
-    let output = Command::new(env!("CARGO_BIN_EXE_ess"))
-        .current_dir(root())
-        .args(["verify", "conform", "synthesize", "--path", spec])
-        .args(["--target", language, "--out"])
-        .arg(out)
-        .output()
-        .expect("the `ess` binary runs");
-    assert!(output.status.success(), "{}", printed(&output));
-    out.join("essconform")
 }
 
 const GO_DRIVER: &str = r#"package essconform
@@ -274,77 +242,28 @@ fn read_lane(out: &Path, cases: &Value, log: &str) -> Lane {
     }
     Lane { cases: read }
 }
-
-fn go(root: &Path, cases: &Value) -> Lane {
-    let module = root.join("go");
-    let package = emit(EXPLORE, "go", &module);
-    std::fs::write(
-        module.join("go.mod"),
-        "module example.invalid/adversary\n\ngo 1.24\n",
-    )
-    .unwrap();
-    std::fs::copy(
-        fixture("explore_target.go"),
-        package.join("explore_target_test.go"),
-    )
-    .unwrap();
-    std::fs::write(package.join("adversary_driver_test.go"), GO_DRIVER).unwrap();
-    let out = root.join("out-go");
-    std::fs::create_dir_all(&out).unwrap();
-    let run = Command::new("go")
-        .args(["test", "./essconform", "-run", "TestAdversary"])
-        .args(["-count=1", "-v", "-timeout", "30m"])
-        .env("ESS_ADV_CASES", cases.to_string())
-        .env("ESS_ADV_OUT", &out)
-        .env("ESS_ADV_SPEC", root_of(EXPLORE))
-        .env("PATH", path_with_ess())
-        .env("GOWORK", "off")
-        .env_remove("ESS_EXPLORE_MUTANT")
-        .env_remove("ESS_EXPLORE_GRADE")
-        .current_dir(&module)
-        .output()
-        .expect("`go` is on PATH");
-    let log = printed(&run);
-    assert!(run.status.success(), "{log}");
-    read_lane(&out, cases, &log)
-}
-
-fn typescript(root: &Path, cases: &Value) -> Lane {
-    let package = emit(EXPLORE, "typescript", &root.join("typescript"));
-    std::fs::copy(
-        fixture("explore-target.mjs"),
-        package.join("explore-target.mjs"),
-    )
-    .unwrap();
-    std::fs::write(package.join("adversary-driver.mjs"), TS_DRIVER).unwrap();
-    std::fs::write(
-        package.join("runtime-test.tsconfig.json"),
-        r#"{"extends":"./tsconfig.json","compilerOptions":{"types":[],"noCheck":true}}"#,
-    )
-    .unwrap();
-    let compiled = Command::new("tsc")
-        .args(["--project", "runtime-test.tsconfig.json"])
-        .current_dir(&package)
-        .output()
-        .expect("`tsc` is on PATH");
-    assert!(compiled.status.success(), "{}", printed(&compiled));
-    let out = root.join("out-typescript");
-    std::fs::create_dir_all(&out).unwrap();
-    let run = Command::new("node")
-        .args(["--test", "adversary-driver.mjs"])
-        .env("ESS_ADV_CASES", cases.to_string())
-        .env("ESS_ADV_OUT", &out)
-        .env("ESS_ADV_SPEC", root_of(EXPLORE))
-        .env("PATH", path_with_ess())
-        .env_remove("ESS_EXPLORE_MUTANT")
-        .env_remove("ESS_EXPLORE_GRADE")
-        .current_dir(&package)
-        .output()
-        .expect("`node` is on PATH");
-    let log = printed(&run);
-    assert!(run.status.success(), "{log}");
-    read_lane(&out, cases, &log)
-}
+/// The emitted package with the explore fixture target and the drivers above placed in it. Each
+/// case runs once per test run (`support/explore_lanes.rs`).
+const RUNNER: explore_lanes::Runner = explore_lanes::Runner {
+    name: "explore-concurrent-adversary",
+    go_module: "example.invalid/adversary",
+    go_files: &[
+        (
+            "explore_target_test.go",
+            Source::Fixture("explore_target.go"),
+        ),
+        ("adversary_driver_test.go", Source::Text(GO_DRIVER)),
+    ],
+    go_run: "TestAdversary",
+    ts_files: &[
+        ("explore-target.mjs", Source::Fixture("explore-target.mjs")),
+        ("adversary-driver.mjs", Source::Text(TS_DRIVER)),
+    ],
+    ts_driver: "adversary-driver.mjs",
+    env_cases: "ESS_ADV_CASES",
+    env_out: "ESS_ADV_OUT",
+    env_spec: "ESS_ADV_SPEC",
+};
 
 fn root_of(spec: &str) -> PathBuf {
     root().join(spec)
@@ -359,22 +278,25 @@ fn cases() -> Value {
     ])
 }
 
-/// (TypeScript, Go)
-fn lanes() -> &'static (Lane, Lane) {
-    static LANES: OnceLock<(Lane, Lane)> = OnceLock::new();
-    LANES.get_or_init(|| {
-        let scratch = tempfile::tempdir().expect("a scratch directory");
-        let cases = cases();
+/// The case `name` in each language: (TypeScript, Go).
+fn both(name: &str) -> [(&'static str, Lane); 2] {
+    let cases: Vec<Value> = cases()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|case| case["name"] == name)
+        .cloned()
+        .collect();
+    assert_eq!(cases.len(), 1, "one case is named `{name}`");
+    let (typescript, go) = explore_lanes::both(&RUNNER, &root_of(EXPLORE), &cases);
+    let cases = Value::Array(cases);
+    [
         (
-            typescript(scratch.path(), &cases),
-            go(scratch.path(), &cases),
-        )
-    })
-}
-
-fn both() -> [(&'static str, &'static Lane); 2] {
-    let (typescript, go) = lanes();
-    [("typescript", typescript), ("go", go)]
+            "typescript",
+            read_lane(&typescript.out, &cases, &typescript.log()),
+        ),
+        ("go", read_lane(&go.out, &cases, &go.log())),
+    ]
 }
 
 /// Whether the run said something was wrong: an error, or a problem from the check.
@@ -384,7 +306,7 @@ fn flagged(case: &Case) -> bool {
 
 /// What each language did with `name`, in one line each, when it did not say anything was wrong.
 fn passed(name: &str) -> Vec<String> {
-    both()
+    both(name)
         .into_iter()
         .filter(|(_, lane)| !flagged(&lane.cases[name]))
         .map(|(language, lane)| {
@@ -427,7 +349,7 @@ fn a_target_that_does_not_support_close_ticket_does_not_pass_concurrent_explorat
 
 #[test]
 fn one_client_is_refused_as_outside_two_to_four() {
-    let accepted: Vec<String> = both()
+    let accepted: Vec<String> = both("clients-one")
         .into_iter()
         .filter(|(_, lane)| lane.cases["clients-one"].result.is_ok())
         .map(|(language, lane)| format!("{language}: {:?}", lane.cases["clients-one"].result))
@@ -441,7 +363,7 @@ fn one_client_is_refused_as_outside_two_to_four() {
 
 #[test]
 fn a_negative_client_count_is_an_error_not_a_panic() {
-    for (language, lane) in both() {
+    for (language, lane) in both("clients-negative") {
         let refusal = lane.cases["clients-negative"]
             .result
             .as_ref()
@@ -451,4 +373,12 @@ fn a_negative_client_count_is_an_error_not_a_panic() {
             "{language}: a negative client count panicked: {refusal}"
         );
     }
+}
+
+/// Emits every package this file's tests run, for `task explore-lanes` to compile before them.
+/// A step of that task, never a test of the suite.
+#[test]
+#[ignore = "generator: `task explore-lanes` runs it before the tests"]
+fn write_the_explore_lanes() {
+    explore_lanes::write(&RUNNER, &[root_of(EXPLORE)]);
 }

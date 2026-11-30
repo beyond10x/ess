@@ -38,6 +38,9 @@ schema-contract.workspace = true
 clap = { workspace = true, features = ["derive"] }
 uuid = { version = "=1.26.1", features = ["v4"] }
 time = { version = "=0.3.45", features = ["formatting", "parsing"] }
+# Only `tests/nested_response_wasm.rs` and `tests/one_time_wasm.rs`: the digest a WebAssembly host is
+# found under, which they share with `ess-conformance`'s wasm tests.
+sha2.workspace = true
 
 [lints]
 workspace = true

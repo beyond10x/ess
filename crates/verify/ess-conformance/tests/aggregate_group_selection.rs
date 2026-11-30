@@ -2523,17 +2523,25 @@ fn the_generated_go_runtime_agrees_with_the_native_runner() {
             include_str!("fixtures/aggregate-group-selection-runtime.go"),
         )
         .unwrap();
+        // The package is compiled and linked once per model and its test binary run once per
+        // fault, from the package directory as `go test` runs it.
+        let binary = root.join("groups.test");
+        run(Command::new("go")
+            .args(["test", "-c", "-o"])
+            .arg(&binary)
+            .arg("./essconform")
+            .env("GOWORK", "off")
+            .env("GOFLAGS", "-mod=mod")
+            .current_dir(&root));
         for (case_model, fault) in matrix().into_iter().filter(|(m, _)| *m == model) {
             let report = root.join(format!("report-{}.json", fault.name()));
-            let output = Command::new("go")
-                .args(["test", "./essconform", "-count=1", "-run", "TestGroups"])
+            let output = Command::new(&binary)
+                .args(["-test.count=1", "-test.run", "TestGroups"])
                 .env("ESS_GROUPS_MODEL", case_model.name())
                 .env("ESS_GROUPS_FAULT", fault.name())
                 .env("ESS_REPORT_FORMAT", "2")
                 .env("ESS_REPORT_OUT", &report)
-                .env("GOWORK", "off")
-                .env("GOFLAGS", "-mod=mod")
-                .current_dir(&root)
+                .current_dir(root.join("essconform"))
                 .output()
                 .unwrap();
             let log = format!(
@@ -2550,37 +2558,63 @@ fn the_generated_go_runtime_agrees_with_the_native_runner() {
 
 #[test]
 fn the_generated_typescript_runtime_agrees_with_the_native_runner() {
+    // The emitted runtime does not depend on the suite, which it reads from `suite.json` beside
+    // it, so it is compiled once and run with each model's `suite.json` in turn.
+    let emitted: Vec<_> = Model::ALL
+        .into_iter()
+        .map(|model| ess_conformance::ts::emit(aggregate_suite(model).suite()).unwrap())
+        .collect();
+    let runtime = |artifacts: &[ess_conformance::ts::TsArtifact]| {
+        artifacts
+            .iter()
+            .filter(|artifact| {
+                !artifact.path.ends_with("/suite.json") && !artifact.path.ends_with("/README.md")
+            })
+            .map(|artifact| (artifact.path.clone(), artifact.contents.clone()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    for artifacts in &emitted[1..] {
+        assert_eq!(
+            runtime(artifacts),
+            runtime(&emitted[0]),
+            "the runtime compiled once is every model's own"
+        );
+    }
+    let root = scratch("ts");
+    for artifact in &emitted[0] {
+        let path = root.join(&artifact.path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, &artifact.contents).unwrap();
+    }
+    let dir = root.join(ess_conformance::ts::PACKAGE);
+    for (name, contents) in [
+        (
+            "target.mjs",
+            include_str!("fixtures/aggregate-group-selection-runtime.mjs"),
+        ),
+        (
+            "driver.mjs",
+            include_str!("fixtures/typescript-parity-driver.mjs"),
+        ),
+        (
+            "runtime-test.tsconfig.json",
+            r#"{"extends":"./tsconfig.json","compilerOptions":{"types":[],"noCheck":true}}"#,
+        ),
+    ] {
+        std::fs::write(dir.join(name), contents).unwrap();
+    }
+    run(Command::new("tsc")
+        .args(["--project", "runtime-test.tsconfig.json"])
+        .current_dir(&dir));
     let mut observed = BTreeMap::new();
-    for model in Model::ALL {
-        let suite = aggregate_suite(model);
-        let root = scratch(&format!("ts-{}", model.name()));
-        for artifact in ess_conformance::ts::emit(suite.suite()).unwrap() {
-            let path = root.join(artifact.path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, artifact.contents).unwrap();
-        }
-        let dir = root.join(ess_conformance::ts::PACKAGE);
-        for (name, contents) in [
-            (
-                "target.mjs",
-                include_str!("fixtures/aggregate-group-selection-runtime.mjs"),
-            ),
-            (
-                "driver.mjs",
-                include_str!("fixtures/typescript-parity-driver.mjs"),
-            ),
-            (
-                "runtime-test.tsconfig.json",
-                r#"{"extends":"./tsconfig.json","compilerOptions":{"types":[],"noCheck":true}}"#,
-            ),
-        ] {
-            std::fs::write(dir.join(name), contents).unwrap();
-        }
-        run(Command::new("tsc")
-            .args(["--project", "runtime-test.tsconfig.json"])
-            .current_dir(&dir));
+    for (model, artifacts) in Model::ALL.into_iter().zip(&emitted) {
+        let document = artifacts
+            .iter()
+            .find(|artifact| artifact.path.ends_with("/suite.json"))
+            .unwrap();
+        std::fs::write(dir.join("suite.json"), &document.contents).unwrap();
         for (case_model, fault) in matrix().into_iter().filter(|(m, _)| *m == model) {
-            let report = dir.join(format!("report-{}.json", fault.name()));
+            let report = dir.join(format!("report-{}-{}.json", model.name(), fault.name()));
             let output = Command::new("node")
                 .args(["--test", "driver.mjs"])
                 .env("ESS_GROUPS_MODEL", case_model.name())
@@ -2597,78 +2631,48 @@ fn the_generated_typescript_runtime_agrees_with_the_native_runner() {
             );
             observed.insert((case_model, fault), report_verdicts(&report, &log));
         }
-        std::fs::remove_dir_all(&root).ok();
     }
+    std::fs::remove_dir_all(&root).ok();
     assert_agrees("typescript", &observed);
 }
 
-/// The native runner and this file's store, compiled into WebAssembly and driven through the
-/// browser glue `ess-synth` ships, as `tests/support_initial_state` drives its fixtures.
-#[test]
-fn the_wasm_runner_agrees_with_the_native_runner() {
-    use std::fmt::Write as _;
-    let root = scratch("wasm");
-    std::fs::create_dir_all(root.join("src")).unwrap();
-    let conformance = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut manifest = "[package]\nname = \"group-selection-host\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n[lib]\ncrate-type = [\"cdylib\"]\n[dependencies]\nserde_json = {version = \"1\", features = [\"arbitrary_precision\"]}\n".to_owned();
-    for (name, path) in [
-        ("ess-conformance", conformance.to_owned()),
-        (
-            "ess-primitives",
-            conformance.join("../../specify/ess-primitives"),
-        ),
-        (
-            "ess-compiler",
-            conformance.join("../../specify/ess-compiler"),
-        ),
-        ("ess-domain", conformance.join("../../specify/ess-domain")),
-    ] {
-        writeln!(
-            manifest,
-            "{name} = {{path = {}}}",
-            serde_json::to_string(&path.canonicalize().unwrap()).unwrap()
-        )
-        .unwrap();
-    }
-    std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
+#[path = "support_initial_state/wasm_host.rs"]
+mod wasm_host;
+
+/// The host crate the WebAssembly test drives: everything above the tests of this file, and the
+/// exports of [`WASM_HOST`]. `task conformance-wasm-hosts` builds it once before the tests.
+fn wasm_host() -> wasm_host::WasmHost {
     let source = include_str!("aggregate_group_selection.rs")
         .split("// ---- the tests ----")
         .next()
         .unwrap();
-    std::fs::write(
-        root.join("src/lib.rs"),
-        format!("#![allow(dead_code, unused_imports)]\n{source}\n{WASM_HOST}"),
-    )
-    .unwrap();
-    std::fs::copy(
-        conformance.join("../../../Cargo.lock"),
-        root.join("Cargo.lock"),
-    )
-    .unwrap();
-    let cache =
-        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-    run(Command::new("cargo")
-        .args(["build", "--offline", "--target", "wasm32-unknown-unknown"])
-        .arg("--target-dir")
-        .arg(&cache)
-        .current_dir(&root));
-    let page = include_str!("../../../generate/ess-synth/src/web/page.rs");
-    let glue = page
-        .split("const GLUE_BODY: &str = r#\"")
-        .nth(1)
-        .unwrap()
-        .split("\"#;")
-        .next()
-        .unwrap();
-    std::fs::write(
-        root.join("bridge.mjs"),
-        format!("{glue}\nexport const EXPORTS=['ess_input_reserve','ess_dispatch','ess_output_len']; export const REALIZE='ess_realize';\n"),
-    )
-    .unwrap();
+    wasm_host::WasmHost::new("group-selection-host", &format!("{source}\n{WASM_HOST}"))
+}
+
+/// Writes the WebAssembly host the test below drives, for `task conformance-wasm-hosts` to build.
+/// A step of that task, never a test of the suite.
+#[test]
+#[ignore = "generator: `task conformance-wasm-hosts` runs it before the tests"]
+fn write_the_wasm_host_source() {
+    wasm_host().write_source();
+}
+
+/// The native runner and this file's store, compiled into WebAssembly by `task
+/// conformance-wasm-hosts` and driven through the browser glue `ess-synth` ships, as
+/// `tests/support_initial_state` drives its fixtures.
+#[test]
+fn the_wasm_runner_agrees_with_the_native_runner() {
+    let module = wasm_host().built();
+    let root = scratch("wasm");
+    std::fs::write(root.join("bridge.mjs"), wasm_host::bridge()).unwrap();
+    let suites: BTreeMap<Model, AdmittedSuite> = Model::ALL
+        .into_iter()
+        .map(|model| (model, aggregate_suite(model)))
+        .collect();
     let mut requests = Vec::new();
     for (model, fault) in matrix() {
         requests.push(serde_json::json!({
-            "suite": aggregate_suite(model).original_json(),
+            "suite": suites[&model].original_json(),
             "model": model.name(),
             "fault": fault.name(),
         }));
@@ -2685,7 +2689,7 @@ fn the_wasm_runner_agrees_with_the_native_runner() {
     .unwrap();
     let output = run(Command::new("node")
         .arg("driver.mjs")
-        .arg(cache.join("wasm32-unknown-unknown/debug/group_selection_host.wasm"))
+        .arg(&module)
         .current_dir(&root));
     let answers: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
     let mut observed = BTreeMap::new();

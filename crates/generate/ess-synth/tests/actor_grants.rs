@@ -943,7 +943,6 @@ fn go_output() -> String {
     let directory = scratch("go");
     write(&synthesis, &directory);
     std::fs::write(directory.join("server/served_grants_test.go"), GO_HARNESS).unwrap();
-    let cache = scratch("gocache");
     let ran = Command::new("go")
         .args([
             "test",
@@ -956,7 +955,6 @@ fn go_output() -> String {
             "./server/",
         ])
         .current_dir(&directory)
-        .env("GOCACHE", &cache)
         .env("GOFLAGS", "-mod=mod")
         .env("GOPROXY", "off")
         .env("GOTOOLCHAIN", "local")
@@ -965,7 +963,6 @@ fn go_output() -> String {
     let stdout = String::from_utf8_lossy(&ran.stdout).into_owned();
     eprintln!("{stdout}{}", String::from_utf8_lossy(&ran.stderr));
     let _ = std::fs::remove_dir_all(&directory);
-    let _ = std::fs::remove_dir_all(&cache);
     assert!(ran.status.success(), "the Go harness builds and runs");
     stdout
         .lines()

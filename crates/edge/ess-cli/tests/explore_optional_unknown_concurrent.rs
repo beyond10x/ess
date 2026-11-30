@@ -155,14 +155,44 @@ writeFileSync('../../ts-result.json',JSON.stringify({calls,result}));
 
 #[test]
 fn actual_concurrent_ports_record_optional_upserts_and_call_the_native_checker() {
-    for kind in ["String", "Decimal", "Timestamp", "demo.items.Bounded"] {
-        let mut source =
-            subjects::source(true).replace("Optional<String>", &format!("Optional<{kind}>"));
-        if kind == "demo.items.Bounded" {
-            source = source.replace("types:\n", "types:\n  - {name: demo.items.Bounded, kind: newtype, of: Integer, invariants: ['value >= -10', 'value <= 10000']}\n");
-        }
-        let (go, go_histories) = lane("go", &source, kind);
-        let (ts, ts_histories) = lane("ts", &source, kind);
+    let kinds = ["String", "Decimal", "Timestamp", "demo.items.Bounded"];
+    let sources: Vec<String> = kinds
+        .iter()
+        .map(|kind| {
+            let source =
+                subjects::source(true).replace("Optional<String>", &format!("Optional<{kind}>"));
+            if *kind == "demo.items.Bounded" {
+                source.replace("types:\n", "types:\n  - {name: demo.items.Bounded, kind: newtype, of: Integer, invariants: ['value >= -10', 'value <= 10000']}\n")
+            } else {
+                source
+            }
+        })
+        .collect();
+    // Each lane is a package and processes of its own: the eight run side by side.
+    let ran: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = kinds
+            .iter()
+            .zip(&sources)
+            .map(|(kind, source)| {
+                (
+                    scope.spawn(move || lane("go", source, kind)),
+                    scope.spawn(move || lane("ts", source, kind)),
+                )
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|(go, ts)| {
+                let joined = |handle: std::thread::ScopedJoinHandle<'_, (Value, Vec<Value>)>| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                };
+                (joined(go), joined(ts))
+            })
+            .collect()
+    });
+    for ((go, go_histories), (ts, ts_histories)) in ran {
         assert_eq!(go["calls"], ts["calls"]);
         assert_eq!(go_histories, ts_histories);
         for lane in [&go, &ts] {

@@ -1155,12 +1155,26 @@ fn models() -> Vec<Model> {
 }
 
 fn differential(target: Target) {
-    let mut found = Vec::new();
-    for (label, text, sequences) in models() {
-        let label = format!("{target:?}-{label}");
-        let built = build(&text, target, &label);
-        found.extend(disagreements(&label, &built, &sequences));
-    }
+    // Each model is emitted, built and served on its own, so the models run side by side: one
+    // after another they held this test near 60 s on a loaded runner.
+    let found: Vec<String> = std::thread::scope(|scope| {
+        let runs: Vec<_> = models()
+            .into_iter()
+            .map(|(label, text, sequences)| {
+                scope.spawn(move || {
+                    let label = format!("{target:?}-{label}");
+                    let built = build(&text, target, &label);
+                    disagreements(&label, &built, &sequences)
+                })
+            })
+            .collect();
+        runs.into_iter()
+            .flat_map(|run| {
+                run.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
     assert!(
         found.is_empty(),
         "the generated behaviour disagrees with the interpreter:\n{}",

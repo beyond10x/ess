@@ -19,6 +19,8 @@ use ess_domain::spec::{RawSpecFile, Specification};
 use ess_domain::system::Source;
 use ess_synth::Target;
 
+mod shared_target;
+
 /// One YAML document, compiled.
 pub fn model(text: &str) -> EssIr {
     let raw = RawSpecFile::parse(text).unwrap_or_else(|error| panic!("{error}\n{text}"));
@@ -147,16 +149,33 @@ pub fn build(root: &Path, target: Target, system: &str, component: &str, race: b
             let _build = BUILDS
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-                .join(format!("related-guard-rust-build-{}", std::process::id()));
-            clear_generated_packages(root, &target_dir);
-            let output = Command::new(std::env::var_os("CARGO").expect("Cargo supplies itself"))
+            let cargo = std::env::var_os("CARGO").expect("Cargo supplies itself");
+            let locked = Command::new(&cargo)
+                .args(["generate-lockfile", "--offline"])
+                .current_dir(root)
+                .output()
+                .expect("cargo runs");
+            assert!(
+                locked.status.success(),
+                "the generated {system} workspace resolves offline:\n{}",
+                String::from_utf8_lossy(&locked.stderr)
+            );
+            // Held until the binary is copied out: see `shared_target`.
+            let shared = shared_target::SharedTarget::acquire(
+                &std::fs::read_to_string(root.join("Cargo.lock")).expect("the lock reads"),
+            );
+            let target_dir = shared.directory();
+            if shared.has_builds() {
+                clear_generated_packages(root, target_dir);
+            }
+            let output = Command::new(&cargo)
                 .args(["build", "--offline", "--bin", &name, "--target-dir"])
-                .arg(&target_dir)
+                .arg(target_dir)
                 .current_dir(root)
                 .env_remove("CARGO_TARGET_DIR")
                 .env_remove("CARGO_ENCODED_RUSTFLAGS")
                 .env_remove("RUSTC_WRAPPER")
+                .env("CARGO_INCREMENTAL", "0")
                 .env("RUSTFLAGS", "-D warnings")
                 .output()
                 .expect("cargo runs");
