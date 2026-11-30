@@ -142,11 +142,12 @@ in `.config/nextest.toml` at 1.2 times its longest time there, and so has each t
 time there was 50 to 60 s (1.2 times it, at most 72 s), since tests that close cross 60 s on some
 runs: 174 under `ci` (33 of them the tests of 50 to 60 s) and 15 under `slow` (2 of them the tests
 of 50 to 60 s, from the slow job's 12 runs) on 2026-11-27. Each test that was made fast left its
-list: none remains under `ci`, and 2 remain under `slow` (`adversary_244b_window_free_bytes`'s
-115 s and `adversary_u22_pass1`'s step-bound test, 99 s, both the cost of one synthesis) as of
-2026-11-29. `ci_lanes.rs` pins both lists (`CI_EXCEPTIONS`, `SLOW_EXCEPTIONS`), so an override
-may only be dropped or lowered, and refuses any spelling of `.config/nextest.toml` but the one its
-reader understands: the workspace has no TOML parser.
+list: none remains under `ci`, and 1 remains under `slow` (`adversary_u22_pass1`'s step-bound
+test, 99 s, the cost of one synthesis) as of 2026-11-30; `adversary_244b_window_free_bytes`'s
+115 s left it when the arrangement search of a conditioned measure came to decide each row once.
+`ci_lanes.rs` pins both lists (`CI_EXCEPTIONS`, `SLOW_EXCEPTIONS`), so an override may only be
+dropped or lowered, and refuses any spelling of `.config/nextest.toml` but the one its reader
+understands: the workspace has no TOML parser.
 
 The steps' limits: `test-xtask` and `fuzz-check` 120 s, `test-doc` and `test-feature-off-doc` 60 s.
 Three steps are known to be over 120 s and have a ceiling of 1.2 times the longest time seen in
@@ -345,6 +346,8 @@ test emits its packages again (about 0.1 s each) and fails naming the task when 
 package is missing, so a change to the emitter, a fixture or a driver needs the task run again. The slow-lane walks of `ess-conformance` that read every repository model's
 synthesis read the corpus `task synthesized-corpus` writes once into `target/synthesized-corpus`
 (`test-slow` runs it before the package); a change to the sources of synthesis needs it run again.
+The corpus holds every model and component at one, two and seven jobs, one generator per job
+count, so the comparison of the three is a read in `synthesis_suite_bytes_table`.
 Go tests share Go's own build cache, warmed by `task go-build-cache` before each test step.
 `ess-synth`'s `integer_spellings` runs a Rust harness built once by `task integer-spellings-harness`
 (no test builds with cargo, `no_test_builds.rs`); `task test` and the CI shards set

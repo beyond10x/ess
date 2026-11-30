@@ -804,8 +804,9 @@ tasks:
   # The slow-lane walks of ess-conformance read every repository model's synthesis; synthesizing
   # the 400-odd models in each of them took 60 to 284 s per test. `write_the_synthesized_corpus`,
   # the ignored generator of `tests/synthesized_corpus.rs`, synthesizes them once, on every core,
-  # into SYNTHESIZED_CORPUS, keyed by the sources of synthesis and the build; a test refuses a
-  # corpus of another tree.
+  # into SYNTHESIZED_CORPUS, keyed by the sources of synthesis and the build — every model and
+  # component at one job, and again at two and seven jobs for the check that synthesis writes the
+  # same bytes at any job count; a test refuses a corpus of another tree.
   synthesized-corpus:
     desc: Synthesize every repository model once into SYNTHESIZED_CORPUS, which the slow-lane walks of ess-conformance read.
     env:
@@ -819,6 +820,14 @@ tasks:
         {{.TEST_STEP}} synthesized-corpus 60 cargo nextest run --locked --package ess-conformance
         --test synthesized_corpus --profile ci --run-ignored only
         -E 'test(=write_the_synthesized_corpus)'
+      - >-
+        {{.TEST_STEP}} synthesized-corpus 60 cargo nextest run --locked
+        --package ess-conformance --test synthesized_corpus --profile ci --run-ignored only
+        -E 'test(=write_the_synthesized_corpus_at_two_jobs)'
+      - >-
+        {{.TEST_STEP}} synthesized-corpus 60 cargo nextest run --locked
+        --package ess-conformance --test synthesized_corpus --profile ci --run-ignored only
+        -E 'test(=write_the_synthesized_corpus_at_seven_jobs)'
 
   test-slow:
     desc: Run every test marked for the slow lane under the nextest profile `slow`, one run per package (optional PACKAGES), and print the ten slowest of each; SYNTHESIS_SWEEPS=false leaves out the synthesis sweeps.
