@@ -1,6 +1,7 @@
 # The caller as a value source and a guard operand
 
-Source format `ess/16`, suite format `ess-conformance/26` and `/27`, beyond10x/ess#168.
+Source format `ess/16`, suite format `ess-conformance/26` and `/27`, beyond10x/ess#168. Source format
+`ess/39` opens every guard that reads rows, beyond10x/ess#636.
 
 ## The problem
 
@@ -41,7 +42,7 @@ commands:
 |---|---|
 | `attributes:` on an actor | typed fields (`Field`), one declaration per name, types that resolve; source `ess/16` |
 | `{caller: <attribute>}` | a `payload:` or `sets:` source, top level or a nested-mapping leaf; the attribute's type must be assignable to the target or cross a declared conversion |
-| `caller.<attribute>` | an operand of `==` or `!=` in `when:` (against an input field) or `when_subject:` (against a stored field or `input.<field>`), the other side a field of the same declared type, `Optional` aside |
+| `caller.<attribute>` | an operand of `==` or `!=` in `when:` (against an input field) or `when_subject:` (against a stored field or `input.<field>`), the other side a field of the same declared type, `Optional` aside; from `ess/39` also in every guard that reads rows: a `when_related:` predicate, each element of its `all:`, a row set's `where:` and `forall:`, and the `where:` of an `instances:` or `affects:` set effect, against a field of the row or `input.<field>` |
 | which attributes a command can read | the ones **every** actor whose `may` names it declares, at one type |
 
 ### Why every actor
@@ -69,12 +70,36 @@ as the nested mapping it was (`caller_value::read_below_ess_16`). A `caller.<mem
 meaning a member of an input (in `when:`) or stored field (in `when_subject:`) named `caller`. Actor
 attributes and a `caller.` operand below `ess/16` are refused with `unsupported_format_version`.
 
+### The guards that read rows (`ess/39`)
+
+A command states "the related row exists, but it belongs to another caller's account" with the same
+operand over the row it reads (beyond10x/ess#636):
+
+```yaml
+      - name: elsewhere
+        when_related: {via: input.parent_id, predicate: account_id != caller.account_id}
+        error: example.g.ParentNotFound
+```
+
+The whole caller column of grid R opens for the positions that read rows, under the rules above:
+a `when_related:` predicate and each element of its `all:`, a row set's `where:` and `forall:`
+(`when_related: {entity: …, where: account_id == caller.account_id, exists: false}`), and the
+`where:` of an `instances:` or `affects:` set effect (`instances: {where: account_id ==
+caller.account_id}`). Each position reads `caller.<attribute>` only as one side of `==` or `!=`
+against a field of the row or `input.<field>`; the caller's rules run before the position's typed
+check (`caller_value::row_guard`), so an attribute an actor lacks is refused as in `when_subject:`,
+its hint naming the actor, and an ordering or a literal is `unobservable_fact`. A row whose entity
+declares a field named `caller` keeps reading it. Below `ess/39` each such read is refused as
+`unsupported_format_version` naming `ess/39`. A related or row-set refusal guarded so is
+`decided_by_caller`; a set effect's `where:` selects rows and decides no branch. A value's selector
+(`{related: {entity, where}}` in `sets:` or `payload:`) reads no caller.
+
 ## Compilation
 
 `ResolvedActor::attributes` carries each attribute's resolved type; `ResolvedPayloadValue::
 CallerAttribute { attribute, type_ref }` is the value source; guards keep their `caller.` paths.
 `ResolvedOutcome::decided_by_caller` records that the caller decides a branch: its guard reads the
-caller, or it is an unguarded refusal (`otherwise`) after an accepting branch whose guard does, the
+caller (from `ess/39` a `when_related:` predicate or a row-set guard included), or it is an unguarded refusal (`otherwise`) after an accepting branch whose guard does, the
 way the issue states the rule ("permitted only to the note's agent"). All three are
 left out of the IR document when absent, so a model without them keeps its bytes.
 

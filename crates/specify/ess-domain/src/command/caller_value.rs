@@ -23,7 +23,7 @@ use ess_primitives::predicate::{CompareOp, Operand, Predicate};
 
 use super::{CommandSpec, OutcomeCondition, PayloadField, PayloadSource, RawPayloadSource};
 use crate::actor::ActorSpec;
-use crate::expression::DomainEnvironment;
+use crate::expression::{DomainEnvironment, TypeEnvironment};
 use crate::name::QualifiedName;
 use crate::system::FormatVersion;
 use crate::types::Field;
@@ -176,7 +176,8 @@ pub fn decides(spec: &Specification, command: &CommandSpec, outcome: &super::Out
             .any(|earlier| earlier.error.is_none() && guard_reads_caller(spec, command, earlier))
 }
 
-/// Whether `outcome`'s own guard reads the caller.
+/// Whether `outcome`'s own guard reads the caller: its input guard, its `when_subject:` predicate,
+/// or from `ess/39` a predicate over a related row or over the rows a selector selects.
 fn guard_reads_caller(
     spec: &Specification,
     command: &CommandSpec,
@@ -189,15 +190,43 @@ fn guard_reads_caller(
     {
         return true;
     }
-    let (OutcomeCondition::SubjectPredicate { predicate, .. }
-    | OutcomeCondition::ExternalSubject { predicate, .. }) = &outcome.condition
-    else {
-        return false;
-    };
-    let fields = super::subject_fact::reading_subject(command, outcome)
-        .and_then(|subject| spec.entities().get(&subject.entity))
-        .map_or(&[][..], |entity| entity.fields.as_slice());
-    reads_caller(predicate, fields)
+    match &outcome.condition {
+        OutcomeCondition::SubjectPredicate { predicate, .. }
+        | OutcomeCondition::ExternalSubject { predicate, .. } => {
+            let fields = super::subject_fact::reading_subject(command, outcome)
+                .and_then(|subject| spec.entities().get(&subject.entity))
+                .map_or(&[][..], |entity| entity.fields.as_slice());
+            reads_caller(predicate, fields)
+        }
+        OutcomeCondition::Related {
+            via, test, also, ..
+        } => std::iter::once((via, test.predicate()))
+            .chain(also.iter().map(|row| (&row.via, Some(&row.predicate))))
+            .any(|(via, predicate)| {
+                predicate.is_some_and(|predicate| {
+                    let fields = match super::related_guard::related_entity_via(spec, command, via)
+                    {
+                        super::related_value::Referenced::Entity(entity) => entity.fields.as_slice(),
+                        super::related_value::Referenced::NoEntity
+                        | super::related_value::Referenced::Ambiguous(_) => &[],
+                    };
+                    reads_caller(predicate, fields)
+                })
+            }),
+        OutcomeCondition::RelatedSet {
+            selection, test, ..
+        } => {
+            let fields = spec
+                .entities()
+                .get(&selection.entity)
+                .map(super::row_set::candidate_fields)
+                .unwrap_or_default();
+            reads_caller(&selection.filter, &fields)
+                || matches!(test, super::row_set::RowSetTest::Forall(predicate)
+                    if reads_caller(predicate, &fields))
+        }
+        _ => false,
+    }
 }
 
 fn paths_read(
@@ -280,6 +309,154 @@ fn unreadable_code(
     }
 }
 
+/// The repair of a refusal from [`unreadable`], naming the actors it concerns: the ones that may
+/// invoke the command without declaring the attribute, or, where they disagree on its type, every
+/// one of them.
+fn unreadable_hint(spec: &Specification, command: &QualifiedName, attribute: &str) -> String {
+    let actors = callers(spec, command);
+    if actors.is_empty() {
+        return format!(
+            "name `{command}` under `may` of an actor that declares `{attribute}` under \
+             `attributes:`"
+        );
+    }
+    let named = |actors: Vec<&&ActorSpec>| {
+        actors
+            .iter()
+            .map(|actor| format!("`{}`", actor.name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let lacking: Vec<&&ActorSpec> = actors
+        .iter()
+        .filter(|actor| actor.attribute(attribute).is_none())
+        .collect();
+    if lacking.is_empty() {
+        format!(
+            "declare `{attribute}` at one type on {}",
+            named(actors.iter().collect())
+        )
+    } else {
+        format!(
+            "declare `{attribute}` under `attributes:` on {}, or take `{command}` out of its \
+             `may`",
+            named(lacking)
+        )
+    }
+}
+
+/// From `ess/39` (beyond10x/ess#636) the guards that read rows read the caller too: a
+/// `when_related` predicate and each element of its `all:`, a row set's `where:` and `forall:`, and
+/// the `where:` of a set effect. `what` names the position, `roots` the fields the predicate reads
+/// bare there.
+///
+/// The caller's own rules come before the position's typed check, which would only bury them:
+/// below `ess/39` the read is refused naming the format, an attribute some actor that may invoke
+/// the command lacks is refused as in `when_subject:`, and a caller read that is not one side of an
+/// `==` or `!=` against a field is `unobservable_fact`. `Ok(None)` where the predicate reads no
+/// caller; otherwise the attributes the position checks the predicate with, beside
+/// [`row_mismatches`].
+pub(super) fn row_guard(
+    spec: &Specification,
+    command: &CommandSpec,
+    (at, what): (&ConstructRef, &str),
+    predicate: &Predicate,
+    roots: &[Field],
+) -> Result<Option<Vec<Field>>, ValidationErrors> {
+    if !reads_caller(predicate, roots) {
+        return Ok(None);
+    }
+    let mut errors = ValidationErrors::new();
+    if spec.system().format.major() < FormatVersion::V39.major() {
+        errors.push(
+            ValidationError::at(
+                at.clone(),
+                ValidationCode::UnsupportedFormatVersion,
+                format!("a `caller.` operand in {what} requires specification format ess/39"),
+            )
+            .with_hint(FormatVersion::V39.declaration_hint()),
+        );
+        return Err(errors);
+    }
+    let (unreadable, misplaced) = rules(
+        spec,
+        command,
+        at,
+        predicate,
+        roots,
+        "compare it with a field of the row (`account_id != caller.account_id`) or an input \
+         field (`input.account_id == caller.account_id`)",
+    );
+    errors.extend(unreadable);
+    if let Some(misplaced) = misplaced {
+        errors.push(misplaced);
+    }
+    if errors.is_empty() {
+        Ok(Some(common_attributes(spec, &command.name)))
+    } else {
+        Err(errors)
+    }
+}
+
+/// The caller's rules for a guard over `roots`, in every position that reads it: one refusal per
+/// attribute that some actor able to invoke the command cannot supply, and the refusal of the
+/// first caller read that is not one side of an `==` or `!=` against a field, its hint `compare`.
+fn rules(
+    spec: &Specification,
+    command: &CommandSpec,
+    at: &ConstructRef,
+    predicate: &Predicate,
+    roots: &[Field],
+    compare: &str,
+) -> (ValidationErrors, Option<ValidationError>) {
+    let mut attributes = std::collections::BTreeSet::new();
+    paths_read(predicate, roots, &mut attributes);
+    let mut unreadable_reads = ValidationErrors::new();
+    for attribute in &attributes {
+        if let Some(reason) = unreadable(spec, &command.name, attribute) {
+            unreadable_reads.push(
+                ValidationError::at(
+                    at.clone(),
+                    unreadable_code(spec, &command.name, attribute),
+                    reason,
+                )
+                .with_hint(unreadable_hint(spec, &command.name, attribute)),
+            );
+        }
+    }
+    let misplaced = misplaced(predicate, roots).map(|misplaced| {
+        ValidationError::at(
+            at.clone(),
+            ValidationCode::UnobservableFact,
+            format!(
+                "`{misplaced}` reads the caller, and a caller attribute is compared with `==` or \
+                 `!=` against a field and nothing else"
+            ),
+        )
+        .with_hint(compare.to_owned())
+    });
+    (unreadable_reads, misplaced)
+}
+
+/// The comparisons of a caller attribute with a field declared at another type, in a guard that
+/// reads rows, checked in the environment [`row_guard`]'s attributes were added to.
+pub(super) fn row_mismatches<E: TypeEnvironment>(
+    predicate: &Predicate,
+    roots: &[Field],
+    environment: &E,
+    at: &ConstructRef,
+) -> ValidationErrors {
+    let mut errors = ValidationErrors::new();
+    for mismatch in nominal_mismatches(predicate, roots, environment, &at.render()) {
+        errors.push(ValidationError::at(
+            at.clone(),
+            ValidationCode::TypeMismatch,
+            mismatch,
+        ));
+    }
+    errors
+}
+
 /// `{caller: <attribute>}` in `payload:` or `sets:`, filling `target`: an attribute the command's
 /// every actor declares, of a type the target accepts.
 pub(super) fn check_source(
@@ -308,10 +485,7 @@ pub(super) fn check_source(
                 unreadable_code(spec, &command.name, attribute),
                 reason,
             )
-            .with_hint(
-                "declare the attribute under `attributes:` on every actor whose `may` names the \
-                 command, at one type",
-            ),
+            .with_hint(unreadable_hint(spec, &command.name, attribute)),
         );
         return;
     }
@@ -434,40 +608,19 @@ fn check_guard(
         );
         return;
     }
-    let mut attributes = std::collections::BTreeSet::new();
-    paths_read(predicate, roots, &mut attributes);
-    let mut readable = true;
-    for attribute in &attributes {
-        if let Some(reason) = unreadable(spec, &command.name, attribute) {
-            readable = false;
-            errors.push(
-                ValidationError::at(
-                    at.clone(),
-                    unreadable_code(spec, &command.name, attribute),
-                    reason,
-                )
-                .with_hint(
-                    "declare the attribute under `attributes:` on every actor whose `may` names \
-                     the command, at one type",
-                ),
-            );
-        }
-    }
-    if let Some(misplaced) = misplaced(predicate, roots) {
-        errors.push(
-            ValidationError::at(
-                at.clone(),
-                ValidationCode::UnobservableFact,
-                format!(
-                    "`{misplaced}` reads the caller, and a caller attribute is compared with `==` \
-                     or `!=` against a field and nothing else"
-                ),
-            )
-            .with_hint(
-                "compare it with an input field (`when: account_id == caller.account_id`) or a \
-                 stored field (`when_subject: agent_id != caller.agent_id`)",
-            ),
-        );
+    let (unreadable, misplaced) = rules(
+        spec,
+        command,
+        at,
+        predicate,
+        roots,
+        "compare it with an input field (`when: account_id == caller.account_id`) or a stored \
+         field (`when_subject: agent_id != caller.agent_id`)",
+    );
+    let readable = unreadable.is_empty();
+    errors.extend(unreadable);
+    if let Some(misplaced) = misplaced {
+        errors.push(misplaced);
         return;
     }
     if !readable {
@@ -504,10 +657,10 @@ fn check_guard(
 /// The expression checker compares representations — an account id and a note's text are both
 /// text — and a caller is compared with the field that holds the same kind of identity, so the
 /// declared types must agree, `Optional` aside.
-fn nominal_mismatches(
+fn nominal_mismatches<E: TypeEnvironment>(
     predicate: &Predicate,
     roots: &[Field],
-    environment: &DomainEnvironment<'_>,
+    environment: &E,
     owner: &str,
 ) -> Vec<String> {
     let mut found = Vec::new();

@@ -1393,6 +1393,7 @@ pub fn validate(spec: &Specification, types: &TypeRegistry) -> ValidationErrors 
             } = &outcome.condition
             {
                 checked.extend(check(
+                    spec,
                     command,
                     entity,
                     types,
@@ -1842,6 +1843,7 @@ fn readable_fields(entity: &EntitySpec, types: &TypeRegistry) -> Vec<crate::type
 /// its held state as `state` — and the command's input under `input.`: the environment a
 /// `when_subject` predicate is checked in, for another row.
 fn check(
+    spec: &Specification,
     command: &CommandSpec,
     entity: &EntitySpec,
     types: &TypeRegistry,
@@ -1863,6 +1865,18 @@ fn check(
         return errors;
     }
     let readable = readable_fields(entity, types);
+    // From ess/39 the predicate reads the caller, as a `when_subject` predicate does
+    // (beyond10x/ess#636).
+    let caller = match super::caller_value::row_guard(
+        spec,
+        command,
+        (site, "a `when_related` predicate"),
+        predicate,
+        &readable,
+    ) {
+        Ok(caller) => caller,
+        Err(refused) => return refused,
+    };
     // The decision reads the related row with the one instant it reads its input with (ess/22,
     // A3).
     let mut environment = DomainEnvironment::new(types, &readable).with_stored_current_time();
@@ -1872,6 +1886,15 @@ fn check(
         .any(|field| field.name == super::subject_fact::INPUT_NAMESPACE);
     if reads_input {
         environment = environment.with_input(&command.input);
+    }
+    if let Some(attributes) = &caller {
+        environment = environment.with_caller(attributes);
+        errors.extend(super::caller_value::row_mismatches(
+            predicate,
+            &readable,
+            &environment,
+            site,
+        ));
     }
     let checked = crate::expression::check_predicate(&environment, predicate, &owner);
     for error in &checked.errors {
@@ -2170,6 +2193,7 @@ fn validate_several(
                 continue;
             };
             errors.extend(check(
+                spec,
                 command,
                 entity,
                 types,

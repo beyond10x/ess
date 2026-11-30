@@ -299,3 +299,48 @@ fn the_openapi_operation_lists_a_caller_read_in_every_position() {
         );
     }
 }
+
+/// beyond10x/ess#636 at `ess/39`: a refusal of a related row that belongs to another caller's
+/// account, `when_related: {via: input.parent_id, predicate: account_id != caller.account_id}`.
+const ROW_GUARDS: &str =
+    include_str!("../../../verify/ess-conformance/tests/fixtures/caller-row-guards.yaml");
+
+fn row_guards() -> EssIr {
+    let raw = RawSpecFile::parse(ROW_GUARDS).unwrap();
+    let spec = Specification::assemble([(Source::new("caller-row-guards.yaml"), raw)])
+        .unwrap_or_else(|errors| panic!("{errors}"));
+    compile(&spec, &SourceMap::new()).unwrap()
+}
+
+/// The `paths:` entry of the operation whose path ends in `/commands/<name>`.
+fn operation<'a>(openapi: &'a str, name: &str) -> &'a str {
+    let start = openapi
+        .find(&format!("/commands/{name}:"))
+        .unwrap_or_else(|| panic!("no operation for {name}: {openapi}"));
+    let operation = &openapi[start..];
+    let end = operation[1..]
+        .find("\n  /")
+        .map_or(operation.len(), |at| at + 1);
+    &operation[..end]
+}
+
+#[test]
+fn a_related_row_of_another_callers_account_is_refused_forbidden_and_names_the_attribute() {
+    let ir = row_guards();
+    let bind = &ir.commands()[&"example.g.Bind".parse().unwrap()];
+    let statuses: Vec<(String, &str)> = bind
+        .outcomes
+        .iter()
+        .map(|outcome| (outcome.name.to_string(), ess_gen::http::status(outcome)))
+        .collect();
+    assert_eq!(statuses[1], ("elsewhere".to_owned(), "403"), "{statuses:?}");
+    assert_ne!(statuses[0].1, "403", "{statuses:?}");
+    assert_eq!(ess_gen::http::caller_attributes(&ir, bind), ["account_id"]);
+    let openapi = artifact(&ir, "openapi");
+    let operation = operation(&openapi, "Bind");
+    assert!(
+        operation.contains("x-ess-caller:\n      - account_id"),
+        "{operation}"
+    );
+    assert!(operation.contains("'403':"), "{operation}");
+}

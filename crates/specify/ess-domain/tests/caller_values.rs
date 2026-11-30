@@ -3,7 +3,8 @@
 //!
 //! An actor declares `attributes:` that come with the caller's credential; `{caller: <attribute>}`
 //! reads one in `payload:` and `sets:`, and `caller.<attribute>` compares one with an input field in
-//! `when:` or with a stored field in `when_subject:`.
+//! `when:` or with a stored field in `when_subject:`, and from `ess/39` in every guard that reads
+//! rows.
 
 fn spec(body: &str) -> Result<ess_domain::Specification, String> {
     let raw = ess_domain::spec::RawSpecFile::parse(body).map_err(|e| e.to_string())?;
@@ -338,4 +339,407 @@ fn an_input_named_caller_keeps_being_read_as_the_input() {
         "  - {name: demo.notes.AgentId, kind: newtype, of: Uuid}\n  - {name: demo.notes.Flags, kind: struct, fields: [{name: flag, type: String}]}\n",
     );
     accepted(&body);
+}
+
+// The caller in every guard that reads rows (source format `ess/39`, beyond10x/ess#636): a
+// `when_related` predicate, each element of `all:`, a row set's `where:` and `forall:`, and the
+// `where:` of a set effect read `caller.<attribute>` as `when_subject:` does.
+
+/// The repro of beyond10x/ess#636: binding a grant to a parent is refused where the parent belongs
+/// to another caller's account. `{format}` is the header, `{actors}` the `actors:` block,
+/// `{bind_input}` extra inputs of `Bind`, `{bind}` its guarded branches and `{rename}` the `where:`
+/// of `Rename`'s set effect.
+struct Grants<'a> {
+    format: &'a str,
+    actors: &'a str,
+    bind_input: &'a str,
+    bind: &'a str,
+    rename: &'a str,
+}
+
+const GRANT_ACTORS: &str = "  - name: example.g.User
+    attributes:
+      - {name: account_id, type: String}
+    may: [example.g.Open, example.g.Bind, example.g.Rename]
+";
+
+const ELSEWHERE: &str = "      - name: missing
+        when_related: {via: input.parent_id, exists: false}
+        error: example.g.ParentNotFound
+      - name: elsewhere
+        when_related: {via: input.parent_id, predicate: account_id != caller.account_id}
+        error: example.g.ParentNotFound
+";
+
+impl Default for Grants<'_> {
+    fn default() -> Self {
+        Self {
+            format: "ess/39",
+            actors: GRANT_ACTORS,
+            bind_input: "",
+            bind: ELSEWHERE,
+            rename: "label == input.label",
+        }
+    }
+}
+
+impl Grants<'_> {
+    fn render(&self) -> String {
+        let Grants {
+            format,
+            actors,
+            bind_input,
+            bind,
+            rename,
+        } = self;
+        format!(
+            "format: {format}
+system: example
+version: v1
+summary: Caller reads in row-reading guards.
+domain: example.g
+types:
+  - {{name: example.g.ParentId, kind: newtype, of: Uuid}}
+  - {{name: example.g.GrantId, kind: newtype, of: Uuid}}
+entities:
+  - name: example.g.Parent
+    identity: {{name: parent_id, type: example.g.ParentId}}
+    fields:
+      - {{name: account_id, type: String}}
+      - {{name: label, type: String}}
+    lifecycle: {{initial: Open, states: [Open], terminal: [Open], transitions: []}}
+  - name: example.g.Grant
+    identity: {{name: grant_id, type: example.g.GrantId}}
+    fields:
+      - {{name: parent_id, type: example.g.ParentId}}
+    lifecycle: {{initial: Held, states: [Held], terminal: [Held], transitions: []}}
+actors:
+{actors}
+commands:
+  - name: example.g.Open
+    input: [{{name: label, type: String}}]
+    outcomes:
+      - name: opened
+        creates: example.g.Parent
+        instance: parent_id
+        sets: {{account_id: {{caller: account_id}}, label: input.label}}
+        emits: [example.g.Opened]
+        payload:
+          example.g.Opened: {{parent_id: {{generated: true}}}}
+  - name: example.g.Bind
+    input:
+      - {{name: parent_id, type: example.g.ParentId}}
+{bind_input}
+    outcomes:
+{bind}
+      - name: bound
+        creates: example.g.Grant
+        instance: grant_id
+        sets: {{parent_id: input.parent_id}}
+        emits: [example.g.Bound]
+        payload:
+          example.g.Bound: {{grant_id: {{generated: true}}, parent_id: input.parent_id}}
+  - name: example.g.Rename
+    input: [{{name: label, type: String}}]
+    outcomes:
+      - name: renamed
+        updates: example.g.Parent
+        instances: {{where: {rename}}}
+        sets: {{label: input.label}}
+        emits: [example.g.Renamed]
+        payload:
+          example.g.Renamed: {{label: input.label}}
+errors:
+  - name: example.g.ParentNotFound
+    summary: No parent of the caller's account carries the identity.
+events:
+  - name: example.g.Opened
+    fields:
+      - {{name: parent_id, type: example.g.ParentId}}
+  - name: example.g.Bound
+    fields:
+      - {{name: grant_id, type: example.g.GrantId}}
+      - {{name: parent_id, type: example.g.ParentId}}
+  - name: example.g.Renamed
+    fields:
+      - {{name: label, type: String}}
+"
+        )
+    }
+}
+
+/// The row-set form of `elsewhere`: no parent of that identity in the caller's account.
+const ROW_SET_WHERE: &str = "      - name: elsewhere
+        when_related: {entity: example.g.Parent, where: {all: [parent_id == input.parent_id, account_id == caller.account_id]}, exists: false}
+        error: example.g.ParentNotFound
+";
+
+/// The `forall:` form: every parent of that identity is another account's.
+const ROW_SET_FORALL: &str = "      - name: elsewhere
+        when_related: {entity: example.g.Parent, where: parent_id == input.parent_id, forall: account_id != caller.account_id}
+        error: example.g.ParentNotFound
+";
+
+/// The `all:` form, over two parents: the first another account's, the second the caller's.
+const ALL_ELEMENTS: &str = "      - name: missing
+        when_related: {via: input.parent_id, exists: false}
+        error: example.g.ParentNotFound
+      - name: missing-other
+        when_related: {via: input.other_id, exists: false}
+        error: example.g.ParentNotFound
+      - name: elsewhere
+        when_related: {all: [{via: input.parent_id, predicate: account_id != caller.account_id}, {via: input.other_id, predicate: account_id == caller.account_id}]}
+        error: example.g.ParentNotFound
+";
+
+const OTHER_INPUT: &str = "      - {name: other_id, type: example.g.ParentId}\n";
+
+/// `Bind` reading no caller, beside the set effect's form.
+const MISSING_ONLY: &str = "      - name: missing
+        when_related: {via: input.parent_id, exists: false}
+        error: example.g.ParentNotFound
+";
+
+/// The set effect's form: only the caller's own parents are renamed.
+const OWN_PARENTS: &str = "account_id == caller.account_id";
+
+/// Each position, written to read the caller, with the location its refusals carry.
+fn positions() -> Vec<(&'static str, Grants<'static>, &'static str)> {
+    vec![
+        (
+            "when_related predicate",
+            Grants::default(),
+            "example.g.Bind.outcomes.elsewhere",
+        ),
+        (
+            "row-set where",
+            Grants {
+                bind: ROW_SET_WHERE,
+                ..Grants::default()
+            },
+            "example.g.Bind.outcomes.elsewhere",
+        ),
+        (
+            "row-set forall",
+            Grants {
+                bind: ROW_SET_FORALL,
+                ..Grants::default()
+            },
+            "example.g.Bind.outcomes.elsewhere",
+        ),
+        (
+            "all: element",
+            Grants {
+                bind_input: OTHER_INPUT,
+                bind: ALL_ELEMENTS,
+                ..Grants::default()
+            },
+            "example.g.Bind.outcomes.elsewhere",
+        ),
+        (
+            "set-effect where",
+            Grants {
+                bind: MISSING_ONLY,
+                rename: OWN_PARENTS,
+                ..Grants::default()
+            },
+            "example.g.Rename.outcomes.renamed",
+        ),
+    ]
+}
+
+/// The refusal lines at `location`.
+fn refusals_at(body: &str, location: &str) -> Vec<String> {
+    let error = spec(body)
+        .err()
+        .unwrap_or_else(|| panic!("must not compile:\n{body}"));
+    let lines: Vec<String> = error
+        .lines()
+        .filter(|line| line.contains(location))
+        .map(str::to_owned)
+        .collect();
+    assert!(!lines.is_empty(), "no refusal at {location}:\n{error}");
+    lines
+}
+
+#[test]
+fn the_636_repro_validates_at_ess_39_and_elsewhere_is_decided_by_the_caller() {
+    let spec = accepted(&Grants::default().render());
+    let name: ess_domain::QualifiedName = "example.g.Bind".parse().unwrap();
+    let command = &spec.commands()[&name];
+    let decided: Vec<(&str, bool)> = command
+        .outcomes
+        .iter()
+        .map(|outcome| {
+            (
+                outcome.name.as_str(),
+                ess_domain::command::caller_value::decides(&spec, command, outcome),
+            )
+        })
+        .collect();
+    assert_eq!(
+        decided,
+        [("missing", false), ("elsewhere", true), ("bound", false)]
+    );
+}
+
+#[test]
+fn every_row_reading_position_reads_the_caller_at_ess_39() {
+    for (position, grants, _) in positions() {
+        let body = grants.render();
+        spec(&body).unwrap_or_else(|errors| panic!("{position} must compile:\n{errors}\n{body}"));
+    }
+}
+
+#[test]
+fn a_row_set_guard_reading_the_caller_is_decided_by_the_caller() {
+    for bind in [ROW_SET_WHERE, ROW_SET_FORALL] {
+        let spec = accepted(
+            &Grants {
+                bind,
+                ..Grants::default()
+            }
+            .render(),
+        );
+        let name: ess_domain::QualifiedName = "example.g.Bind".parse().unwrap();
+        let command = &spec.commands()[&name];
+        let elsewhere = &command.outcomes[0];
+        assert_eq!(elsewhere.name.as_str(), "elsewhere");
+        assert!(ess_domain::command::caller_value::decides(
+            &spec, command, elsewhere
+        ));
+    }
+}
+
+#[test]
+fn every_row_reading_position_below_ess_39_is_refused_naming_ess_39() {
+    for format in ["ess/36", "ess/38"] {
+        for (position, grants, location) in positions() {
+            let body = Grants { format, ..grants }.render();
+            let lines = refusals_at(&body, location);
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains("unsupported_format_version")
+                        && line.contains("ess/39")),
+                "{position} at {format}: {lines:#?}"
+            );
+            assert!(
+                !lines
+                    .iter()
+                    .any(|line| line.contains("not a declared observable root")),
+                "{position} at {format} still reads as ESS-COMMAND-003: {lines:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_actor_lacking_the_attribute_is_refused_in_every_row_reading_position() {
+    let actors = format!(
+        "{GRANT_ACTORS}  - {{name: example.g.Robot, may: [example.g.Bind, example.g.Rename]}}\n"
+    );
+    for (position, grants, location) in positions() {
+        let body = Grants {
+            actors: &actors,
+            ..grants
+        }
+        .render();
+        let lines = refusals_at(&body, location);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("conflicting_declaration")
+                    && line.contains("account_id")
+                    && line
+                        .split_once("(hint:")
+                        .is_some_and(|(_, hint)| hint.contains("example.g.Robot"))),
+            "{position}: {lines:#?}"
+        );
+    }
+}
+
+#[test]
+fn an_attribute_no_actor_declares_is_refused_in_every_row_reading_position() {
+    for (position, grants, location) in positions() {
+        let bind = grants.bind.replace("caller.account_id", "caller.tenant_id");
+        let rename = grants
+            .rename
+            .replace("caller.account_id", "caller.tenant_id");
+        let body = Grants {
+            bind: &bind,
+            rename: &rename,
+            ..grants
+        }
+        .render();
+        let lines = refusals_at(&body, location);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("undeclared_reference") && line.contains("tenant_id")),
+            "{position}: {lines:#?}"
+        );
+    }
+}
+
+#[test]
+fn an_ordering_or_a_literal_against_the_caller_stays_unobservable_in_a_row_reading_guard() {
+    for (position, grants, location) in positions() {
+        for (from, to) in [
+            (
+                "account_id != caller.account_id",
+                "account_id < caller.account_id",
+            ),
+            (
+                "account_id == caller.account_id",
+                "account_id < caller.account_id",
+            ),
+            (
+                "account_id != caller.account_id",
+                "caller.account_id == \"x\"",
+            ),
+            (
+                "account_id == caller.account_id",
+                "caller.account_id == \"x\"",
+            ),
+        ] {
+            let bind = grants.bind.replace(from, to);
+            let rename = grants.rename.replace(from, to);
+            if bind == grants.bind && rename == grants.rename {
+                continue;
+            }
+            let body = Grants {
+                bind: &bind,
+                rename: &rename,
+                bind_input: grants.bind_input,
+                ..Grants::default()
+            }
+            .render();
+            let lines = refusals_at(&body, location);
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains("unobservable_fact") && line.contains("caller")),
+                "{position} with `{to}`: {lines:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_caller_compared_with_a_field_of_another_type_is_refused_in_a_row_reading_guard() {
+    let actors = GRANT_ACTORS.replace(
+        "{name: account_id, type: String}",
+        "{name: account_id, type: example.g.ParentId}",
+    );
+    let body = Grants {
+        actors: &actors,
+        ..Grants::default()
+    }
+    .render();
+    let lines = refusals_at(&body, "example.g.Bind.outcomes.elsewhere");
+    assert!(
+        lines.iter().any(|line| line.contains("type_mismatch")),
+        "{lines:#?}"
+    );
 }

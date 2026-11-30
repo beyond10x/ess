@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Format `ess/39`: every guard that reads rows reads the caller as `when_subject:` does. A `when_related:` predicate and each element of its `all:`, a row set's `where:` and `forall:`, and the `where:` of an `instances:` or `affects:` set effect compare `caller.<attribute>` with `==` or `!=` against a field, `when_related: {via: input.parent_id, predicate: account_id != caller.account_id}`. An attribute that an actor able to invoke the command does not declare is refused as `conflicting_declaration` or `undeclared_reference`, the hint naming the actor. A refusal guarded so is decided by the caller and answered `403`. Below `ess/39` each such read is refused as `unsupported_format_version` naming `ess/39`; a model without one keeps its IR bytes (beyond10x/ess#636).
+
 ## [0.99.22] — 2026-11-29
 
 ### Fixed

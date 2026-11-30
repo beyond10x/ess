@@ -1,4 +1,4 @@
-#	models=427	commands=924
+#	models=428	commands=926
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	ir=c87449d062a2da60a227a5a4fe21bf6e78c1108f81fca3463834272ed4c44788:14663
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker.ops.Record	default: recorded
 crates/edge/ess-cli/tests/fixtures/bounded-accessor.yaml	ir=d47970055f083eda582673dfe528f0af87f902defa07339aa014f6c8d50be57f:5099
@@ -464,6 +464,9 @@ crates/verify/ess-conformance/tests/fixtures/caller-key-unique-across-callers.ya
 crates/verify/ess-conformance/tests/fixtures/caller-key-unique-across-callers.yaml	repro.names.TakeName	present_related: taken | default: took
 crates/verify/ess-conformance/tests/fixtures/caller-model-seed/attr/system.yaml	ASSEMBLE
 crates/verify/ess-conformance/tests/fixtures/caller-model-seed/plain/system.yaml	ASSEMBLE
+crates/verify/ess-conformance/tests/fixtures/caller-row-guards.yaml	ir=a64d45d111446e4b612d70715a1ac28f8cbc509cf7038af515ca44b08ca1fddf:12822
+crates/verify/ess-conformance/tests/fixtures/caller-row-guards.yaml	example.g.Bind	present_related: missing, elsewhere | default: bound
+crates/verify/ess-conformance/tests/fixtures/caller-row-guards.yaml	example.g.Open	default: opened
 crates/verify/ess-conformance/tests/fixtures/caller-struct-identity.yaml	ir=56f60d673823ca2ea0d4e35e6e9ef58dbc50b1652db15ae13a4ecf3d4a285c24:6381
 crates/verify/ess-conformance/tests/fixtures/caller-struct-identity.yaml	demo.box.OpenBox	existence: exists | default: opened
 crates/verify/ess-conformance/tests/fixtures/caller-swap-command-under-test.yaml	ir=c7c77159f852902bbc7e3419be89be860f0096c1a4f71f17621420ab41d17b56:21800
