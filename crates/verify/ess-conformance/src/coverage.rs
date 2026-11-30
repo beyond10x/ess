@@ -980,17 +980,38 @@ impl AdmittedInput {
         }
     }
     /// Narrow only IDs, preserving the entire admitted inventory and every original parent.
+    ///
+    /// The new document is admitted from its bytes and checked against its parent as
+    /// [`Self::from_json`] checks each pair; the chain above it is `self`, admitted already, and is
+    /// not parsed again. Parsing it again cost one admission per ancestor on every selection, so a
+    /// lineage selected generation by generation cost the square of its depth.
     pub fn select(&self, ids: &[ScenarioId]) -> Result<Self, AdmissionError> {
         let inventory = narrowed_inventory(&self.selected, ids)?;
         let mut suite = self.selected.suite().clone();
         suite
             .scenarios
             .retain(|id, _| ids.binary_search(id).is_ok());
-        let text = suite_document(&suite, &inventory)?;
-        let mut document = self.document();
-        document.parent_suites.insert(0, document.suite_json);
-        document.suite_json = text;
-        Self::from_json(&document.to_canonical_json()?)
+        let selected = AdmittedSuite::parse(&suite_document(&suite, &inventory)?)?;
+        require(
+            selected.coverage().is_some(),
+            "input/1 requires coverage suite/5, suite/7 or suite/9",
+        )?;
+        require(
+            selected.digest() != self.selected.digest(),
+            "duplicate suite in parent chain",
+        )?;
+        validate_parent(&selected, &self.selected)?;
+        require(
+            self.parents
+                .iter()
+                .all(|parent| parent.digest() != selected.digest()),
+            "duplicate suite in parent chain",
+        )?;
+        let parents = std::iter::once(&self.selected)
+            .chain(&self.parents)
+            .cloned()
+            .collect();
+        Ok(Self { selected, parents })
     }
 }
 

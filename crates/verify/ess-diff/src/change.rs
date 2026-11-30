@@ -431,6 +431,13 @@ impl SemanticChange {
     pub fn minimum_format(&self) -> u32 {
         match self {
             Self::Type {
+                changed:
+                    TypeChange::RepresentationChanged {
+                        admits: Some(_), ..
+                    },
+                ..
+            } => crate::admits::ADMITS_DELTA_FORMAT,
+            Self::Type {
                 changed: TypeChange::UndeclaredFieldsChanged { .. },
                 ..
             }
@@ -1004,11 +1011,19 @@ pub enum TypeChange {
         after: String,
     },
     /// A newtype wraps something else now.
+    ///
+    /// Where both revisions' newtype chains end at the same type and no type along either declares
+    /// a `reading:`, it records what each revision admits (`ess-diff/25`) and is related by those
+    /// values, as the same constraints written on the type itself are ([`crate::admits`]).
+    /// Anywhere else it is `Changed`.
     RepresentationChanged {
         /// The type it wrapped.
         before: String,
         /// The type it wraps.
         after: String,
+        /// What each revision admits, read through every newtype it wraps.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        admits: Option<Box<crate::admits::Admits>>,
     },
     /// A struct gained a field.
     FieldAdded {
@@ -1330,6 +1345,26 @@ impl TypeChange {
         )
     }
 
+    /// [`Self::describe`] for a representation change: what it wraps, and what the values it
+    /// admits do where they were compared.
+    fn rewrap_clause(&self) -> String {
+        let Self::RepresentationChanged {
+            before,
+            after,
+            admits,
+        } = self
+        else {
+            unreachable!("only a representation change is described here");
+        };
+        match admits {
+            Some(admits) => format!(
+                "wraps `{after}` instead of `{before}`; {}",
+                admits.describe()
+            ),
+            None => format!("wraps `{after}` instead of `{before}`"),
+        }
+    }
+
     /// The member inside the type that moved, where the change names one.
     fn member(&self) -> Option<String> {
         match self {
@@ -1369,6 +1404,10 @@ impl TypeChange {
             Self::AlphabetChanged { before, after } => {
                 alphabet_relation(before.as_deref(), after.as_deref())
             }
+            Self::RepresentationChanged {
+                admits: Some(admits),
+                ..
+            } => admits.relation(),
             Self::PrefixAdded { after } => prefix_relation(None, Some(after)),
             Self::PrefixRemoved { before } => prefix_relation(Some(before), None),
             Self::PrefixChanged { before, after } => prefix_relation(Some(before), Some(after)),
@@ -1386,9 +1425,7 @@ impl TypeChange {
             Self::Added => "declared".to_owned(),
             Self::Removed => "no longer declared".to_owned(),
             Self::KindChanged { before, after } => format!("a {before} became a {after}"),
-            Self::RepresentationChanged { before, after } => {
-                format!("wraps `{after}` instead of `{before}`")
-            }
+            Self::RepresentationChanged { .. } => self.rewrap_clause(),
             Self::FieldAdded { field, type_ref } => format!("field `{field}: {type_ref}` added"),
             Self::FieldRemoved { field } => format!("field `{field}` removed"),
             Self::FieldTypeChanged {
@@ -3918,12 +3955,34 @@ mod tests {
     fn delta_format_24_is_open_and_the_step_kinds_ask_for_it() {
         let opened = crate::DeltaFormat::parse("ess-diff/24").expect("a well formed version");
         assert!(opened.is_supported());
-        assert_eq!(crate::SUPPORTED_DELTA_FORMATS.last(), Some(&24));
-        assert!(!crate::DeltaFormat::parse("ess-diff/25")
-            .expect("a well formed version")
-            .is_supported());
         assert_eq!(ORDERED_DELTA_FORMAT, 23);
         assert_eq!(STEPS_DELTA_FORMAT, 24);
+    }
+
+    /// `ess-diff/25` is the newest: a rewrapped newtype's admitted values ask for it.
+    #[test]
+    fn delta_format_25_is_the_newest_and_a_rewrap_s_admitted_values_ask_for_it() {
+        let opened = crate::DeltaFormat::parse("ess-diff/25").expect("a well formed version");
+        assert!(opened.is_supported());
+        assert_eq!(crate::SUPPORTED_DELTA_FORMATS.last(), Some(&25));
+        assert!(!crate::DeltaFormat::parse("ess-diff/26")
+            .expect("a well formed version")
+            .is_supported());
+        assert_eq!(crate::admits::ADMITS_DELTA_FORMAT, 25);
+        let rewrap = |admits| SemanticChange::Type {
+            subject: declared_type("keypad.dial.KeySequence"),
+            changed: TypeChange::RepresentationChanged {
+                before: "String".to_owned(),
+                after: "keypad.dial.Keys".to_owned(),
+                admits,
+            },
+        };
+        assert_eq!(rewrap(None).minimum_format(), 1);
+        let admits = crate::admits::Admits {
+            before: crate::admits::AdmittedValues::default(),
+            after: crate::admits::AdmittedValues::default(),
+        };
+        assert_eq!(rewrap(Some(Box::new(admits))).minimum_format(), 25);
     }
 
     #[test]

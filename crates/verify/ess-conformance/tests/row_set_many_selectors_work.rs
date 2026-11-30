@@ -20,7 +20,8 @@ use ess_compiler::resolve::compile;
 use ess_compiler::source::SourceMap;
 use ess_conformance::synthesize::{
     row_set_arrangements_tried, row_set_preparations, row_set_preparations_unkept,
-    row_set_selectors_arranged, synthesize, with_jobs, Preparations, Synthesis,
+    row_set_rows_searched, row_set_selectors_arranged, synthesize, with_jobs, Preparations,
+    Synthesis,
 };
 use ess_domain::spec::{RawSpecFile, Specification};
 use ess_domain::system::Source;
@@ -321,8 +322,10 @@ views:
 const SELECTORS_BOUND: u64 = 600;
 
 /// The arrangements the synthesis of [`approvals`]`(3)` tries: reusing what an attempt arranged
-/// changes none of them.
-const APPROVALS_TRIED: u64 = 308;
+/// changes none of them. 308 while every attempt giving lines to a `line-f<i>` selector was tried
+/// for a branch answering after that refusal, which needs those lines absent; after the first such
+/// attempt failed, each of them failed too.
+const APPROVALS_TRIED: u64 = 75;
 
 #[test]
 fn a_command_refusing_on_several_row_sets_arranges_each_prefix_once() {
@@ -485,4 +488,284 @@ fn the_bounded_search_is_deterministic() {
         format!("{:?}", first.refusals),
         format!("{:?}", second.refusals)
     );
+}
+
+/// A board of cards and of pins between them, with [`board`]'s rules written in at `RULES`.
+const BOARD: &str = "format: ess/37
+system: demo
+version: v1
+domain: demo.board
+types:
+  - {name: demo.board.BoardId, kind: newtype, of: Uuid}
+  - {name: demo.board.CardId, kind: newtype, of: Uuid}
+  - {name: demo.board.PinId, kind: newtype, of: Uuid}
+  - {name: demo.board.Kind, kind: enum, variants: [A, B, K0, K1, K2, K3, K4, K5, K6, K7, Other]}
+entities:
+  - name: demo.board.Board
+    identity: {name: board_id, type: demo.board.BoardId}
+    fields:
+      - {name: title, type: String}
+    lifecycle:
+      initial: Draft
+      states: [Draft, Closed]
+      terminal: [Closed]
+      transitions:
+        - {name: close, from: [Draft], to: Closed}
+  - name: demo.board.Card
+    identity: {name: card_id, type: demo.board.CardId}
+    fields:
+      - {name: board_id, type: demo.board.BoardId}
+      - {name: kind, type: demo.board.Kind}
+      - {name: name, type: String}
+      - {name: parent_id, type: Optional<demo.board.CardId>}
+    relations:
+      - {name: parent, kind: references, target: demo.board.Card, cardinality: one, via: parent_id}
+    lifecycle:
+      initial: Present
+      states: [Present]
+      terminal: [Present]
+  - name: demo.board.Pin
+    identity: {name: pin_id, type: demo.board.PinId}
+    fields:
+      - {name: board_id, type: demo.board.BoardId}
+      - {name: from_card_id, type: demo.board.CardId}
+      - {name: to_card_id, type: demo.board.CardId}
+      - {name: label, type: String}
+    relations:
+      - {name: from, kind: references, target: demo.board.Card, cardinality: one, via: from_card_id}
+      - {name: to, kind: references, target: demo.board.Card, cardinality: one, via: to_card_id}
+    lifecycle:
+      initial: Present
+      states: [Present]
+      terminal: [Present]
+errors:
+  - {name: demo.board.Refused, summary: Refused., fields: []}
+events:
+  - name: demo.board.Opened
+    fields:
+      - {name: board_id, type: demo.board.BoardId}
+  - name: demo.board.CardAdded
+    fields:
+      - {name: card_id, type: demo.board.CardId}
+  - name: demo.board.PinAdded
+    fields:
+      - {name: pin_id, type: demo.board.PinId}
+  - name: demo.board.Closed
+    fields:
+      - {name: board_id, type: demo.board.BoardId}
+commands:
+  - name: demo.board.OpenBoard
+    input:
+      - {name: board_id, type: demo.board.BoardId}
+      - {name: title, type: String}
+    outcomes:
+      - name: opened
+        creates: demo.board.Board
+        instance: board_id
+        sets: {title: input.title}
+        emits: [demo.board.Opened]
+        payload:
+          demo.board.Opened: {board_id: input.board_id}
+  - name: demo.board.AddCard
+    input:
+      - {name: card_id, type: demo.board.CardId}
+      - {name: board_id, type: demo.board.BoardId}
+      - {name: kind, type: demo.board.Kind}
+      - {name: name, type: String}
+    outcomes:
+      - name: no-such-board
+        when_related: {via: input.board_id, exists: false}
+        error: demo.board.Refused
+      - name: board-closed
+        when_related: {via: input.board_id, predicate: state != Draft}
+        error: demo.board.Refused
+      - name: name-taken
+        when_related:
+          entity: demo.board.Card
+          where:
+            all:
+              - board_id == input.board_id
+              - name == input.name
+          exists: true
+        error: demo.board.Refused
+      - name: added
+        creates: demo.board.Card
+        instance: card_id
+        sets: {board_id: input.board_id, kind: input.kind, name: input.name}
+        emits: [demo.board.CardAdded]
+        payload:
+          demo.board.CardAdded: {card_id: input.card_id}
+  - name: demo.board.AddPin
+    input:
+      - {name: pin_id, type: demo.board.PinId}
+      - {name: board_id, type: demo.board.BoardId}
+      - {name: from_card_id, type: demo.board.CardId}
+      - {name: to_card_id, type: demo.board.CardId}
+      - {name: label, type: String}
+    outcomes:
+      - name: no-such-board
+        when_related: {via: input.board_id, exists: false}
+        error: demo.board.Refused
+      - name: unknown-from
+        when_related: {via: input.from_card_id, exists: false}
+        error: demo.board.Refused
+      - name: unknown-to
+        when_related: {via: input.to_card_id, exists: false}
+        error: demo.board.Refused
+      - name: board-closed
+        when_related: {via: input.board_id, predicate: state != Draft}
+        error: demo.board.Refused
+      - name: foreign-from
+        when_related: {via: input.from_card_id, predicate: board_id != input.board_id}
+        error: demo.board.Refused
+      - name: foreign-to
+        when_related: {via: input.to_card_id, predicate: board_id != input.board_id}
+        error: demo.board.Refused
+      - name: second-pin
+        when_related:
+          entity: demo.board.Pin
+          where:
+            all:
+              - to_card_id == input.to_card_id
+              - label == input.label
+          exists: true
+        error: demo.board.Refused
+      - name: added
+        creates: demo.board.Pin
+        instance: pin_id
+        sets: {board_id: input.board_id, from_card_id: input.from_card_id, to_card_id: input.to_card_id, label: input.label}
+        emits: [demo.board.PinAdded]
+        payload:
+          demo.board.PinAdded: {pin_id: input.pin_id}
+  - name: demo.board.PlaceCard
+    input:
+      - {name: card_id, type: demo.board.CardId}
+      - {name: parent_id, type: demo.board.CardId}
+    outcomes:
+      - name: no-such-card
+        unknown_instance: true
+        error: demo.board.Refused
+      - name: unknown-parent
+        when_related: {via: input.parent_id, exists: false}
+        error: demo.board.Refused
+      - name: placed
+        updates: demo.board.Card
+        instance: card_id
+        sets: {parent_id: input.parent_id}
+        emits: [demo.board.CardAdded]
+        payload:
+          demo.board.CardAdded: {card_id: input.card_id}
+  - name: demo.board.Close
+    input:
+      - {name: board_id, type: demo.board.BoardId}
+    outcomes:
+      - name: no-such-board
+        unknown_instance: true
+        error: demo.board.Refused
+      - name: empty
+        when_related:
+          entity: demo.board.Card
+          where: board_id == input.board_id
+          exists: false
+        error: demo.board.Refused
+      - name: loose-a
+        when_related:
+          entity: demo.board.Card
+          where:
+            all:
+              - board_id == input.board_id
+              - kind == A
+              - not defined(parent_id)
+          exists: true
+        error: demo.board.Refused
+      - name: loose-b
+        when_related:
+          entity: demo.board.Card
+          where:
+            all:
+              - board_id == input.board_id
+              - kind == B
+              - not defined(parent_id)
+          exists: true
+        error: demo.board.Refused
+RULES      - name: closed
+        moves: demo.board.Board.close
+        instance: board_id
+        emits: [demo.board.Closed]
+        payload:
+          demo.board.Closed: {board_id: input.board_id}
+      - name: wrong-state
+        wrong_state: true
+        error: demo.board.Refused
+";
+
+/// `board`'s rule `rule`: `Close` is refused while a card of kind `K<rule>` on the board has no pin
+/// labelled `L<rule>` to it, a row-set refusal whose filter carries a not-exists related-row test.
+fn board_rule(rule: usize) -> String {
+    format!(
+        "      - name: rule-{rule}\n        when_related:\n          entity: demo.board.Card\n          \
+         where:\n            all:\n              - board_id == input.board_id\n              - kind == \
+         K{rule}\n              - not:\n                  exists:\n                    in: {{entity: \
+         demo.board.Pin}}\n                    as: pin\n                    that:\n                      \
+         all:\n                        - pin.to_card_id == card_id\n                        - \
+         pin.label == \"L{rule}\"\n          exists: true\n        error: demo.board.Refused\n"
+    )
+}
+
+/// A board whose `Close` is refused while the board has no card (`empty`), while a card of kind A
+/// or B has no parent (`loose-a`, `loose-b`), and by `rules` rules of [`board_rule`].
+fn board(rules: usize) -> String {
+    BOARD.replacen("RULES", &(0..rules).map(board_rule).collect::<String>(), 1)
+}
+
+/// The most rows the synthesis of [`board`] may search for, at two and at four rules: 221 and 377
+/// when a search asked again is answered from memory and no attempt gives rows to a selector
+/// `empty` needs empty after one failed; 18,914 and 59,354 before.
+const BOARD_SEARCHED_BOUND: [u64; 2] = [300, 500];
+
+/// `Close` reads one selector per refusal over the board's cards. `empty` holds only while the
+/// board has no card, so every attempt giving a card to any other selector fails behind it, and
+/// each failure searched the creator of each decoy and each selected row again with the same
+/// arguments: two rules more tripled the rows searched (18,914 at two rules, 59,354 at four; 246 s
+/// for both in a debug build). Now two rules more add fewer rows than two rules cost.
+#[test]
+fn rules_beside_a_refusal_needing_no_rows_add_searches_linearly() {
+    let searched = |rules: usize| {
+        let ir = compiled(&board(rules));
+        let (synthesis, searched) = with_jobs(NonZeroUsize::MIN, || {
+            row_set_rows_searched(|| synthesize(&ir))
+        });
+        let closes: Vec<String> = synthesis
+            .suite
+            .scenarios
+            .keys()
+            .map(ToString::to_string)
+            .filter(|id| id.starts_with("demo.board.Close/"))
+            .collect();
+        (searched, closes)
+    };
+    let (two, two_closes) = searched(2);
+    let (four, four_closes) = searched(4);
+    assert!(
+        two <= BOARD_SEARCHED_BOUND[0] && four <= BOARD_SEARCHED_BOUND[1],
+        "{two} rows searched at two rules and {four} at four, more than {BOARD_SEARCHED_BOUND:?}"
+    );
+    assert!(
+        four - two <= two,
+        "two rules more searched {} rows, more than the {two} of two rules",
+        four - two
+    );
+    for closes in [two_closes, four_closes] {
+        assert_eq!(
+            closes,
+            [
+                "demo.board.Close/outcome/empty",
+                "demo.board.Close/outcome/loose-a",
+                "demo.board.Close/outcome/loose-b",
+                "demo.board.Close/outcome/no-such-board",
+                "demo.board.Close/outcome/rule-0",
+            ],
+            "the scenarios of `Close`"
+        );
+    }
 }

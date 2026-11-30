@@ -3630,6 +3630,56 @@ impl<'a> Writer<'a> {
         minted
     }
 
+    /// `read`, a value declared `declared`, as the `read_as` its branch reads it as. A read its
+    /// branch proves present (ess/16, ess/27) is typed `T` over a declared `Optional<T>`, and the
+    /// value is taken out of the pointer; the guard that selected the branch excludes a nil one,
+    /// which would answer the typed refusal of a request the model declares no outcome for.
+    fn narrowed(
+        &mut self,
+        declared: Option<&ResolvedTypeRef>,
+        read_as: &ResolvedTypeRef,
+        read: String,
+    ) -> String {
+        if !declared.is_some_and(|declared| declared.is_optional() && !read_as.is_optional()) {
+            return read;
+        }
+        self.uses.helpers.insert("undeclared");
+        self.lines.open(&format!("if {read} == nil {{"));
+        self.lines.push(&format!(
+            "return nil, undeclared({})",
+            go_string(&self.command.name.to_string())
+        ));
+        self.lines.close("}");
+        format!("*{read}")
+    }
+
+    /// `read`, a value of `source`, as its field's own type: through the generated crossing of its
+    /// declared conversion, which the plan admits only where it is mechanical; wrapped present
+    /// where the field is the `Optional` of it; else as it is.
+    fn filled(
+        &mut self,
+        field: &ResolvedPayloadField,
+        source: &ResolvedTypeRef,
+        read: &str,
+    ) -> String {
+        if field.conversion.is_some() {
+            let (declared, mechanical) =
+                crate::plan::mechanical_crossing(self.ir, source, &field.target_type)
+                    .expect("the plan admits a declared conversion only where it is mechanical");
+            let function = self.emit.qualify(
+                self.emit.layout.package_of(mechanical.owner().name()),
+                self.emit
+                    .layout
+                    .convert(&crate::plan::conversion_source(declared)),
+            );
+            format!("{function}({read})")
+        } else if *source == field.target_type {
+            read.to_owned()
+        } else {
+            self.some(read)
+        }
+    }
+
     /// `some(<expression>)`.
     fn some(&mut self, expression: &str) -> String {
         self.uses.helpers.insert("some");
@@ -3683,11 +3733,14 @@ impl<'a> Writer<'a> {
                 type_ref,
             } => {
                 let read = self.input_value(source);
-                if type_ref == target {
-                    read
-                } else {
-                    self.some(&read)
-                }
+                let declared = self
+                    .command
+                    .input
+                    .iter()
+                    .find(|input| input.name == *source)
+                    .map(|input| &input.type_ref);
+                let read = self.narrowed(declared, type_ref, read);
+                self.filled(field, type_ref, &read)
             }
             ResolvedPayloadValue::SubjectField {
                 field: source,
@@ -3696,11 +3749,12 @@ impl<'a> Writer<'a> {
                 let (row, entity) =
                     before.expect("the plan admits `{subject:}` only where a row is held");
                 let read = format!("{row}.{}", Self::data_member(entity, source));
-                if type_ref == target {
-                    read
-                } else {
-                    self.some(&read)
-                }
+                let declared = std::iter::once(&entity.identity)
+                    .chain(&entity.fields)
+                    .find(|stored| stored.name == *source)
+                    .map(|stored| &stored.type_ref);
+                let read = self.narrowed(declared, type_ref, read);
+                self.filled(field, type_ref, &read)
             }
             ResolvedPayloadValue::CallerAttribute {
                 attribute,

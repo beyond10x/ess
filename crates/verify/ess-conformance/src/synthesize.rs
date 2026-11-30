@@ -3580,6 +3580,15 @@ pub fn row_set_selectors_arranged<R>(run: impl FnOnce() -> R) -> (R, u64) {
     row_set::selectors_counting(run)
 }
 
+/// What `run` returns, and how many rows the row-set strategy searched for while it ran, on every
+/// thread the synthesis used, by creating rows toward a decoy's, a selected row's or a related
+/// row's goal rather than taking what an earlier search with the same arguments found: the work a
+/// test bounds where a wall-clock bound would depend on the machine. Not part of the suite.
+#[doc(hidden)]
+pub fn row_set_rows_searched<R>(run: impl FnOnce() -> R) -> (R, u64) {
+    row_set::searches_counting(run)
+}
+
 /// What `run` returns, and how many times a creating branch's rows were arranged on this thread
 /// while it ran rather than answered from what the synthesis made before: the work a test bounds
 /// where a wall-clock bound would depend on the machine (beyond10x/ess#633). Not part of the suite.

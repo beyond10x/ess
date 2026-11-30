@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+## [0.99.24] — 2026-11-30
+
+### Added
+
+- `cargo xtask perf synth` measures the wall time, CPU time and peak memory of `ess verify conform synthesize` over the models of `perf/benchmarks.yaml`, `--record` appends the record to `perf/synthesis.jsonl` and `--compare` fails on a regression against an earlier record or a floor release. A performance lane runs it on every release candidate and nightly, and a benchmark input may carry a known regression named by its open story.
+
+### Fixed
+
+- `ess generate synthesize` counts every answer a generated server refuses to start without as a plan obligation, lists it in `PLAN.md` and names it at startup by the same source: a required value the specification leaves to the implementation (`{generated: true}` over a `String`, `Decimal` or enum) as `assigned value: notebook.notes.AddNote/added/sets.text`, a caller attribute a served command reads as `caller attribute: notebook.notes.AddNote/caller.author`, and an external branch as `external branch answer: notebook.notes.AddNote/declined`. The summary said `0 obligation(s)` while the server refused to start, naming only a type (`assigned value: String`) or an attribute (`caller attribute: author`).
+- `ess generate synthesize` generates a command that copies a value its branch proves present: an `Optional` input under `when: defined(label)` or in the default beside a refusal of its absence, or a stored `Optional` under `when_subject: {predicate: defined(note)}`, into a field of the present type. The Rust and Go behaviours take the value out of the `Optional`; the command was an obligation named by the read, and a served component accepting it did not start.
+- `ess generate synthesize` generates a declared conversion that carries a newtype's representation unchanged into the representation itself or into the `Optional` of it or of another newtype (`from: Label, to: Optional<String>`), and a command whose value crosses a mechanical conversion, a newtype-to-newtype one included. Only the newtype-to-newtype crossing was generated, a command whose value crossed any declared conversion was an obligation, and a served component accepting it did not start.
+- `ess specify validate` refuses unquoted text on the right of a comparison that is a call but no function of exactly one fact (`digest != hex(sha256(tuple(route, input.body)))`), in every format, and from `ess/22` a String compared with an operator between facts (`digest != route + input.body`), where each was kept as the text it spells: a name that is no function as `undeclared_reference` naming the functions, anything else as `type_mismatch`; quoted, the text is the literal it spells.
+- `ess verify diff --compatibility` classes a newtype that comes to wrap another newtype by the values each revision admits, read through every newtype it wraps, in the new `ess-diff/25`: an alphabet reached through the new base narrows, and is breaking, as the same alphabet written on the type itself; the same values are compatible. It was `changed` and `unknown`, so `--fail-on breaking` passed the narrowing.
+
+Language: 0 general, 0 one-to-one, 0 part (general share 0%; cumulative 17%).
+
+## [0.99.23] — 2026-11-29
+
+### Fixed
+
+- `ess verify conform synthesize` answers a creator search the row-set count search asked before under the same arguments from memory, and stops trying count vectors that give rows to a selector another refusal of the branch needs empty once one has failed: a command with several row-set refusals whose filters test that a related row does not exist took time that grew with each such refusal (twice as long per refusal), and every suite keeps its bytes.
+- `ess verify conform synthesize` decides a guard over a related row that compares one of its fields with the input naming the row the command acts on (`when_related: {via: input.review_id, predicate: change_id != input.change_id}`) on the identity of the row the scenario is sent naming. It was decided on another value of that input, so a review of another change was taken for one of the change sent: the scenario of a later refusal (`head != input.head`) failed against a target answering the earlier one. Such a branch no arrangement reaches is refused with `ESS-SYNTH-003`, as before 0.99.20.
+- `ess verify conform synthesize` settles a field a row copies from a related row at its creation (`sharing: {related: {via: input.workspace_id, field: sharing}}`) from the related row an arranging move points that creation at. The value copied from the row it named before was kept, so a scenario expected `SharedReadOnly` on a lease created on an `Exclusive` workspace and failed against the interpreted target.
+
+Language: 0 general, 0 one-to-one, 0 part (general share 0%; cumulative 17%).
+
 ## [0.99.22] — 2026-11-29
 
 ### Fixed

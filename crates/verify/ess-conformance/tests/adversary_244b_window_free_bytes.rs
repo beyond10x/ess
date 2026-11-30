@@ -8,7 +8,7 @@
 //! directory.
 //!
 //! The models are compared in eight slow-lane slices dealt round by walk position, and the one
-//! model whose synthesis alone takes about a minute (`UNAFFORDABLE`) in the test of every model,
+//! model whose synthesis costs the most (`UNAFFORDABLE`) in the test of every model,
 //! which also checks that every pinned model is still found. A slice reads the synthesis of each
 //! file as written from the synthesized corpus (`tests/support_corpus`, written once per run by
 //! `task synthesized-corpus`), and of a relabelled file that compiles to the same IR too; it
@@ -957,9 +957,11 @@ const INTENDED: &[(&str, &str)] = &[
     ),
 ];
 
-/// The models no slice below makes: synthesis of `conditional-measures-generated.yaml` alone takes
-/// 55 to 60 s in a debug build on the build node (2026-11-29, at one job as at sixteen), so the test
-/// of every model makes it, beside its checks of the whole table, and the slices make the rest.
+/// The models no slice below makes: synthesis of `conditional-measures-generated.yaml`, the most
+/// costly one, the test of every model makes, beside its checks of the whole table (the synthesized
+/// corpus leaves it out), and the slices make the rest. It took 55 to 60 s in a debug build on the
+/// build node (2026-11-29) while the arrangement search decided the same row again for every
+/// pattern holding it; it decides each row once since 2026-11-30.
 const UNAFFORDABLE: &[&str] = support_corpus::UNAFFORDABLE;
 
 /// How many slices the models other than [`UNAFFORDABLE`] are dealt into. The walk over every
@@ -995,7 +997,7 @@ fn compare(here: &[(String, String)]) -> usize {
 
 /// Every pinned model is still found, every intended move names a pinned model, and the models no
 /// slice makes keep their bytes; a slice below compares each other model.
-#[ignore = "slow lane: synthesizes conditional-measures-generated, 55 to 60 s in a debug build"]
+#[ignore = "slow lane: synthesizes conditional-measures-generated, the most costly model"]
 #[test]
 fn adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a() {
     if let Ok(path) = std::env::var("ADV244B_WRITE") {

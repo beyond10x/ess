@@ -49,8 +49,9 @@ guard that always holds, not the default, and a runtime that tries branches in d
 take it before a refusal declared after it. Write the default with no `when:`.
 
 The synthesized suite checks the narrowing: the refusal's scenario sends no `account_id` and requires
-`account-missing`, and the success scenario sends one. Below `ess/16` the copy is refused as a
-`type_mismatch`, as it always has been.
+`account-missing`, and the success scenario sends one. The generated Rust and Go behaviours take the
+value out of the `Optional` in that branch, so the command is generated. Below `ess/16` the copy is
+refused as a `type_mismatch`, as it always has been.
 [Design](https://github.com/beyond10x/ess/blob/main/docs/design/optional-input-narrowing.md).
 
 ## From `ess/27`: what a branch's own guard establishes
@@ -75,6 +76,7 @@ stored reference names, `when_related: {via: incident_id, …}`, reads that reco
 with `{subject: …}` (beyond10x/ess#555): the record was read to follow the reference.
 
 The suite
-asserts each value in the error. The generated Rust and Go behaviours keep such a command an
-obligation, named by the read. Below `ess/27` each read keeps its refusal, the hint naming
-`ess/27`.
+asserts each value in the error. The generated Rust and Go behaviours take a `{subject: …}` value
+out of the row's `Optional`, as they take a narrowed input out of the request's. A `{related: …}`
+read keeps its command an obligation, as every `{related:}` read does. Below `ess/27` each read
+keeps its refusal, the hint naming `ess/27`.

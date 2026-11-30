@@ -5,11 +5,13 @@
 //! organization rule `Tests stay fast` names (an expensive product is made once, never per test).
 //! `task synthesized-corpus` runs the ignored `write_the_synthesized_corpus`
 //! (`tests/synthesized_corpus.rs`), which writes one [`Entry`] per model of [`models`] to
-//! `corpus.jsonl` under `ESS_SYNTHESIZED_CORPUS_WRITE`, and last a `key` naming the tree and the
-//! build it was written from ([`key`]). A test reads it through [`entries`] where
-//! `ESS_SYNTHESIZED_CORPUS` names the directory (`task test-slow` sets it), refuses one whose key
-//! is not this tree's, and makes the entries itself where the variable is unset, so a bare
-//! `cargo test` still runs.
+//! `corpus.jsonl` under `ESS_SYNTHESIZED_CORPUS_WRITE` and one [`AtJobs`] per model to
+//! `jobs-1.jsonl`, and last a `key` naming the tree and the build it was written from ([`key`]);
+//! then one generator per other job count of [`JOBS`] adds `jobs-<n>.jsonl` ([`write_at`]), each a
+//! test of its own under the 60 s a test may take. A test reads it through [`entries`] and
+//! [`lines_at`] where `ESS_SYNTHESIZED_CORPUS` names the directory (`task test-slow` sets it),
+//! refuses one whose key is not this tree's, and makes the entries itself where the variable is
+//! unset, so a bare `cargo test` still runs.
 //!
 //! The walker is the one `synthesis_suite_bytes_table.rs` pins every model's bytes with: each ESS
 //! source file alone, and each directory holding a `system.yaml` as one system, as the `ess` CLI
@@ -40,8 +42,9 @@ pub const CORPUS: &str = "ESS_SYNTHESIZED_CORPUS";
 pub const CORPUS_WRITE: &str = "ESS_SYNTHESIZED_CORPUS_WRITE";
 
 /// The models no walk synthesizes, each pinned as `EXCLUDED` in the whole-suite table:
-/// synthesis of `conditional-measures-generated.yaml` takes minutes in a debug build (about 224
-/// seconds measured). Its suite bytes are pinned by the slow probe
+/// `conditional-measures-generated.yaml` is the most costly to synthesize (about 224 s in a debug
+/// build once, 55 to 60 s on 2026-11-29, about 20 s since the arrangement search decides each row
+/// once, 2026-11-30). Its suite bytes are pinned by the slow probe
 /// `adversary_244b_window_free_bytes` (`#[ignore = "slow lane: ..."]`, run by `task test-slow`), as
 /// `external_beside_held_guard.rs` excludes it.
 pub const UNAFFORDABLE: &[&str] =
@@ -334,6 +337,11 @@ impl Entry {
 /// The entry of the model `label`: compiled, then synthesized at the job count of the thread
 /// (`with_jobs`).
 pub fn entry(label: &str, model: Model) -> Entry {
+    entry_of(label, &compiled(model))
+}
+
+/// [`entry`], of the model `label` as [`compiled`] compiled it.
+pub fn entry_of(label: &str, ir: &Result<EssIr, &'static str>) -> Entry {
     let stopped = |stage: &str| Entry {
         label: label.to_owned(),
         stage: stage.to_owned(),
@@ -345,20 +353,15 @@ pub fn entry(label: &str, model: Model) -> Entry {
     if UNAFFORDABLE.contains(&label) {
         return stopped("EXCLUDED");
     }
-    let ir = match compiled(model) {
+    let ir = match ir {
         Ok(ir) => ir,
         Err(stage) => return stopped(stage),
     };
-    let synthesis = match catch_unwind(AssertUnwindSafe(|| synthesize(&ir))) {
+    let synthesis = match catch_unwind(AssertUnwindSafe(|| synthesize(ir))) {
         Ok(synthesis) => synthesis,
         Err(panic) => {
-            let message = panic
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| panic.downcast_ref::<&str>().map(|it| (*it).to_owned()))
-                .unwrap_or_default();
             let mut entry = stopped("PANIC");
-            entry.panic = Some(message);
+            entry.panic = Some(panic_message(&*panic));
             return entry;
         }
     };
@@ -394,16 +397,105 @@ pub fn entry(label: &str, model: Model) -> Entry {
     }
 }
 
-/// The entries of the models of `models` whose label `keep` takes, each synthesized at one job, made
-/// on as many threads as the machine has, in walk order; with each one's time.
-pub fn made(models: Vec<(String, Model)>, keep: &dyn Fn(&str) -> bool) -> Vec<(Entry, Duration)> {
+/// The job counts the corpus synthesizes every model and component at: one, which the tables pin,
+/// and two and seven, for the check that synthesis writes the same bytes at any job count
+/// (`synthesis_suite_bytes_table.rs`).
+pub const JOBS: [usize; 3] = [1, 2, 7];
+
+/// What one model writes at one job count: its line of the whole-suite table and one line per
+/// component it declares.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AtJobs {
+    /// The model's label.
+    pub label: String,
+    /// The job count.
+    pub jobs: usize,
+    /// Its line of `tests/fixtures/synthesis-suite-bytes-table.tsv`, as [`Entry::line`].
+    pub line: String,
+    /// Its lines of `tests/fixtures/synthesis-component-suites-table.tsv` ([`component_lines`]).
+    pub components: Vec<String>,
+}
+
+/// The file of the corpus that holds every model's [`AtJobs`] at `jobs` jobs.
+pub fn jobs_file(jobs: usize) -> String {
+    format!("jobs-{jobs}.jsonl")
+}
+
+/// The message a panic carried.
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| panic.downcast_ref::<&str>().map(|it| (*it).to_owned()))
+        .unwrap_or_default()
+}
+
+/// One line per component of a model that compiles and declares one, synthesized at the job count
+/// of the thread: the component's suite and the scenarios it leaves to another component. A
+/// component whose synthesis panics has a `PANIC` line naming the message. None for any other model.
+pub fn component_lines(label: &str, ir: &Result<EssIr, &'static str>) -> Vec<String> {
+    if UNAFFORDABLE.contains(&label) {
+        return Vec::new();
+    }
+    let Ok(ir) = ir else {
+        return Vec::new();
+    };
+    ir.components()
+        .keys()
+        .map(|component| {
+            let made = catch_unwind(AssertUnwindSafe(|| {
+                ess_conformance::synthesize::synthesize_for(ir, component.as_str())
+                    .expect("a component the model declares is synthesized")
+            }));
+            let synthesis = match made {
+                Ok(synthesis) => synthesis,
+                Err(panic) => {
+                    return format!("{label}\t{component}\tPANIC {}", panic_message(&*panic));
+                }
+            };
+            let suite = synthesis
+                .suite
+                .to_canonical_json()
+                .unwrap_or_else(|error| format!("SUITE-ERROR {error:?}"));
+            format!(
+                "{label}\t{component}\tsuite={} {}\toutside={}",
+                synthesis.suite.scenarios.len(),
+                digest(suite.as_bytes()),
+                listed(&synthesis.outside),
+            )
+        })
+        .collect()
+}
+
+/// `jobs` as a job count.
+fn job_count(jobs: usize) -> NonZeroUsize {
+    NonZeroUsize::new(jobs).expect("a job count is positive")
+}
+
+/// What the model `label` writes at `jobs` jobs ([`AtJobs`]).
+pub fn at_jobs(label: &str, model: Model, jobs: usize) -> AtJobs {
+    let ir = compiled(model);
+    with_jobs(job_count(jobs), || AtJobs {
+        label: label.to_owned(),
+        jobs,
+        line: entry_of(label, &ir).line,
+        components: component_lines(label, &ir),
+    })
+}
+
+/// `make` of every model of `models` whose label `keep` takes, on as many threads as the machine
+/// has, in walk order; with each one's time.
+fn spread<T: Send>(
+    models: Vec<(String, Model)>,
+    keep: &dyn Fn(&str) -> bool,
+    make: &(dyn Fn(&str, Model) -> T + Sync),
+) -> Vec<(T, Duration)> {
     let work: Vec<Mutex<Option<(String, Model)>>> = models
         .into_iter()
         .filter(|(label, _)| keep(label))
         .map(|model| Mutex::new(Some(model)))
         .collect();
-    let done: Vec<Mutex<Option<(Entry, Duration)>>> =
-        work.iter().map(|_| Mutex::new(None)).collect();
+    let done: Vec<Mutex<Option<(T, Duration)>>> = work.iter().map(|_| Mutex::new(None)).collect();
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
     std::thread::scope(|scope| {
@@ -415,8 +507,8 @@ pub fn made(models: Vec<(String, Model)>, keep: &dyn Fn(&str) -> bool) -> Vec<(E
                 };
                 let (label, model) = slot.lock().unwrap().take().expect("each model once");
                 let started = Instant::now();
-                let made = with_jobs(NonZeroUsize::MIN, || entry(&label, model));
-                *done[at].lock().unwrap() = Some((made, started.elapsed()));
+                let product = make(&label, model);
+                *done[at].lock().unwrap() = Some((product, started.elapsed()));
             });
         }
     });
@@ -425,28 +517,79 @@ pub fn made(models: Vec<(String, Model)>, keep: &dyn Fn(&str) -> bool) -> Vec<(E
         .collect()
 }
 
-/// Writes the corpus of every model of this tree to `out`: `corpus.jsonl`, then `key`, so a
-/// corpus cut short has no key and is refused. Returns how many entries it wrote.
-pub fn write(out: &Path) -> usize {
-    let root = root();
-    let started = Instant::now();
-    let made = made(models(&root), &|_| true);
+/// The entries of the models of `models` whose label `keep` takes, each synthesized at one job, made
+/// on as many threads as the machine has, in walk order; with each one's time.
+pub fn made(models: Vec<(String, Model)>, keep: &dyn Fn(&str) -> bool) -> Vec<(Entry, Duration)> {
+    spread(models, keep, &|label, model| {
+        with_jobs(job_count(1), || entry(label, model))
+    })
+}
+
+/// What the models of `models` whose label `keep` takes write at `jobs` jobs, made as [`made`]
+/// makes the entries.
+pub fn made_at(
+    models: Vec<(String, Model)>,
+    keep: &dyn Fn(&str) -> bool,
+    jobs: usize,
+) -> Vec<(AtJobs, Duration)> {
+    spread(models, keep, &|label, model| at_jobs(label, model, jobs))
+}
+
+/// Prints the ten slowest of `made`, by label.
+fn print_slowest<T>(made: &[(T, Duration)], label: impl Fn(&T) -> &str) {
     let mut slowest: Vec<(Duration, &str)> = made
         .iter()
-        .map(|(entry, took)| (*took, entry.label.as_str()))
+        .map(|(entry, took)| (*took, label(entry)))
         .collect();
     slowest.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     for (took, label) in slowest.iter().take(10) {
         eprintln!("{:>9.3}s\t{label}", took.as_secs_f64());
     }
-    let _ = std::fs::remove_dir_all(out);
-    std::fs::create_dir_all(out).unwrap();
+}
+
+/// `items`, one JSON line each.
+fn json_lines<'i, T: Serialize + 'i>(items: impl IntoIterator<Item = &'i T>) -> String {
     let mut lines = String::new();
-    for (entry, _) in &made {
-        lines.push_str(&serde_json::to_string(entry).expect("an entry serializes"));
+    for item in items {
+        lines.push_str(&serde_json::to_string(item).expect("an entry serializes"));
         lines.push('\n');
     }
-    std::fs::write(out.join("corpus.jsonl"), lines).unwrap();
+    lines
+}
+
+/// Writes the corpus of every model of this tree at one job to `out`: `corpus.jsonl` ([`Entry`])
+/// and `jobs-1.jsonl` ([`AtJobs`]), made of one synthesis of each model, then `key`, so a corpus cut
+/// short has no key and is refused. [`write_at`] adds the other job counts. Returns how many
+/// entries it wrote.
+pub fn write(out: &Path) -> usize {
+    let root = root();
+    let started = Instant::now();
+    let made = spread(models(&root), &|_| true, &|label, model| {
+        let ir = compiled(model);
+        with_jobs(job_count(1), || {
+            let entry = entry_of(label, &ir);
+            let at = AtJobs {
+                label: label.to_owned(),
+                jobs: 1,
+                line: entry.line.clone(),
+                components: component_lines(label, &ir),
+            };
+            (entry, at)
+        })
+    });
+    print_slowest(&made, |(entry, _)| entry.label.as_str());
+    let _ = std::fs::remove_dir_all(out);
+    std::fs::create_dir_all(out).unwrap();
+    std::fs::write(
+        out.join("corpus.jsonl"),
+        json_lines(made.iter().map(|((entry, _), _)| entry)),
+    )
+    .unwrap();
+    std::fs::write(
+        out.join(jobs_file(1)),
+        json_lines(made.iter().map(|((_, at), _)| at)),
+    )
+    .unwrap();
     std::fs::write(out.join("key"), key(&root)).unwrap();
     eprintln!(
         "wrote {} entries to {} in {:.1} s",
@@ -457,9 +600,49 @@ pub fn write(out: &Path) -> usize {
     made.len()
 }
 
-/// The entries of the corpus at `corpus` whose label `keep` takes, in walk order; refused, naming
-/// the task that writes it, where it is missing or its key is not this tree's.
-pub fn read(corpus: &Path, keep: &dyn Fn(&str) -> bool) -> Vec<Entry> {
+/// Adds to the corpus [`write`] wrote to `out` what every model writes at `jobs` jobs:
+/// `jobs-<jobs>.jsonl`, written whole or not at all. Refused where `out` holds no corpus of this
+/// tree. Returns how many models it wrote.
+pub fn write_at(out: &Path, jobs: usize) -> usize {
+    assert!(
+        JOBS.contains(&jobs) && jobs != 1,
+        "{jobs} jobs: the corpus holds one job, written by `write`, and {:?}",
+        &JOBS[1..]
+    );
+    let root = root();
+    let stored = std::fs::read_to_string(out.join("key")).unwrap_or_default();
+    assert_eq!(
+        stored,
+        key(&root),
+        "{} holds no corpus of this tree at one job: write it first \
+         (`write_the_synthesized_corpus`, `task synthesized-corpus`)",
+        out.display()
+    );
+    let started = Instant::now();
+    let made = made_at(models(&root), &|_| true, jobs);
+    print_slowest(&made, |at| at.label.as_str());
+    let file = jobs_file(jobs);
+    let part = out.join(format!("{file}.part"));
+    std::fs::write(&part, json_lines(made.iter().map(|(at, _)| at))).unwrap();
+    std::fs::rename(&part, out.join(&file)).unwrap();
+    eprintln!(
+        "wrote {} models at {jobs} jobs to {} in {:.1} s",
+        made.len(),
+        out.join(&file).display(),
+        started.elapsed().as_secs_f64()
+    );
+    made.len()
+}
+
+/// The lines of `file` in the corpus at `corpus`, each read as a `T`, whose label `keep` takes, in
+/// walk order; refused, naming the task that writes it, where the corpus or the file is missing or
+/// its key is not this tree's.
+fn read_file<T: serde::de::DeserializeOwned>(
+    corpus: &Path,
+    file: &str,
+    keep: &dyn Fn(&str) -> bool,
+    label: impl Fn(&T) -> &str,
+) -> Vec<T> {
     let rewrite = "write it again with `task synthesized-corpus`, or unset ESS_SYNTHESIZED_CORPUS \
                    to synthesize every model in the test";
     let stored = std::fs::read_to_string(corpus.join("key")).unwrap_or_else(|error| {
@@ -477,11 +660,28 @@ pub fn read(corpus: &Path, keep: &dyn Fn(&str) -> bool) -> Vec<Entry> {
          {rewrite}",
         corpus.display()
     );
-    let text = std::fs::read_to_string(corpus.join("corpus.jsonl")).unwrap();
+    let text = std::fs::read_to_string(corpus.join(file)).unwrap_or_else(|error| {
+        panic!(
+            "the synthesized corpus at {} has no {file} ({error}); {rewrite}",
+            corpus.display()
+        )
+    });
     text.lines()
-        .map(|line| serde_json::from_str::<Entry>(line).expect("a corpus line reads"))
-        .filter(|entry| keep(&entry.label))
+        .map(|line| serde_json::from_str::<T>(line).expect("a corpus line reads"))
+        .filter(|entry| keep(label(entry)))
         .collect()
+}
+
+/// The entries of the corpus at `corpus` whose label `keep` takes, in walk order; refused, naming
+/// the task that writes it, where it is missing or its key is not this tree's.
+pub fn read(corpus: &Path, keep: &dyn Fn(&str) -> bool) -> Vec<Entry> {
+    read_file(corpus, "corpus.jsonl", keep, |entry: &Entry| &entry.label)
+}
+
+/// What the models of the corpus at `corpus` whose label `keep` takes write at `jobs` jobs, in
+/// walk order; refused as [`read`] refuses.
+pub fn read_at(corpus: &Path, jobs: usize, keep: &dyn Fn(&str) -> bool) -> Vec<AtJobs> {
+    read_file(corpus, &jobs_file(jobs), keep, |at: &AtJobs| &at.label)
 }
 
 /// The entries of every model of this tree whose label `keep` takes, in walk order: read from the
@@ -492,6 +692,18 @@ pub fn entries(keep: &dyn Fn(&str) -> bool) -> Vec<Entry> {
         None => made(models(&root()), keep)
             .into_iter()
             .map(|(entry, _)| entry)
+            .collect(),
+    }
+}
+
+/// What every model of this tree whose label `keep` takes writes at `jobs` jobs, in walk order:
+/// read from the corpus `ESS_SYNTHESIZED_CORPUS` names, else made here.
+pub fn lines_at(jobs: usize, keep: &dyn Fn(&str) -> bool) -> Vec<AtJobs> {
+    match std::env::var_os(CORPUS) {
+        Some(corpus) => read_at(Path::new(&corpus), jobs, keep),
+        None => made_at(models(&root()), keep, jobs)
+            .into_iter()
+            .map(|(at, _)| at)
             .collect(),
     }
 }

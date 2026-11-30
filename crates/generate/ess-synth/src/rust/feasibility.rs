@@ -897,8 +897,11 @@ fn component_scopes(inventory: &mut Inventory, ir: &EssIr, layout: &Layout) {
 fn conversions(inventory: &mut Inventory, ir: &EssIr, plan: &SynthesisPlan, layout: &Layout) {
     for conversion in ir.conversions() {
         let source = conversion_source(conversion);
-        if let Some((_, to)) = mechanical_conversion(ir, conversion) {
-            inventory.helper(&domain_scope(layout, to.name()), "From", &source);
+        if let Some(mechanical) = mechanical_conversion(ir, conversion) {
+            let scope = domain_scope(layout, mechanical.owner().name());
+            inventory.helper(&scope, "From", &source);
+            // `impl From<…> for <target>` spells the target, `Option` included, in that module.
+            inventory.reference(&scope, &conversion.to, &source);
         }
         if mechanical_conversion(ir, conversion).is_none()
             && plan

@@ -205,6 +205,27 @@ pub enum CapabilityKind {
     /// network`. A component whose callers are deployed with it is reached by calling its port, and
     /// there is nothing to serve.
     ComponentTransport,
+    /// A value a served surface's generated behaviour asks its context to assign, which the
+    /// specification leaves to the implementation and the generated server's context does not
+    /// assign: anything but a UUID, a timestamp or an optional value.
+    ///
+    /// A capability only where a component reached by network serves the command, keyed by the
+    /// place that leaves the value open (`<command>/<outcome>/sets.<field>`,
+    /// `<command>/<outcome>/payload[<event or error>].<field>`), so the plan counts what the
+    /// generated server would otherwise refuse to start over.
+    AssignedValue,
+    /// A caller attribute a served surface's generated behaviour reads, as a value or in a guard:
+    /// it comes with the caller's credential, and the generated server authenticates none.
+    ///
+    /// A capability only where a component reached by network serves the command, keyed
+    /// `<command>/caller.<attribute>`.
+    CallerAttribute,
+    /// An external branch of a command a served surface's generated behaviour asks its context
+    /// about: decided outside the system, and the generated server's context decides none.
+    ///
+    /// A capability only where a component reached by network serves the command, keyed
+    /// `<command>/<outcome>`.
+    ExternalAnswer,
     /// A component's runtime requirements.
     Workload,
     /// A step a component starts itself (ess/38): a command run per row a view answers, or every
@@ -231,9 +252,21 @@ impl CapabilityKind {
             Self::BindingEscalation => "binding escalation",
             Self::ComponentPort => "component port",
             Self::ComponentTransport => "component transport",
+            Self::AssignedValue => "assigned value",
+            Self::CallerAttribute => "caller attribute",
+            Self::ExternalAnswer => "external branch answer",
             Self::Workload => "workload",
             Self::ComponentStep => "component step",
         }
+    }
+
+    /// Whether this kind is an answer a served surface's generated behaviour asks its context for
+    /// that the generated server's context does not give, so the server refuses to start without it.
+    pub fn is_context(self) -> bool {
+        matches!(
+            self,
+            Self::AssignedValue | Self::CallerAttribute | Self::ExternalAnswer
+        )
     }
 }
 
@@ -281,6 +314,20 @@ pub enum ObligationReason {
         /// The construct, and the branch it sits on.
         construct: String,
     },
+    /// The specification leaves a value to the implementation, and the generated server's context
+    /// assigns only UUIDs and timestamps.
+    Assigned {
+        /// The required type asked for, in the specification's spelling.
+        type_ref: String,
+    },
+    /// A caller attribute comes with the caller's credential, and the generated server
+    /// authenticates none.
+    Caller {
+        /// The attribute read.
+        attribute: String,
+        /// Its type, as the actor declares it.
+        type_ref: String,
+    },
 }
 
 impl ObligationReason {
@@ -295,6 +342,17 @@ impl ObligationReason {
                 "how the projection is kept current is a storage decision".to_owned()
             }
             Self::Undetermined { construct } => format!("kept an obligation by {construct}"),
+            Self::Assigned { type_ref } => format!(
+                "the specification leaves the `{type_ref}` to the implementation, and the \
+                 generated server's context assigns only UUIDs and timestamps"
+            ),
+            Self::Caller {
+                attribute,
+                type_ref,
+            } => format!(
+                "the caller's `{attribute}` (`{type_ref}`) comes with its credential, and the \
+                 generated server authenticates no attribute"
+            ),
         }
     }
 }
@@ -404,6 +462,7 @@ impl SynthesisPlan {
         plan_actors(ir, &mut capabilities);
         plan_bindings(ir, &mut capabilities);
         plan_components(ir, &mut capabilities);
+        plan_context_answers(ir, &mut capabilities);
         plan_workloads(ir, &mut capabilities);
         plan_component_steps(ir, &mut capabilities);
 
@@ -1237,8 +1296,8 @@ pub(crate) fn view_contract(view: &ResolvedView) -> String {
     contract
 }
 
-/// A crossing between two newtypes over one representation is mechanical and generated; any other
-/// declared crossing has a declared *permission* but no declared *computation*, so it is owed.
+/// A mechanical crossing ([`mechanical_conversion`]) is generated; any other declared crossing has
+/// a declared *permission* but no declared *computation*, so it is owed.
 fn plan_conversions(ir: &EssIr, capabilities: &mut Vec<PlannedCapability>) {
     for conversion in ir.conversions() {
         let disposition = if mechanical_conversion(ir, conversion).is_some() {
@@ -1269,25 +1328,81 @@ pub fn conversion_source(conversion: &ResolvedConversion) -> String {
     format!("{} -> {}", conversion.from, conversion.to)
 }
 
-/// The two handles of a conversion any emitter can write by re-wrapping: both ends are declared
-/// newtypes and their representations are the same type. A model-level fact, which is why it is
-/// decided here and reused by emitters, rather than decided per target and eventually decided
-/// twice.
+/// A declared crossing any emitter can write without a choice: the value of a newtype re-wrapped
+/// into another newtype over the same representation, or unwrapped to that representation, and
+/// filled present where the target is `Optional`. Every value of the source is a value of the
+/// target, as the interpreter reads it: the representation crosses unchanged.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MechanicalConversion<'a> {
+    /// The newtype the value has.
+    pub from: &'a TypeHandle,
+    /// The newtype the representation is wrapped into; `None` where the target is the
+    /// representation itself.
+    pub into: Option<&'a TypeHandle>,
+    /// Whether the target is `Optional`, filled present.
+    pub present: bool,
+}
+
+impl<'a> MechanicalConversion<'a> {
+    /// The declaration the generated crossing is filed beside: the newtype it produces, or, where
+    /// it produces a representation that nothing declares, the newtype it reads.
+    pub fn owner(&self) -> &'a TypeHandle {
+        self.into.unwrap_or(self.from)
+    }
+}
+
+/// How a conversion crosses, where it is mechanical ([`MechanicalConversion`]). A model-level
+/// fact, which is why it is decided here and reused by emitters, rather than decided per target
+/// and eventually decided twice.
 pub(crate) fn mechanical_conversion<'a>(
     ir: &'a EssIr,
     conversion: &'a ResolvedConversion,
-) -> Option<(&'a TypeHandle, &'a TypeHandle)> {
-    let (ResolvedTypeRef::Declared { name: from }, ResolvedTypeRef::Declared { name: to }) =
-        (&conversion.from, &conversion.to)
+) -> Option<MechanicalConversion<'a>> {
+    let ResolvedTypeRef::Declared { name: from } = &conversion.from else {
+        return None;
+    };
+    let ResolvedBody::Newtype {
+        of: representation, ..
+    } = &ir.named_type(from).body
     else {
         return None;
     };
-    let (ResolvedBody::Newtype { of: from_inner, .. }, ResolvedBody::Newtype { of: to_inner, .. }) =
-        (&ir.named_type(from).body, &ir.named_type(to).body)
-    else {
+    let (target, present) = match &conversion.to {
+        ResolvedTypeRef::Optional { of } => (of.as_ref(), true),
+        target => (target, false),
+    };
+    if target == representation {
+        return Some(MechanicalConversion {
+            from,
+            into: None,
+            present,
+        });
+    }
+    let ResolvedTypeRef::Declared { name: into } = target else {
         return None;
     };
-    (from_inner == to_inner).then_some((from, to))
+    let ResolvedBody::Newtype { of, .. } = &ir.named_type(into).body else {
+        return None;
+    };
+    (of == representation).then_some(MechanicalConversion {
+        from,
+        into: Some(into),
+        present,
+    })
+}
+
+/// The declared conversion a value of `from` fills a field of `to` by, and how it crosses, where
+/// it is mechanical.
+pub(crate) fn mechanical_crossing<'a>(
+    ir: &'a EssIr,
+    from: &ResolvedTypeRef,
+    to: &ResolvedTypeRef,
+) -> Option<(&'a ResolvedConversion, MechanicalConversion<'a>)> {
+    let conversion = ir
+        .conversions()
+        .iter()
+        .find(|conversion| conversion.from == *from && conversion.to == *to)?;
+    mechanical_conversion(ir, conversion).map(|mechanical| (conversion, mechanical))
 }
 
 /// A grant is enforced where the specification serves a component, and refused, not owed, where it
@@ -1640,9 +1755,11 @@ pub(crate) enum DeterminedInput<'a> {
 /// The determined shapes are the ones the model itself closes. `ess-domain` refuses an unmapped
 /// *required* input and a literal into anything but text or an enum's variants, and the compiler
 /// verifies event fields and requires a declared crossing where types differ — so what is left
-/// undetermined here is exactly one reachable case: a declared crossing that is not mechanical,
-/// whose computation is the conversion obligation's to satisfy. The other `None` branches are
-/// defensive: unrepresentable after validation, but this function does not get to assume that.
+/// undetermined here is exactly one reachable case: a declared crossing other than a re-wrap
+/// between two newtypes over one representation. Its computation is the conversion obligation's
+/// to satisfy where it is not mechanical; a mapping does not yet call the generated crossing that
+/// unwraps a newtype or fills an `Optional`. The other `None` branches are defensive:
+/// unrepresentable after validation, but this function does not get to assume that.
 pub(crate) fn determined_input<'a>(
     ir: &'a EssIr,
     binding: &'a ResolvedBinding,
@@ -1872,6 +1989,94 @@ fn plan_components(ir: &EssIr, capabilities: &mut Vec<PlannedCapability>) {
             },
             disposition: SynthesisDisposition::Generated,
         });
+    }
+}
+
+/// Every answer a served surface's generated behaviour asks its context for and the generated
+/// server's context does not give: a value it leaves to the implementation and cannot assign, a
+/// caller attribute it reads, an external branch it asks about. An obligation each, named by the
+/// command and where the command asks, so the plan counts what the served entry would refuse to
+/// start over and the entry's refusal names the same source. A command whose behaviour is itself
+/// owed contributes none: its behaviour obligation already covers everything it would ask for.
+fn plan_context_answers(ir: &EssIr, capabilities: &mut Vec<PlannedCapability>) {
+    let generated: BTreeSet<&str> = capabilities
+        .iter()
+        .filter(|planned| {
+            planned.capability.kind == CapabilityKind::CommandBehavior
+                && planned.disposition == SynthesisDisposition::Generated
+        })
+        .map(|planned| planned.capability.source.as_str())
+        .collect();
+    let mut served = BTreeSet::new();
+    for component in ir.components().values() {
+        if component.reached_by == Reach::Network {
+            served.extend(crate::served::Reachable::of(ir, component).commands);
+        }
+    }
+    let mut assigned = BTreeMap::new();
+    let mut callers = BTreeMap::new();
+    let mut externals = BTreeMap::new();
+    for name in &served {
+        if !generated.contains(name.to_string().as_str()) {
+            continue;
+        }
+        let command = &ir.commands()[name];
+        for (source, asked) in crate::served::assigned(ir, command) {
+            if crate::served::answered(ir, &asked.type_ref) {
+                continue;
+            }
+            let obligation = ImplementationObligation {
+                contract: format!(
+                    "answer the context's request for a `{}` each time `{}` takes `{}`, through \
+                     a context implementation linked into the served entry",
+                    asked.type_ref, command.name, asked.outcome.name
+                ),
+                reason: ObligationReason::Assigned {
+                    type_ref: asked.type_ref.to_string(),
+                },
+            };
+            assigned.insert(source, obligation);
+        }
+        for (source, (attribute, type_ref)) in crate::served::callers(ir, command) {
+            let obligation = ImplementationObligation {
+                contract: format!(
+                    "answer the authenticated caller's `{attribute}` each time `{}` reads it, \
+                     through a context implementation linked into the served entry",
+                    command.name
+                ),
+                reason: ObligationReason::Caller {
+                    attribute,
+                    type_ref: type_ref.to_string(),
+                },
+            };
+            callers.insert(source, obligation);
+        }
+        for (source, (outcome, cause)) in crate::served::externals(command) {
+            let obligation = ImplementationObligation {
+                contract: format!(
+                    "answer whether `{}` takes `{}` each time it asks, through a context \
+                     implementation linked into the served entry",
+                    command.name, outcome.name
+                ),
+                reason: ObligationReason::External {
+                    cause: cause.to_owned(),
+                },
+            };
+            externals.insert(source, obligation);
+        }
+    }
+    for (kind, owed) in [
+        (CapabilityKind::AssignedValue, assigned),
+        (CapabilityKind::CallerAttribute, callers),
+        (CapabilityKind::ExternalAnswer, externals),
+    ] {
+        capabilities.extend(
+            owed.into_iter()
+                .map(|(source, obligation)| PlannedCapability {
+                    capability: Capability { kind, source },
+                    disposition: SynthesisDisposition::Obligation(obligation),
+                }),
+        );
     }
 }
 

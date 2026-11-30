@@ -11,12 +11,15 @@
 //!   whole.
 //! * Moving a variant changes no scenario id.
 //! * The same walk, before any run, over every synthesized scenario of every model the repository
-//!   holds, in the slow lane, from the synthesized corpus (`tests/support_corpus`).
+//!   holds: in the default lane over the models that hold a one-row check, in the slow lane over
+//!   every model, read from the synthesized corpus.
+
 mod support_corpus;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ess_compiler::{ir::EssIr, resolve::compile, source::SourceMap};
+use ess_compiler::ir::{EssIr, ResolvedCondition, ResolvedEffect, ResolvedInstance};
+use ess_compiler::{resolve::compile, source::SourceMap};
 use ess_conformance::interpret::Interpreted;
 use ess_conformance::report::Status;
 use ess_conformance::scenario::ConformanceSuite;
@@ -307,37 +310,86 @@ fn one_row_roster_variant_order_changes_no_scenario_id() {
     assert_eq!(ids(&roster("Human, Agent, ControlPlane, Daemon")), last);
 }
 
-/// Every model this tree holds that compiles, as `synthesis_suite_bytes_table` reads them, read
-/// from the synthesized corpus (`tests/support_corpus`): synthesizing them all here took 72 s on
-/// the build node and 80.6 s on CI, over the 60 s test budget. The roster cases above stay in the
-/// default lane.
+/// The fixture with a one-row check that the default-lane walk must find.
+const FIXTURE: &str =
+    "crates/specify/ess-compiler/tests/fixtures/create-or-update-stored-fields.yaml";
+
+/// Whether a command of `ir` has an updating branch beside an `unknown_instance:` creation of the
+/// same entity: a branch `one_row` appends its one-row check to.
+fn has_one_row_check(ir: &EssIr) -> bool {
+    ir.commands().values().any(|command| {
+        command.outcomes.iter().any(|creating| {
+            creating.condition == ResolvedCondition::UnknownInstance
+                && creating.subject.as_ref().is_some_and(|created| {
+                    created.effect == ResolvedEffect::Creates
+                        && command.outcomes.iter().any(|updating| {
+                            updating.subject.as_ref().is_some_and(|subject| {
+                                subject.entity == created.entity
+                                    && matches!(
+                                        subject.effect,
+                                        ResolvedEffect::Moves { .. } | ResolvedEffect::Updates
+                                    )
+                                    && matches!(subject.instance, ResolvedInstance::Supplied { .. })
+                            })
+                        })
+                })
+        })
+    })
+}
+
+/// The same walk over the repository's models that hold a one-row check ([`has_one_row_check`]),
+/// synthesized here: the slow-lane walk below reads every model, which took 65.8 s on CI when
+/// synthesized in the test.
 #[test]
-#[ignore = "slow lane: reads every repository model's suite from the synthesized corpus"]
-fn one_row_no_repository_scenario_reads_an_instance_no_earlier_step_binds() {
-    let entries = support_corpus::entries(&|_| true);
-    let compiled: Vec<&support_corpus::Entry> = entries
-        .iter()
-        .filter(|entry| ["SYNTHESIZED", "PANIC"].contains(&entry.stage.as_str()))
+fn one_row_no_scenario_of_a_model_with_the_check_reads_an_instance_no_earlier_step_binds() {
+    let root = support_corpus::root();
+    let models = support_corpus::models(&root);
+    assert!(models.len() > 100, "the walk reads the repository's models");
+    let checked: Vec<(String, EssIr)> = models
+        .into_iter()
+        .filter(|(label, _)| !support_corpus::UNAFFORDABLE.contains(&label.as_str()))
+        .filter_map(|(label, model)| support_corpus::compiled(model).ok().map(|ir| (label, ir)))
+        .filter(|(_, ir)| has_one_row_check(ir))
         .collect();
+    let labels: Vec<&str> = checked.iter().map(|(label, _)| label.as_str()).collect();
     assert!(
-        compiled.len() > 100,
-        "the walk reads the repository's models: {}",
-        compiled.len()
+        labels.contains(&FIXTURE),
+        "the walk finds the one-row check of the fixture `create-or-update-stored-fields.yaml`; it \
+         found them in {labels:?}"
     );
-    let panicked: Vec<String> = compiled
+    let unbound: Vec<String> = checked
         .iter()
-        .filter_map(|entry| {
-            entry
-                .panic
-                .as_ref()
-                .map(|message| format!("{}: {message}", entry.label))
+        .flat_map(|(label, ir)| {
+            unbound_references(&synthesize(ir).suite)
+                .into_iter()
+                .map(move |reference| format!("{label}: {reference}"))
         })
         .collect();
-    assert_eq!(panicked, Vec::<String>::new(), "synthesis panicked");
-    let unbound: Vec<String> = compiled
+    assert_eq!(unbound, Vec::<String>::new());
+}
+
+/// Over every scenario of every model the repository holds, its suite read from the synthesized
+/// corpus (`tests/support_corpus`): synthesizing them all in the test took 65.8 s on CI, over the
+/// 60 s test budget. The default-lane walk above keeps the models with a one-row check.
+#[test]
+#[ignore = "slow lane: reads every model's suite from the synthesized corpus"]
+fn one_row_no_repository_scenario_reads_an_instance_no_earlier_step_binds() {
+    let entries = support_corpus::entries(&|_| true);
+    assert!(
+        entries.len() > 100,
+        "the walk reads the repository's models: {}",
+        entries.len()
+    );
+    let panicked: Vec<String> = entries
         .iter()
-        .flat_map(|entry| {
-            let suite = entry.suite().expect("a synthesized model has its suite");
+        .filter(|entry| entry.stage == "PANIC")
+        .map(|entry| format!("{}: synthesis panicked: {:?}", entry.label, entry.panic))
+        .collect();
+    assert_eq!(panicked, Vec::<String>::new());
+    let unbound: Vec<String> = entries
+        .iter()
+        .filter_map(|entry| entry.suite().map(|suite| (entry, suite)))
+        .flat_map(|(entry, suite)| {
             unbound_references(&suite)
                 .into_iter()
                 .map(move |reference| format!("{}: {reference}", entry.label))

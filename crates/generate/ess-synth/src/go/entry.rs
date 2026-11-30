@@ -1,13 +1,17 @@
 //! Executable wiring for components explicitly reached by network.
 use super::{
     behaviour::{self, Seams},
-    context,
     layout::{Layout, Package},
     name, store, Emit,
 };
-use crate::{plan::SynthesisPlan, served::Reachable};
+use crate::{
+    plan::{Capability, CapabilityKind, SynthesisPlan},
+    served::{ContextAsks, Reachable},
+};
 use ess_compiler::ir::{EssIr, ResolvedComponent};
+use ess_domain::name::QualifiedName;
 use ess_gen::Artifact;
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 pub(super) fn artifacts(
@@ -15,6 +19,7 @@ pub(super) fn artifacts(
     plan: &SynthesisPlan,
     layout: &Layout,
     seams: &Seams,
+    stubbed: &mut BTreeSet<Capability>,
 ) -> Vec<Artifact> {
     let components = crate::rust::http::served(ir);
     if components.is_empty() {
@@ -45,9 +50,27 @@ pub(super) fn artifacts(
         STATIC,
     ));
     for component in components {
-        artifacts.push(binary(ir, plan, layout, seams, component));
+        artifacts.push(binary(ir, plan, layout, seams, component, stubbed));
     }
     artifacts
+}
+
+/// What this target's generated behaviour of `command` asks its context for, or `None` where this
+/// target does not generate it.
+fn asks(collector: &Emit<'_>, seams: &Seams, command: &QualifiedName) -> Option<ContextAsks> {
+    if !seams.generates(CapabilityKind::CommandBehavior, &command.to_string()) {
+        return None;
+    }
+    let uses = behaviour::requirements(collector, seams, Some(&Reachable::command(command)));
+    Some(ContextAsks {
+        assigned: uses.assigned.into_values().collect(),
+        callers: uses
+            .callers
+            .into_values()
+            .map(|(_, attribute)| attribute)
+            .collect(),
+        externals: uses.externals,
+    })
 }
 
 fn binary(
@@ -56,14 +79,17 @@ fn binary(
     layout: &Layout,
     seams: &Seams,
     component: &ResolvedComponent,
+    stubbed: &mut BTreeSet<Capability>,
 ) -> Artifact {
     let collector = Emit::new(ir, layout, layout.behaviour(), None);
     let reachable = Reachable::of(ir, component);
+    reachable.assert_planned(ir, plan, |command| asks(&collector, seams, command));
+    stubbed.extend(
+        reachable
+            .context(plan)
+            .map(|(capability, _)| capability.clone()),
+    );
     let mut unmet = reachable.obligations(plan);
-    unmet.extend(context::unmet(
-        ir,
-        &behaviour::requirements(&collector, seams, Some(&reachable)),
-    ));
     unmet.extend(
         seams
             .weakened

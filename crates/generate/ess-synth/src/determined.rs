@@ -424,6 +424,22 @@ fn payloads(
     Ok(())
 }
 
+/// The type a read is checked as where it crosses a mechanical declared conversion into its field
+/// ([`crate::plan::mechanical_crossing`]): the input's or the subject field's, narrowed where its
+/// branch proves it present. `None` for any other value source, and for a crossing that is not
+/// mechanical.
+pub(crate) fn converted_read<'a>(
+    ir: &'a EssIr,
+    field: &'a ResolvedPayloadField,
+) -> Option<&'a ResolvedTypeRef> {
+    let (ResolvedPayloadValue::InputField { type_ref, .. }
+    | ResolvedPayloadValue::SubjectField { type_ref, .. }) = &field.value
+    else {
+        return None;
+    };
+    crate::plan::mechanical_crossing(ir, type_ref, &field.target_type).map(|_| type_ref)
+}
+
 /// One value source, checked against the field it fills.
 // One arm per value source a branch can write.
 #[allow(clippy::too_many_lines)]
@@ -434,62 +450,36 @@ fn value(
     held: Option<&ResolvedEntity>,
     sets: bool,
 ) -> Result<(), String> {
-    if field.conversion.is_some() {
-        return Err(format!(
-            "a declared conversion into `{}` (`{}`)",
-            field.target,
-            field.value.describe()
-        ));
-    }
-    let target = &field.target_type;
+    // A read crosses a declared conversion where the conversion is mechanical: the generated
+    // behaviours call the generated crossing on the value read, which is then checked against the
+    // crossing's source instead of the field.
+    let target = match (&field.conversion, converted_read(ir, field)) {
+        (None, _) => &field.target_type,
+        (Some(_), Some(source)) => source,
+        (Some(_), None) => {
+            return Err(format!(
+                "a declared conversion into `{}` (`{}`)",
+                field.target,
+                field.value.describe()
+            ))
+        }
+    };
     match &field.value {
-        ResolvedPayloadValue::InputField {
-            type_ref,
-            field: read,
-        } => {
-            // A read its branch proves present (ess/16, ess/27) is typed `T` over a declared
-            // `Optional<T>`: the generated behaviours read the declared `Optional` and copy no
-            // value out of it, so the command stays owed, named by the read.
-            let declared = command
-                .input
-                .iter()
-                .find(|input| input.name == *read)
-                .map(|input| &input.type_ref);
-            if declared.is_some_and(|declared| declared.is_optional() && !type_ref.is_optional()) {
-                return Err(format!(
-                    "a narrowed read of the Optional input `{read}`, which its branch proves \
-                     present, for `{}`",
-                    field.target
-                ));
-            }
+        // An input its branch proves present (ess/16, ess/27) is read as `T` over a declared
+        // `Optional<T>`: the generated behaviours take the value out of the `Optional` the
+        // request carries, so it is checked as the `T` it is read as, as a caller attribute is.
+        ResolvedPayloadValue::InputField { type_ref, .. }
+        | ResolvedPayloadValue::CallerAttribute { type_ref, .. } => {
             if !assignable(type_ref, target) {
                 return Err(format!("a value of another type for `{}`", field.target));
             }
         }
-        ResolvedPayloadValue::CallerAttribute { type_ref, .. } => {
-            if !assignable(type_ref, target) {
-                return Err(format!("a value of another type for `{}`", field.target));
-            }
-        }
-        ResolvedPayloadValue::SubjectField {
-            type_ref,
-            field: read,
-        } => {
-            let Some(held) = held else {
+        // As for a narrowed input (ess/27, beyond10x/ess#556): the row's field is `Optional`, and
+        // the value is taken out of it.
+        ResolvedPayloadValue::SubjectField { type_ref, .. } => {
+            if held.is_none() {
                 return Err(format!(
                     "`{{subject:}}` for `{}` on a branch that holds no subject",
-                    field.target
-                ));
-            };
-            // As for a narrowed input (ess/27, beyond10x/ess#556): the row's field is `Optional`.
-            let declared = std::iter::once(&held.identity)
-                .chain(&held.fields)
-                .find(|declared| declared.name == *read)
-                .map(|declared| &declared.type_ref);
-            if declared.is_some_and(|declared| declared.is_optional() && !type_ref.is_optional()) {
-                return Err(format!(
-                    "a narrowed read of the subject's Optional `{read}`, which its branch proves \
-                     present, for `{}`",
                     field.target
                 ));
             }
