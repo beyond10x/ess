@@ -250,7 +250,14 @@ fn emitted(
         &mut covered,
         &mut stubbed,
     ));
-    artifacts.extend(http::server_crate(ir, plan, &layout, http, &mut covered));
+    artifacts.extend(http::server_crate(
+        ir,
+        plan,
+        &layout,
+        http,
+        &mut covered,
+        &mut stubbed,
+    ));
 
     let planned: BTreeSet<Capability> = plan.generated().cloned().collect();
     assert_eq!(
@@ -692,11 +699,15 @@ fn render_declarations(
     }
 }
 
-/// The mechanical conversions whose destination type this domain owns.
+/// The mechanical conversions whose destination newtype this domain owns, and those into a
+/// representation whose source newtype it owns.
 ///
 /// Filed with the destination because that is whose meaning is being produced — and because an
 /// `impl From` has to live beside one of its two types, which makes "where" a decision to take
-/// once, here, rather than per conversion.
+/// once, here, rather than per conversion. A representation is declared by no domain, so a
+/// crossing into one is filed with its source ([`MechanicalConversion::owner`]).
+///
+/// [`MechanicalConversion::owner`]: crate::plan::MechanicalConversion::owner
 fn render_conversions(
     out: &mut String,
     emit: &Emit<'_>,
@@ -704,10 +715,10 @@ fn render_conversions(
     covered: &mut BTreeSet<Capability>,
 ) {
     for conversion in emit.ir.conversions() {
-        let Some((from, to)) = crate::plan::mechanical_conversion(emit.ir, conversion) else {
+        let Some(mechanical) = crate::plan::mechanical_conversion(emit.ir, conversion) else {
             continue;
         };
-        if owned(emit, to.name())
+        if owned(emit, mechanical.owner().name())
             && cover(
                 plan,
                 covered,
@@ -715,7 +726,7 @@ fn render_conversions(
                 &crate::plan::conversion_source(conversion),
             )
         {
-            items::conversion(out, emit, conversion, from, to);
+            items::conversion(out, emit, conversion, mechanical);
         }
     }
 }

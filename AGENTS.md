@@ -142,11 +142,12 @@ in `.config/nextest.toml` at 1.2 times its longest time there, and so has each t
 time there was 50 to 60 s (1.2 times it, at most 72 s), since tests that close cross 60 s on some
 runs: 174 under `ci` (33 of them the tests of 50 to 60 s) and 15 under `slow` (2 of them the tests
 of 50 to 60 s, from the slow job's 12 runs) on 2026-11-27. Each test that was made fast left its
-list: none remains under `ci`, and 2 remain under `slow` (`adversary_244b_window_free_bytes`'s
-115 s and `adversary_u22_pass1`'s step-bound test, 99 s, both the cost of one synthesis) as of
-2026-11-29. `ci_lanes.rs` pins both lists (`CI_EXCEPTIONS`, `SLOW_EXCEPTIONS`), so an override
-may only be dropped or lowered, and refuses any spelling of `.config/nextest.toml` but the one its
-reader understands: the workspace has no TOML parser.
+list: none remains under `ci`, and 1 remains under `slow` (`adversary_u22_pass1`'s step-bound
+test, 99 s, the cost of one synthesis) as of 2026-11-30; `adversary_244b_window_free_bytes`'s
+115 s left it when the arrangement search of a conditioned measure came to decide each row once.
+`ci_lanes.rs` pins both lists (`CI_EXCEPTIONS`, `SLOW_EXCEPTIONS`), so an override may only be
+dropped or lowered, and refuses any spelling of `.config/nextest.toml` but the one its reader
+understands: the workspace has no TOML parser.
 
 The steps' limits: `test-xtask` and `fuzz-check` 120 s, `test-doc` and `test-feature-off-doc` 60 s.
 Three steps are known to be over 120 s and have a ceiling of 1.2 times the longest time seen in
@@ -264,6 +265,19 @@ full gate before a release: each unit passes its package gates, the queue pull r
 the merge into `main`, and that run or the tag run gates the release. A wave holds at most 5
 stories and ends in one release.
 
+**Synthesis time and memory are a release gate.** `.github/workflows/perf.yml` measures the
+commit's `ess`, the last release and each gate input's floor release on one runner over
+`perf/benchmarks.yaml`, and fails when time per scenario or peak memory grows over the set's
+threshold, when a gate input costs more than twice its floor per scenario, or when a synthesis
+does not finish. It runs on every `queue/` head's pull request, nightly, on a dispatch, on a pull
+request labelled `perf` and in `release.yml`, whose preparation waits for it; it is not part of
+`Gate`. The release preparation commit appends the release's line to `perf/synthesis.jsonl`
+(`cargo build --release --locked -p ess-cli --bin ess`, then `cargo xtask perf synth --ess
+target/release/ess --record`). Locally, `cargo xtask perf synth --set neutral` is the fast check and
+`--compare <old> <new>` holds two records to each other (`docs/design/performance-tracking.md`).
+An input with `known_regression: <story id>` is not held to its floor while that story is open;
+remove the line when the story ships, which `perf` refuses to let pass.
+
 **A gate of named test targets includes the repository-wide byte pins.** A change to synthesis,
 to a generator or to generated wording moves bytes that only these targets compare, and a gate
 that names targets instead of building everything misses them (0.87.0's queue run found nine
@@ -332,6 +346,8 @@ test emits its packages again (about 0.1 s each) and fails naming the task when 
 package is missing, so a change to the emitter, a fixture or a driver needs the task run again. The slow-lane walks of `ess-conformance` that read every repository model's
 synthesis read the corpus `task synthesized-corpus` writes once into `target/synthesized-corpus`
 (`test-slow` runs it before the package); a change to the sources of synthesis needs it run again.
+The corpus holds every model and component at one, two and seven jobs, one generator per job
+count, so the comparison of the three is a read in `synthesis_suite_bytes_table`.
 Go tests share Go's own build cache, warmed by `task go-build-cache` before each test step.
 `ess-synth`'s `integer_spellings` runs a Rust harness built once by `task integer-spellings-harness`
 (no test builds with cargo, `no_test_builds.rs`); `task test` and the CI shards set

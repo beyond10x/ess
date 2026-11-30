@@ -5,7 +5,9 @@ mod support_corpus;
 
 use std::path::Path;
 
-use support_corpus::{entry, models, read, root, Entry, CORPUS_WRITE};
+use support_corpus::{
+    at_jobs, entry, models, read, read_at, root, Entry, Model, CORPUS_WRITE, JOBS,
+};
 
 /// Writes the corpus under `ESS_SYNTHESIZED_CORPUS_WRITE`. A step of `task synthesized-corpus`,
 /// never a test of the suite.
@@ -18,16 +20,88 @@ fn write_the_synthesized_corpus() {
     assert!(written > 100, "the corpus holds every model: {written}");
 }
 
-/// The entry of one small model the walk finds.
-fn one_entry() -> Entry {
-    let label = "crates/verify/ess-conformance/tests/fixtures/affects-where-state.yaml";
-    let (_, model) = models(&root())
+/// Adds what every model writes at `jobs` jobs to the corpus under `ESS_SYNTHESIZED_CORPUS_WRITE`.
+fn write_at(jobs: usize) {
+    let out = std::env::var_os(CORPUS_WRITE)
+        .unwrap_or_else(|| panic!("{CORPUS_WRITE} names the directory to write the corpus to"));
+    let written = support_corpus::write_at(Path::new(&out), jobs);
+    assert!(written > 100, "the corpus holds every model: {written}");
+}
+
+/// Adds every model at two jobs to the corpus [`write_the_synthesized_corpus`] wrote. A step of
+/// `task synthesized-corpus`, never a test of the suite.
+#[test]
+#[ignore = "generator: `task synthesized-corpus` runs it after `write_the_synthesized_corpus`"]
+fn write_the_synthesized_corpus_at_two_jobs() {
+    write_at(2);
+}
+
+/// Adds every model at seven jobs, as [`write_the_synthesized_corpus_at_two_jobs`] adds two.
+#[test]
+#[ignore = "generator: `task synthesized-corpus` runs it after `write_the_synthesized_corpus`"]
+fn write_the_synthesized_corpus_at_seven_jobs() {
+    write_at(7);
+}
+
+/// The label of one small model the walk finds.
+const ONE: &str = "crates/verify/ess-conformance/tests/fixtures/affects-where-state.yaml";
+
+/// The model [`ONE`] names.
+fn one_model() -> Model {
+    models(&root())
         .into_iter()
-        .find(|(found, _)| found == label)
-        .expect("the walk finds the fixture");
-    let made = entry(label, model);
+        .find(|(found, _)| found == ONE)
+        .expect("the walk finds the fixture")
+        .1
+}
+
+/// The entry of [`ONE`].
+fn one_entry() -> Entry {
+    let made = entry(ONE, one_model());
     assert_eq!(made.stage, "SYNTHESIZED", "{made:?}");
     made
+}
+
+/// What a model writes at every job count of `JOBS` is read back from a corpus as it was made, and
+/// at each the model writes its entry's line.
+#[test]
+fn a_model_at_every_job_count_reads_back_from_a_corpus_as_it_was_made() {
+    let line = one_entry().line;
+    let dir = scratch("jobs-read-back");
+    std::fs::write(dir.join("key"), support_corpus::key(&root())).unwrap();
+    for jobs in JOBS {
+        let made = at_jobs(ONE, one_model(), jobs);
+        assert_eq!((made.jobs, &made.line), (jobs, &line), "{made:?}");
+        std::fs::write(
+            dir.join(support_corpus::jobs_file(jobs)),
+            format!("{}\n", serde_json::to_string(&made).unwrap()),
+        )
+        .unwrap();
+        assert_eq!(read_at(&dir, jobs, &|_| true), vec![made]);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A job count the corpus does not hold, or a corpus of another tree, is refused before anything
+/// is synthesized.
+#[test]
+fn a_job_count_is_added_only_to_a_corpus_of_this_tree_and_of_the_counts_it_holds() {
+    let dir = scratch("write-at");
+    let refusal = |dir: &Path, jobs: usize| {
+        let dir = dir.to_owned();
+        std::panic::catch_unwind(move || support_corpus::write_at(&dir, jobs))
+            .expect_err("refused")
+            .downcast::<String>()
+            .map(|message| *message)
+            .unwrap_or_default()
+    };
+    assert!(refusal(&dir, 3).contains("the corpus holds one job"));
+    assert!(refusal(&dir, 1).contains("the corpus holds one job"));
+    let here = support_corpus::key(&root());
+    std::fs::write(dir.join("key"), here.replacen("sources=", "sources=0", 1)).unwrap();
+    assert!(refusal(&dir, 2).contains("holds no corpus of this tree at one job"));
+    assert!(!dir.join(support_corpus::jobs_file(2)).exists());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn scratch(name: &str) -> std::path::PathBuf {

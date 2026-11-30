@@ -432,78 +432,119 @@ pub(super) fn rounds(aggregate: &ResolvedAggregate, inputs: &[Node], holds: &[bo
     crate::aggregate::avg_separates_rounding(&picked) == Some(true)
 }
 
-/// The truth of `predicate` for every projected row, or `None` where one is unknown.
-fn truths(
-    plan: &Plan<'_>,
-    predicate: &Predicate,
-    rows: &[Projected],
+/// One row of group A as the search projects it, made once for the whole search. The option a
+/// pattern gives a row decides everything the row holds, so every pattern giving row `index` the
+/// same option reads the same row: what the search reads of it — the view's filter, each measure's
+/// input, each condition's truth — is read once, not once per pattern that holds it. A pattern
+/// search of up to [`PATTERNS`] patterns over a few rows and options asked the same conditions of
+/// the same rows thousands of times: 55 to 60 s of a debug build for one model of six conditioned
+/// measures (`conditional-measures-generated.yaml`).
+struct Seen<'p> {
+    row: Projected,
+    settled: BTreeMap<String, Determined>,
+    /// Whether the view's filter refuses the row.
+    filtered_out: bool,
+    /// What each conditioned measure reads off the row, in the order of [`conditioned`].
+    inputs: Vec<Node>,
+    /// Each condition decided of the row, with its truth: `None` where it is unknown.
+    truths: Vec<(&'p Predicate, Option<bool>)>,
+}
+
+impl<'p> Seen<'p> {
+    fn new(plan: &Plan<'p>, row: Projected, params: &BTreeMap<String, ScenarioValue>) -> Self {
+        let settled = row.settled(plan);
+        let filtered_out = plan.view.filter.as_ref().is_some_and(|filter| {
+            row_truth(
+                plan.ir, plan.view, filter, &row.state, &settled, None, params,
+            ) == Ok(false)
+        });
+        let inputs = conditioned(plan)
+            .iter()
+            .map(|(_, aggregate)| measure_of(plan, aggregate, |field| Some(row.value(field))))
+            .collect();
+        Self {
+            row,
+            settled,
+            filtered_out,
+            inputs,
+            truths: Vec::new(),
+        }
+    }
+
+    /// The truth of `predicate` of the row, decided the first time it is asked.
+    fn truth(
+        &mut self,
+        plan: &Plan<'p>,
+        predicate: &'p Predicate,
+        params: &BTreeMap<String, ScenarioValue>,
+    ) -> Option<bool> {
+        if let Some((_, held)) = self
+            .truths
+            .iter()
+            .find(|(seen, _)| std::ptr::eq(*seen, predicate) || *seen == predicate)
+        {
+            return *held;
+        }
+        DECIDED.with(|count| count.set(count.get() + 1));
+        let held = row_truth(
+            plan.ir,
+            plan.view,
+            predicate,
+            &self.row.state,
+            &self.settled,
+            None,
+            params,
+        )
+        .ok();
+        self.truths.push((predicate, held));
+        held
+    }
+}
+
+/// The rows the search has projected, by row index and option ([`Seen`]).
+type Projections<'p> = BTreeMap<(usize, usize), Seen<'p>>;
+
+/// The truth of `predicate` for every row of `pattern`, or `None` where one is unknown.
+fn truths<'p>(
+    plan: &Plan<'p>,
+    predicate: &'p Predicate,
+    pattern: &[(usize, usize)],
+    seen: &mut Projections<'p>,
     params: &BTreeMap<String, ScenarioValue>,
 ) -> Option<Vec<bool>> {
-    rows.iter()
-        .map(|row| {
-            DECIDED.with(|count| count.set(count.get() + 1));
-            row_truth(
-                plan.ir,
-                plan.view,
-                predicate,
-                &row.state,
-                &row.settled(plan),
-                None,
-                params,
-            )
-            .ok()
+    pattern
+        .iter()
+        .map(|key| {
+            seen.get_mut(key)
+                .expect("every row of a pattern is projected before it is judged")
+                .truth(plan, predicate, params)
         })
         .collect()
 }
 
-/// [`truths`], answered from `decided` where the same condition was asked of these rows before:
-/// measures sharing a condition, and the swaps that try one measure's condition in another's
-/// place, ask it once per pattern.
-fn truths_once<'c>(
-    plan: &Plan<'_>,
-    decided: &mut Vec<(&'c Predicate, Option<Vec<bool>>)>,
-    predicate: &'c Predicate,
-    rows: &[Projected],
-    params: &BTreeMap<String, ScenarioValue>,
-) -> Option<Vec<bool>> {
-    if let Some((_, held)) = decided.iter().find(|(seen, _)| *seen == predicate) {
-        return held.clone();
-    }
-    let held = truths(plan, predicate, rows, params);
-    decided.push((predicate, held.clone()));
-    held
-}
-
-/// How a pattern fares: every conditioned measure decisive (`hard`), and every swap of two
-/// conditions and every lost branch of a composite one observable too (`soft`).
-fn judge(
-    plan: &Plan<'_>,
-    rows: &[Projected],
+/// How a pattern — each row of group A by index, with the option it takes — fares: every
+/// conditioned measure decisive (`hard`), and every swap of two conditions and every lost branch
+/// of a composite one observable too (`soft`).
+fn judge<'p>(
+    plan: &Plan<'p>,
+    pattern: &[(usize, usize)],
+    seen: &mut Projections<'p>,
     params: &BTreeMap<String, ScenarioValue>,
 ) -> (bool, bool) {
-    if let Some(filter) = &plan.view.filter {
-        for row in rows {
-            let settled = row.settled(plan);
-            if row_truth(
-                plan.ir, plan.view, filter, &row.state, &settled, None, params,
-            ) == Ok(false)
-            {
-                return (false, false);
-            }
-        }
+    if pattern.iter().any(|key| seen[key].filtered_out) {
+        return (false, false);
     }
     let measures = conditioned(plan);
     let mut soft = true;
-    let mut decided = Vec::new();
-    for (_, aggregate) in &measures {
+    for (at, &(_, aggregate)) in measures.iter().enumerate() {
         let Some(condition) = &aggregate.r#where else {
             continue;
         };
-        let inputs: Vec<Node> = rows
+        let inputs: Vec<Node> = pattern
             .iter()
-            .map(|row| measure_of(plan, aggregate, |field| Some(row.value(field))))
+            .map(|key| seen[key].inputs[at].clone())
             .collect();
-        let Some(holds) = truths_once(plan, &mut decided, condition, rows, params) else {
+        let Some(holds) = truths(plan, condition, pattern, seen, params) else {
             return (false, false);
         };
         if !separates(plan, aggregate, &inputs, &holds) || !rounds(aggregate, &inputs, &holds) {
@@ -511,9 +552,9 @@ fn judge(
         }
         let declared = value_over(plan, aggregate, &inputs, &holds, Selection::Declared);
         // Another measure's condition in its place, and each branch of a composite one alone.
-        let mut others: Vec<&Predicate> = measures
+        let mut others: Vec<&'p Predicate> = measures
             .iter()
-            .filter_map(|(_, other)| other.r#where.as_ref())
+            .filter_map(|&(_, other)| other.r#where.as_ref())
             .filter(|other| *other != condition)
             .collect();
         if let Predicate::All(children) | Predicate::Any(children) = condition {
@@ -522,7 +563,7 @@ fn judge(
             }
         }
         for other in others {
-            let Some(swapped) = truths_once(plan, &mut decided, other, rows, params) else {
+            let Some(swapped) = truths(plan, other, pattern, seen, params) else {
                 soft = false;
                 continue;
             };
@@ -570,22 +611,30 @@ pub(super) fn arrange(
             })
             .collect()
     };
-    let project = |pattern: usize| -> Vec<(usize, Vec<usize>)> {
+    // Each row of group A by index, with the option pattern `pattern` gives it.
+    let project = |pattern: usize| -> Vec<(usize, usize)> {
         let mut rest = pattern;
         group
             .iter()
             .map(|index| {
                 let option = rest % per_row;
                 rest /= per_row;
-                (*index, decode(option))
+                (*index, option)
             })
             .collect()
     };
+    let mut seen = Projections::new();
     let mut fallback = None;
     let mut found = None;
     for pattern in 0..total {
         let choice = project(pattern);
-        let (hard, soft) = judge(plan, &projected(plan, rows, dimensions, &choice), params);
+        for &(index, option) in &choice {
+            seen.entry((index, option)).or_insert_with(|| {
+                let row = projected(plan, rows, dimensions, &[(index, decode(option))]);
+                Seen::new(plan, row.into_iter().next().expect("one row"), params)
+            });
+        }
+        let (hard, soft) = judge(plan, &choice, &mut seen, params);
         if hard && soft {
             found = Some(choice);
             break;
@@ -594,7 +643,12 @@ pub(super) fn arrange(
             fallback = Some(choice);
         }
     }
-    let Some(choice) = found.or(fallback) else {
+    let Some(choice) = found.or(fallback).map(|choice| {
+        choice
+            .into_iter()
+            .map(|(index, option)| (index, decode(option)))
+            .collect::<Vec<_>>()
+    }) else {
         let named: Vec<String> = measures
             .iter()
             .map(|(field, _)| format!("`{field}`"))
@@ -754,7 +808,8 @@ struct Truth {
 
 thread_local! {
     /// How many times a measure's condition was decided for a row on this thread: a row the
-    /// arrangement search projects ([`truths`]), or an arranged row not answered from [`Truths`].
+    /// arrangement search projects ([`Seen::truth`], once per row and option for the whole
+    /// search), or an arranged row not answered from [`Truths`].
     static DECIDED: Cell<u64> = const { Cell::new(0) };
 }
 

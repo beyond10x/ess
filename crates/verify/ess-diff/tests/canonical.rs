@@ -316,6 +316,7 @@ fn type_changes() -> Vec<TypeChange> {
         TypeChange::RepresentationChanged {
             before: was.clone(),
             after: is.clone(),
+            admits: None,
         },
         TypeChange::FieldAdded {
             field: "f".to_owned(),

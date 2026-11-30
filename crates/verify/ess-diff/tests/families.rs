@@ -586,6 +586,7 @@ fn a_newtype_that_wraps_something_else_is_reported() {
         &TypeChange::RepresentationChanged {
             before: "String".to_owned(),
             after: "Uuid".to_owned(),
+            admits: None,
         }
     );
 }

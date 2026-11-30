@@ -45,6 +45,7 @@ use ess_domain::entity::StateMachine;
 use ess_domain::name::{Naming, QualifiedName};
 use ess_domain::types::EnumVariant;
 
+use crate::admits::{Admits, AdmittedValues};
 use crate::change::{
     ActorChange, BindingChange, CommandChange, ComponentChange, DomainChange, EntityChange,
     ErrorChange, EventChange, SemanticChange, SystemChange, TypeChange, ViewChange,
@@ -569,7 +570,15 @@ fn union_changes(
 /// over [`ResolvedBody`]'s four arms, and a fifth arm added to the model stops this function
 /// compiling rather than falling into a catch-all — which is design §10's argument for a typed
 /// change model, applied to the code that produces one.
-fn body_changes(before: &ResolvedBody, after: &ResolvedBody, mut push: impl FnMut(TypeChange)) {
+///
+/// `admits` is what a newtype admits in each revision, when its chains can be compared
+/// ([`rewrap_admits`]); it is recorded on the representation change and read nowhere else.
+fn body_changes(
+    before: &ResolvedBody,
+    after: &ResolvedBody,
+    admits: Option<Box<Admits>>,
+    mut push: impl FnMut(TypeChange),
+) {
     if body_kind(before) != body_kind(after) {
         push(TypeChange::KindChanged {
             before: body_kind(before).to_owned(),
@@ -597,6 +606,7 @@ fn body_changes(before: &ResolvedBody, after: &ResolvedBody, mut push: impl FnMu
                 push(TypeChange::RepresentationChanged {
                     before: was.to_string(),
                     after: is.to_string(),
+                    admits,
                 });
             }
             if was_alphabet != is_alphabet {
@@ -705,7 +715,7 @@ fn type_changes(before: &EssIr, after: &EssIr, changes: &mut Vec<SemanticChange>
             (None, Some(_)) => push(TypeChange::Added),
             (Some(_), None) => push(TypeChange::Removed),
             (Some(was), Some(is)) => {
-                compare_types(was, is, name, &mut push);
+                compare_types(was, is, name, rewrap_admits(before, after, name), &mut push);
                 // Beside the types in the IR rather than in the body (`ess/24`): read by name.
                 let (open, opens) = (
                     before.undeclared_fields(name),
@@ -731,11 +741,85 @@ fn type_changes(before: &EssIr, after: &EssIr, changes: &mut Vec<SemanticChange>
     }
 }
 
+/// What newtype `name` admits in each revision, when it wraps something else in the later one and
+/// both chains can be compared (`ess-diff/25`): they end at the same type, and no type along
+/// either declares a `reading:`, which decides how a value is written rather than which values
+/// there are. `None` anywhere else.
+fn rewrap_admits(before: &EssIr, after: &EssIr, name: &QualifiedName) -> Option<Box<Admits>> {
+    let wrapped = |ir: &EssIr| match &ir.types().get(name)?.body {
+        ResolvedBody::Newtype { of, .. } => Some(of.to_string()),
+        _ => None,
+    };
+    if wrapped(before)? == wrapped(after)? {
+        return None;
+    }
+    let (was_root, was) = admitted(before, name)?;
+    let (is_root, is) = admitted(after, name)?;
+    (was_root == is_root).then(|| {
+        Box::new(Admits {
+            before: was,
+            after: is,
+        })
+    })
+}
+
+/// What newtype `name` admits in `ir` — its own alphabet, prefix and invariants and those of every
+/// newtype it wraps — and the type its chain ends at, written. `None` when it is not a newtype,
+/// a type along the chain declares a `reading:`, or the chain is deeper than
+/// [`MAX_TYPE_DEPTH`](ess_domain::types::MAX_TYPE_DEPTH), which no compiled model reaches.
+fn admitted(ir: &EssIr, name: &QualifiedName) -> Option<(String, AdmittedValues)> {
+    let mut values = AdmittedValues::default();
+    let mut alphabet: Option<BTreeSet<char>> = None;
+    let mut current = ir.types().get(name)?;
+    for _ in 0..=ess_domain::types::MAX_TYPE_DEPTH {
+        if current.reading.is_some() {
+            return None;
+        }
+        let ResolvedBody::Newtype {
+            of,
+            alphabet: declared,
+            prefix,
+            invariants,
+        } = &current.body
+        else {
+            return None;
+        };
+        if let Some(declared) = declared {
+            let declared = declared.chars().collect::<BTreeSet<char>>();
+            alphabet = Some(match alphabet {
+                Some(held) => held.intersection(&declared).copied().collect(),
+                None => declared,
+            });
+        }
+        values.prefixes.extend(prefix.iter().cloned());
+        values.invariants.extend(
+            invariants
+                .iter()
+                .map(|invariant| invariant.predicate.to_string()),
+        );
+        // Through the name and this IR's own map, never a handle accessor.
+        let next = match of {
+            ResolvedTypeRef::Declared { name } => Some(ir.types().get(name.name())?),
+            _ => None,
+        };
+        match next {
+            Some(next) if matches!(next.body, ResolvedBody::Newtype { .. }) => current = next,
+            Some(next) if next.reading.is_some() => return None,
+            _ => {
+                values.alphabet = alphabet.map(|set| set.into_iter().collect());
+                return Some((of.to_string(), values));
+            }
+        }
+    }
+    None
+}
+
 /// One type against its counterpart.
 fn compare_types(
     before: &ResolvedType,
     after: &ResolvedType,
     name: &QualifiedName,
+    admits: Option<Box<Admits>>,
     push: &mut impl FnMut(TypeChange),
 ) {
     if before.reading != after.reading {
@@ -744,7 +828,7 @@ fn compare_types(
             after: after.reading.clone(),
         });
     }
-    body_changes(&before.body, &after.body, &mut *push);
+    body_changes(&before.body, &after.body, admits, &mut *push);
     if before.ordered != after.ordered {
         push(TypeChange::OrderedChanged {
             before: before.ordered,

@@ -122,6 +122,8 @@ bytes. Below `ess/27` each of these keeps its refusal, its hint naming `ess/27`.
 Synthesis asserts the read value in the error: a stored identity the arrangement named by a
 literal is resolved through the steps that created and wrote the rows
 (`synthesize/established.rs`). The interpreter reads the record a refusal followed its reference
-from. The generated Rust and Go behaviours read the declared `Optional` and copy no value out of
-it, so a command copying a narrowed read stays an obligation named by the read
-(`ess-synth` `determined::value`).
+from. The generated Rust and Go behaviours take the value out of the declared `Optional`, of the
+input or of the row, wherever the IR records a narrowed read, so a command copying one is
+generated (`ess-synth` `determined::value`). The guard that selected the branch excludes an absent
+value; reaching one would answer the typed refusal of a request the model declares no outcome for,
+never a default.

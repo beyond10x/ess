@@ -88,3 +88,69 @@ fn a_filtered_read_alone_keeps_its_command_owed_by_name() {
         "the read is named: {why}"
     );
 }
+
+/// The smallest row-set guard: a refusal while any row of the entity carries the input's owner.
+const OWNER_HOLDS_A_ROW: &str = "format: ess/38
+system: demo
+version: v1
+domain: demo.items
+types:
+  - {name: demo.items.ItemId, kind: newtype, of: Uuid}
+  - {name: demo.items.OwnerId, kind: newtype, of: Uuid}
+entities:
+  - name: demo.items.Item
+    identity: {name: item_id, type: demo.items.ItemId}
+    fields:
+      - {name: owner_id, type: demo.items.OwnerId}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open], transitions: []}
+actors:
+  - {name: demo.items.Service, may: [demo.items.CreateItem]}
+errors:
+  - {name: demo.items.OwnerFull, summary: The owner already holds an item., fields: []}
+commands:
+  - name: demo.items.CreateItem
+    input:
+      - {name: owner_id, type: demo.items.OwnerId}
+    outcomes:
+      - name: owner-full
+        when_related:
+          entity: demo.items.Item
+          where: owner_id == input.owner_id
+          exists: true
+        error: demo.items.OwnerFull
+      - name: created
+        creates: demo.items.Item
+        instance: item_id
+        sets: {owner_id: input.owner_id}
+        emits: [demo.items.ItemCreated]
+        payload:
+          demo.items.ItemCreated: {item_id: {generated: true}, owner_id: input.owner_id}
+events:
+  - name: demo.items.ItemCreated
+    fields:
+      - {name: item_id, type: demo.items.ItemId}
+      - {name: owner_id, type: demo.items.OwnerId}
+components:
+  - component: items-service
+    owns: {domains: [demo.items]}
+    accepts: {commands: [demo.items.CreateItem]}
+    publishes: {events: [demo.items.ItemCreated]}
+    reached_by: network
+";
+
+/// What an adopter asks of a row-set guard: the command generated and its served entry point
+/// started. Fails today: generated storage enumerates no rows by a selector, so `determined.rs`
+/// (`outcome`, the `ResolvedCondition::RelatedSet` arm) keeps the command owed, and the Rust and Go
+/// behaviours have no row-set evaluation to emit.
+#[test]
+#[ignore = "diagnosed, not fixed: generated Rust and Go behaviours evaluate no row-set guard (determined.rs `outcome`, `ResolvedCondition::RelatedSet`); the guard's reads are being extended on another branch"]
+fn a_row_set_guard_over_rows_an_input_selects_is_generated() {
+    let plan = SynthesisPlan::of(&compile_text(OWNER_HOLDS_A_ROW));
+    assert_eq!(
+        plan.disposition_of(CapabilityKind::CommandBehavior, "demo.items.CreateItem"),
+        Some(&SynthesisDisposition::Generated),
+        "{}",
+        plan.to_markdown()
+    );
+    assert_eq!(plan.counts().obligations, 0, "{}", plan.to_markdown());
+}

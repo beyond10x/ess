@@ -20,6 +20,13 @@ const MARKED: &[(&str, &[&str])] = &[
         &["the_walkthrough_runs_the_npm_and_go_blocks_too"],
     ),
     (
+        "crates/generate/ess-synth/tests/declared_behaviour.rs",
+        &[
+            "narrowed_reads_and_mechanical_conversions_pass_their_suites_go",
+            "narrowed_reads_and_mechanical_conversions_pass_their_suites_rust",
+        ],
+    ),
+    (
         "crates/generate/ess-synth/tests/generated_view_queries.rs",
         &[
             "adversary_go_typed_parameters_and_orders_answer_as_the_interpreted_target",
@@ -135,16 +142,7 @@ const MARKED: &[(&str, &[&str])] = &[
         "crates/verify/ess-conformance/tests/synthesis_suite_bytes_table.rs",
         &[
             "every_repository_component_keeps_its_synthesized_bytes",
-            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_1",
-            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_2",
-            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_3",
-            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_4",
-            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_5",
-            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_6",
-            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_7",
-            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_8",
-            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_9",
-            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_10",
+            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs",
             "every_repository_model_keeps_its_synthesized_bytes",
         ],
     ),

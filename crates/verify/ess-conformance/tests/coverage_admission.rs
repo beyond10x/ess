@@ -156,6 +156,32 @@ fn explicit_selection_retains_original_parents_and_refuses_direct_admission() {
     assert_eq!(repeated.parents()[1].original_json(), original);
 }
 
+/// A selection parses its own new document and nothing above it, so a lineage selected
+/// generation by generation costs its depth and not the square of it, and what a selection
+/// returns is what its carrier reads back as.
+#[test]
+fn a_selection_parses_only_its_own_document_at_any_depth_and_reads_back_as_itself() {
+    let original = document().to_string() + "\n";
+    let mut input =
+        AdmittedInput::from_suite(AdmittedSuite::from_json(&original).unwrap()).unwrap();
+    let id: ess_conformance::ScenarioId = "example.domain/authored/created".parse().unwrap();
+    for depth in 1..=70 {
+        let (selected, parsed) = ess_conformance::admission::suites_parsed(|| {
+            input.select(std::slice::from_ref(&id)).unwrap()
+        });
+        assert_eq!(
+            parsed, 1,
+            "suite documents parsed by the selection at depth {depth}"
+        );
+        assert_eq!(selected.parents().len(), depth);
+        input = selected;
+    }
+    let reread = AdmittedInput::from_json(&input.document().to_canonical_json().unwrap()).unwrap();
+    assert_eq!(reread.document(), input.document());
+    assert_eq!(reread.selected().suite(), input.selected().suite());
+    assert_eq!(reread.parents().last().unwrap().original_json(), original);
+}
+
 #[test]
 fn input_carrier_is_structural_and_cannot_mint_admission() {
     let text =

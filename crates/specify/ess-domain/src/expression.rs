@@ -1508,8 +1508,8 @@ pub(crate) fn resolve_lexical_reading<E: TypeEnvironment>(
             let word = match spelling {
                 lexical::Spelling::Word(word) => word,
                 // A call spelling (beyond10x/ess#584): the expression it parses to, where it reads
-                // one fact through a function; the checker admits it from `ess/27`. Text that is
-                // no such expression keeps the meaning it always had.
+                // one fact through a function; the checker admits it from `ess/27`. Any other call
+                // stays text here, and `lexical::unread_calls` refuses it in every format.
                 lexical::Spelling::Call(text) => {
                     return ess_primitives::expr::Expr::parse(text)
                         .ok()
@@ -1535,24 +1535,7 @@ pub(crate) fn resolve_lexical_reading<E: TypeEnvironment>(
                     .map_or_else(|| Operand::Fact(path.clone()), Operand::Offset);
                 }
             };
-            let variant = match left {
-                Operand::Fact(path) => resolve(environment, path, "", &bindings)
-                    .ok()
-                    .and_then(|resolved| resolved.variants)
-                    .is_some_and(|variants| variants.iter().any(|variant| variant == word)),
-                Operand::Literal(_) | Operand::Offset(_) | Operand::Derived(_) => false,
-            };
-            let text = Operand::Literal(FactValue::Text(word.to_owned()));
-            if variant {
-                return text;
-            }
-            if environment.root(word).is_some() {
-                if let Ok(path) = FactPath::new(word) {
-                    return Operand::Fact(path);
-                }
-            }
-            offset_spelled(environment, &bindings, word, input_namespace)
-                .map_or(text, Operand::Offset)
+            word_operand(environment, &bindings, left, word, input_namespace)
         },
         &mut Vec::new(),
     );
@@ -1564,6 +1547,106 @@ pub(crate) fn resolve_lexical_reading<E: TypeEnvironment>(
     let resolved = derive_selectors(environment, resolved, &mut Vec::new(), input_namespace);
     let tagged = tag_instants(environment, resolved, &mut Vec::new());
     key_kinds(environment, tagged, &mut Vec::new(), input_namespace)
+}
+
+/// What an unquoted word, or unquoted text spelled `<fact> ± <magnitude>`, is on the right of
+/// `left` (rules 1 to 4 of [`resolve_lexical`]): a variant of the enum `left` is, a root, one
+/// constant offset of a fact, or the text it always was.
+fn word_operand<E: TypeEnvironment>(
+    environment: &E,
+    bindings: &[Binding<E::Type>],
+    left: &Operand,
+    word: &str,
+    input_namespace: bool,
+) -> Operand {
+    let variant = match left {
+        Operand::Fact(path) => resolve(environment, path, "", bindings)
+            .ok()
+            .and_then(|resolved| resolved.variants)
+            .is_some_and(|variants| variants.iter().any(|variant| variant == word)),
+        Operand::Literal(_) | Operand::Offset(_) | Operand::Derived(_) => false,
+    };
+    let text = Operand::Literal(FactValue::Text(word.to_owned()));
+    if variant {
+        return text;
+    }
+    if environment.root(word).is_some() {
+        if let Ok(path) = FactPath::new(word) {
+            return Operand::Fact(path);
+        }
+    }
+    offset_spelled(environment, bindings, word, input_namespace).map_or(text, Operand::Offset)
+}
+
+/// Every comparison of a String fact whose right side was written unquoted as an operator
+/// between facts, `challenge != redirect_uri + input.verifier`: no offset, since a fact is no
+/// magnitude, so [`resolve_lexical`] keeps the text, which a String admits, and the comparison
+/// validated and compiled to that text. One refusal each, saying what it is; quoted, the same text
+/// is the literal it spells. The compact reader marks only `+` and `-` after a fact as more than
+/// text (rule 3a), so these are the operators found here.
+pub(crate) fn operators_between_facts<E: TypeEnvironment>(
+    environment: &E,
+    lexical: &lexical::LexicalPredicate,
+    input_namespace: bool,
+) -> Vec<String> {
+    let mut refused = Vec::new();
+    lexical.lower_scoped(
+        &mut |left, op, spelling, scope| {
+            let unread = Operand::Literal(FactValue::Text(String::new()));
+            let (lexical::Spelling::Word(word), Operand::Fact(compared)) = (spelling, left) else {
+                return unread;
+            };
+            let bindings = scope_bindings(environment, scope);
+            let string = resolved_here(environment, &bindings, compared, input_namespace)
+                .is_some_and(|resolved| {
+                    resolved.scalar == Some(ScalarKind::Text)
+                        && environment.is_string(&resolved.terminal)
+                });
+            if !string
+                || !matches!(
+                    word_operand(environment, &bindings, left, word, input_namespace),
+                    Operand::Literal(_)
+                )
+            {
+                return unread;
+            }
+            let Ok(expr) = ess_primitives::expr::Expr::parse(word) else {
+                return unread;
+            };
+            let reads = expr.reads();
+            if reads.len() < 2
+                || !reads
+                    .iter()
+                    .all(|path| base_resolves(environment, &bindings, path, input_namespace))
+            {
+                return unread;
+            }
+            refused.push(several_facts(
+                &format!("{compared} {op} {word}"),
+                word,
+                &reads,
+            ));
+            unread
+        },
+        &mut Vec::new(),
+    );
+    refused
+}
+
+/// The refusal of `written`, a comparison whose right side `text` reads the facts `reads`: what
+/// it was read as, and the one a comparison reads instead.
+pub(crate) fn several_facts(written: &str, text: &str, reads: &[&FactPath]) -> String {
+    let facts = reads
+        .iter()
+        .map(|path| format!("`{path}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "`{written}` reads `{text}` as text, but it is an expression of the facts {facts}: a \
+         comparison reads one fact, one constant offset of a fact, or a function of exactly one \
+         fact, and no specification format reads an expression of several facts there. Quoted, \
+         \"{text}\" is the text it spells"
+    )
 }
 
 /// Reads each function call the compact reader kept as text on the left of a comparison,
@@ -1803,21 +1886,34 @@ fn base_resolves<E: TypeEnvironment>(
     base: &FactPath,
     input_namespace: bool,
 ) -> bool {
-    if resolve(environment, base, "", bindings).is_ok() {
-        return true;
+    resolved_here(environment, bindings, base, input_namespace).is_some()
+}
+
+/// What `path` resolves to here, read as [`base_resolves`] reads it.
+fn resolved_here<E: TypeEnvironment>(
+    environment: &E,
+    bindings: &[Binding<E::Type>],
+    path: &FactPath,
+    input_namespace: bool,
+) -> Option<Resolution<E::Type>> {
+    if let Ok(resolved) = resolve(environment, path, "", bindings) {
+        return Some(resolved);
     }
     let namespace = crate::command::subject_fact::INPUT_NAMESPACE;
-    input_namespace
-        && base.namespace() == namespace
-        && base.segments().len() > 1
-        && !bindings.iter().any(|binding| binding.name == namespace)
-        && resolve(
-            environment,
-            &FactPath::from_segments(&base.segments()[1..]),
-            "",
-            bindings,
-        )
-        .is_ok()
+    if !input_namespace
+        || path.namespace() != namespace
+        || path.segments().len() < 2
+        || bindings.iter().any(|binding| binding.name == namespace)
+    {
+        return None;
+    }
+    resolve(
+        environment,
+        &FactPath::from_segments(&path.segments()[1..]),
+        "",
+        bindings,
+    )
+    .ok()
 }
 
 /// Tags every comparison of two facts that both resolve to `Timestamp` to compare instants

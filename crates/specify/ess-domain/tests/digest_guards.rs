@@ -129,3 +129,150 @@ fn a_quoted_call_is_the_text_it_spells_in_every_format() {
     spec(&quoted).unwrap_or_else(|errors| panic!("{errors}"));
     spec(&at("ess/26", &quoted)).unwrap_or_else(|errors| panic!("{errors}"));
 }
+
+/// The formats a call spelling is held to: below `ess/22`, where nothing on the right is resolved,
+/// from it, the first that reads a function, and the newest.
+const FORMATS: [&str; 4] = ["ess/21", "ess/26", "ess/27", "ess/38"];
+
+/// The reproduction with the transform's comparison written `written`, in `when_subject:`.
+fn subject(format: &str, written: &str) -> String {
+    at(format, &MODEL.replace(TRANSFORM, written))
+}
+
+/// The reproduction with the `mismatch` branch guarded by `written` in `when:`, over the input.
+fn input_guard(format: &str, written: &str) -> String {
+    let guarded = MODEL.replace(
+        "        when_subject:
+          predicate:
+            all:
+              - method == S256
+              - challenge != base64url(sha256(ascii(input.verifier)))
+",
+        &format!("        when: \"{written}\"\n"),
+    );
+    assert_ne!(guarded, MODEL, "the `when:` replacement applies");
+    at(format, &guarded)
+}
+
+fn refused_as(body: &str, code: &str, says: &str) {
+    let errors = refused(body);
+    assert!(
+        errors.contains(code) && errors.contains(says),
+        "expected `{code}` saying {says:?}, got:\n{errors}"
+    );
+}
+
+/// Unquoted text that is a call, or that joins facts with an operator, is never the String it
+/// spells: compared with a String fact it was kept as that text, validated and compiled to it
+/// (`digest != "base64url(sha256(ascii(route), ascii(input.body)))"`). Refused at every format, in
+/// `when_subject:` and in `when:`; an unknown name as `undeclared_reference` naming the functions
+/// there are, every other call that is no function of one fact as `type_mismatch`.
+#[test]
+fn an_unquoted_call_that_is_no_function_of_one_fact_is_refused_never_a_string() {
+    let cases = [
+        (
+            "challenge != base64url(sha256(ascii(redirect_uri), ascii(input.verifier)))",
+            "redirect_uri != base64url(sha256(ascii(redirect_uri), ascii(verifier)))",
+            "type_mismatch",
+            "`sha256` takes 1 argument",
+        ),
+        (
+            "challenge != base64url(sha256(ascii(redirect_uri + input.verifier)))",
+            "redirect_uri != base64url(sha256(ascii(redirect_uri + verifier)))",
+            "type_mismatch",
+            "no specification format reads an expression of several facts",
+        ),
+        (
+            "challenge != hex(sha256(tuple(redirect_uri, input.verifier)))",
+            "redirect_uri != hex(sha256(tuple(redirect_uri, verifier)))",
+            "undeclared_reference",
+            "`hex` is no function; the functions are `round`, `abs`, `min`, `max`, `coalesce`, \
+             `sha256`, `base64url`, `ascii`",
+        ),
+        (
+            "challenge != frobnicate(input.verifier)",
+            "redirect_uri != frobnicate(verifier)",
+            "undeclared_reference",
+            "`frobnicate` is no function",
+        ),
+    ];
+    for format in FORMATS {
+        for (when_subject, when, code, says) in cases {
+            refused_as(&subject(format, when_subject), code, says);
+            refused_as(&input_guard(format, when), code, says);
+        }
+    }
+}
+
+/// Below `ess/22` nothing on the right of a comparison is resolved, so a call the format would
+/// read from `ess/27` was kept as text there; it is refused naming `ess/27`, as from `ess/22`.
+#[test]
+fn a_function_of_one_fact_below_ess_22_is_refused_naming_ess_27() {
+    refused_as(
+        &subject("ess/21", TRANSFORM),
+        "unsupported_format_version",
+        "ess/27",
+    );
+    refused_as(
+        &input_guard(
+            "ess/21",
+            "redirect_uri != base64url(sha256(ascii(verifier)))",
+        ),
+        "unsupported_format_version",
+        "ess/27",
+    );
+}
+
+/// From `ess/22`, where a word on the right names a fact, an operator between two facts is no
+/// offset and no text.
+#[test]
+fn an_unquoted_operator_between_facts_is_refused_never_a_string() {
+    for format in ["ess/22", "ess/27", "ess/38"] {
+        refused_as(
+            &subject(format, "challenge != redirect_uri + input.verifier"),
+            "type_mismatch",
+            "no specification format reads an expression of several facts",
+        );
+        refused_as(
+            &input_guard(format, "redirect_uri != redirect_uri + verifier"),
+            "type_mismatch",
+            "no specification format reads an expression of several facts",
+        );
+    }
+}
+
+/// Controls: quoted, each operand above is the text it spells; a bare word stays the text it was;
+/// a function of one fact validates where it did.
+#[test]
+fn quoted_text_and_bare_words_stay_the_literals_they_were() {
+    for format in FORMATS {
+        for written in [
+            "challenge != \"base64url(sha256(ascii(redirect_uri), ascii(input.verifier)))\"",
+            "challenge != 'base64url(sha256(ascii(redirect_uri + input.verifier)))'",
+            "challenge != 'hex(sha256(tuple(redirect_uri, input.verifier)))'",
+            "challenge != 'frobnicate(input.verifier)'",
+            "challenge != 'redirect_uri + input.verifier'",
+            "challenge != opaque",
+            "challenge != read-only",
+        ] {
+            spec(&subject(format, written))
+                .unwrap_or_else(|errors| panic!("{format} `{written}` validates:\n{errors}"));
+        }
+        for written in [
+            "redirect_uri != 'frobnicate(verifier)'",
+            "redirect_uri != 'redirect_uri + verifier'",
+            "redirect_uri != opaque",
+        ] {
+            spec(&input_guard(format, written))
+                .unwrap_or_else(|errors| panic!("{format} `{written}` validates:\n{errors}"));
+        }
+    }
+    for format in ["ess/27", "ess/38"] {
+        spec(&subject(format, TRANSFORM)).unwrap_or_else(|errors| panic!("{errors}"));
+        spec(&input_guard(
+            format,
+            "redirect_uri != base64url(sha256(ascii(verifier)))",
+        ))
+        .unwrap_or_else(|errors| panic!("{errors}"));
+    }
+}

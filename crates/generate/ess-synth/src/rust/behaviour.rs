@@ -2486,7 +2486,7 @@ impl<'a> Writer<'a> {
             }
             let mut written = String::new();
             for set in &affect.sets {
-                let value = self.value(set, Some("before"));
+                let value = self.value(set, Some(("before", entity)));
                 let _ = writeln!(
                     written,
                     "                    next.data.{} = {value};",
@@ -2582,7 +2582,7 @@ impl<'a> Writer<'a> {
         let mutable = if outcome.sets.is_empty() { "" } else { "mut " };
         let _ = writeln!(out, "            let {mutable}next = {from};");
         for set in &outcome.sets {
-            let value = self.value(set, Some("before"));
+            let value = self.value(set, Some(("before", entity)));
             let _ = writeln!(
                 out,
                 "            next.data.{} = {value};",
@@ -2654,7 +2654,7 @@ impl<'a> Writer<'a> {
                         .iter()
                         .find(|source| source.target == field.name)
                     {
-                        let value = self.value(source, row);
+                        let value = self.value(source, row.zip(entity));
                         fields.push(format!("{}: {value}", name::value_ident(&field.name)));
                         continue;
                     }
@@ -2708,11 +2708,12 @@ impl<'a> Writer<'a> {
                 } if published == event => Some(field.name.as_str()),
                 _ => None,
             });
+        let ir = self.ir;
         let before = outcome
             .subject
             .as_ref()
-            .is_some_and(|subject| !matches!(subject.effect, ResolvedEffect::Creates))
-            .then_some("before");
+            .filter(|subject| !matches!(subject.effect, ResolvedEffect::Creates))
+            .map(|subject| ("before", ir.entity(&subject.entity)));
         let mut fields = Vec::new();
         for field in &declared.fields {
             let source = determined
@@ -2819,11 +2820,56 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// `read`, a value declared `declared`, as the `read_as` its branch reads it as. A read its
+    /// branch proves present (ess/16, ess/27) is typed `T` over a declared `Optional<T>`, and the
+    /// value is taken out of the `Optional`; the guard that selected the branch excludes an absent
+    /// one, which would answer the typed refusal of a request the model declares no outcome for.
+    fn narrowed(
+        &mut self,
+        declared: Option<&ResolvedTypeRef>,
+        read_as: &ResolvedTypeRef,
+        read: String,
+    ) -> String {
+        if !declared.is_some_and(|declared| declared.is_optional() && !read_as.is_optional()) {
+            return read;
+        }
+        self.uses.helpers.insert("undeclared");
+        format!(
+            "{read}.ok_or_else(|| undeclared(\"{}\"))?",
+            self.command.name
+        )
+    }
+
+    /// `read`, a value of `source`, as its field's own type: through the generated crossing of its
+    /// declared conversion, which the plan admits only where it is mechanical; wrapped present
+    /// where the field is the `Optional` of it; else as it is.
+    fn filled(
+        &self,
+        field: &ResolvedPayloadField,
+        source: &ResolvedTypeRef,
+        read: String,
+    ) -> String {
+        if field.conversion.is_some() {
+            format!(
+                "<{}>::from({read})",
+                self.layout.absolute_type(&field.target_type)
+            )
+        } else if *source == field.target_type {
+            read
+        } else {
+            format!("Some({read})")
+        }
+    }
+
     /// The value one source fills its field with. `before` names the held data before the
-    /// outcome, where the branch holds a row.
+    /// outcome and its entity, where the branch holds a row.
     // One arm per value source the model declares, each rendering its own expression.
-    fn value(&mut self, field: &ResolvedPayloadField, before: Option<&str>) -> String {
-        let previous = before.map(|row| format!("{row}.{}", name::value_ident(&field.target)));
+    fn value(
+        &mut self,
+        field: &ResolvedPayloadField,
+        before: Option<(&str, &ResolvedEntity)>,
+    ) -> String {
+        let previous = before.map(|(row, _)| format!("{row}.{}", name::value_ident(&field.target)));
         self.value_at(field, before, previous)
     }
 
@@ -2831,7 +2877,7 @@ impl<'a> Writer<'a> {
     fn value_at(
         &mut self,
         field: &ResolvedPayloadField,
-        before: Option<&str>,
+        before: Option<(&str, &ResolvedEntity)>,
         previous: Option<String>,
     ) -> String {
         let target = &field.target_type;
@@ -2847,7 +2893,10 @@ impl<'a> Writer<'a> {
             // state captured before the branch moved it.
             ResolvedPayloadValue::SubjectState { type_ref } => wrap(
                 type_ref,
-                match before.expect("the plan admits `{subject: state}` only where a row is held") {
+                match before
+                    .expect("the plan admits `{subject: state}` only where a row is held")
+                    .0
+                {
                     "held.data" => "held.state".to_owned(),
                     _ => "held_state".to_owned(),
                 },
@@ -2855,18 +2904,31 @@ impl<'a> Writer<'a> {
             ResolvedPayloadValue::InputField {
                 field: source,
                 type_ref,
-            } => wrap(type_ref, self.input_value(source)),
+            } => {
+                let read = self.input_value(source);
+                let declared = self
+                    .command
+                    .input
+                    .iter()
+                    .find(|input| input.name == *source)
+                    .map(|input| &input.type_ref);
+                let read = self.narrowed(declared, type_ref, read);
+                self.filled(field, type_ref, read)
+            }
             ResolvedPayloadValue::SubjectField {
                 field: source,
                 type_ref,
-            } => wrap(
-                type_ref,
-                format!(
-                    "{}.{}.clone()",
-                    before.expect("the plan admits `{subject:}` only where a row is held"),
-                    name::value_ident(source)
-                ),
-            ),
+            } => {
+                let (row, entity) =
+                    before.expect("the plan admits `{subject:}` only where a row is held");
+                let read = format!("{row}.{}.clone()", name::value_ident(source));
+                let declared = std::iter::once(&entity.identity)
+                    .chain(&entity.fields)
+                    .find(|stored| stored.name == *source)
+                    .map(|stored| &stored.type_ref);
+                let read = self.narrowed(declared, type_ref, read);
+                self.filled(field, type_ref, read)
+            }
             ResolvedPayloadValue::CallerAttribute {
                 attribute,
                 type_ref,

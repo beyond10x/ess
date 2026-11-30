@@ -35,26 +35,25 @@
 //!
 //! The test step synthesizes nothing here: `the_synthesis_sources_digest_matches_the_committed_stamp`
 //! compares a SHA-256 over the `src/` of the crates synthesis runs through and over every model
-//! file with `tests/fixtures/synthesis-sources.digest`. The tests that re-synthesize every model
-//! are marked for the slow lane (`task test-slow`) and compare the bytes with the tables; the
-//! whole-suite table's lines are the synthesized corpus's (`tests/support_corpus`), which
-//! `task synthesized-corpus` makes once per run from this tree, and which a run without
-//! `ESS_SYNTHESIZED_CORPUS` makes in the test.
+//! file with `tests/fixtures/synthesis-sources.digest`. The tests that compare every model's bytes
+//! are marked for the slow lane (`task test-slow`): they read the synthesized corpus
+//! (`tests/support_corpus`), which `task synthesized-corpus` makes once per run from this tree —
+//! every model's line at one job, every component's line at one job, and both again at two and at
+//! seven jobs — and which a run without `ESS_SYNTHESIZED_CORPUS` makes in the test.
 //! `SYNTHESIS_SOURCES_STAMP_WRITE=<path>` writes the stamp to `<path>` instead of comparing it:
 //! `SYNTHESIS_SOURCES_STAMP_WRITE="$PWD/crates/verify/ess-conformance/tests/fixtures/\
 //! synthesis-sources.digest" cargo test -p ess-conformance --test synthesis_suite_bytes_table
 //! the_synthesis_sources_digest_matches_the_committed_stamp`.
 mod support_corpus;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::num::NonZeroUsize;
 use std::path::Path;
 use std::time::Instant;
 
-use ess_conformance::synthesize::{synthesize_for, with_jobs};
 use support_corpus::{
-    compiled, digest, entry, listed, models, root, sources_digest, Model, UNAFFORDABLE,
+    compiled, component_lines, entry, lines_at, models, root, sources_digest, AtJobs, Model, JOBS,
+    UNAFFORDABLE,
 };
 
 const TABLE: &str = include_str!("fixtures/synthesis-suite-bytes-table.tsv");
@@ -77,7 +76,7 @@ const REPIN: &str = "re-pin from the repository root with \
 const COMPONENT_REPIN: &str = "re-pin from the repository root with \
      SYNTHESIS_COMPONENT_SUITES_TABLE_WRITE=\"$PWD/crates/verify/ess-conformance/tests/fixtures/\
      synthesis-component-suites-table.tsv\" cargo test -p ess-conformance --locked --test \
-     synthesis_suite_bytes_table every_repository_component_keeps_its_synthesized_bytes, \
+     synthesis_suite_bytes_table -- --ignored every_repository_component_keeps_its_synthesized_bytes, \
      which writes the header counts with the table; nothing else \
      needs editing";
 
@@ -108,34 +107,6 @@ fn corpus_lines() -> Vec<(String, Vec<String>)> {
     support_corpus::entries(&|_| true)
         .into_iter()
         .map(|entry| (entry.label, vec![entry.line]))
-        .collect()
-}
-
-/// One line per component of a model that compiles and declares one: the component's suite and
-/// the scenarios it leaves to another component. None for any other model.
-fn component_lines(label: &str, model: Model) -> Vec<String> {
-    if UNAFFORDABLE.contains(&label) {
-        return Vec::new();
-    }
-    let Ok(ir) = compiled(model) else {
-        return Vec::new();
-    };
-    ir.components()
-        .keys()
-        .map(|component| {
-            let synthesis = synthesize_for(&ir, component.as_str())
-                .expect("a component the model declares is synthesized");
-            let suite = synthesis
-                .suite
-                .to_canonical_json()
-                .unwrap_or_else(|error| format!("SUITE-ERROR {error:?}"));
-            format!(
-                "{label}\t{component}\tsuite={} {}\toutside={}",
-                synthesis.suite.scenarios.len(),
-                digest(suite.as_bytes()),
-                listed(&synthesis.outside),
-            )
-        })
         .collect()
 }
 
@@ -345,167 +316,69 @@ fn every_repository_model_keeps_its_synthesized_bytes() {
 }
 
 #[test]
-#[ignore = "slow lane: re-synthesizes every repository component and compares its suite bytes, 31.8 s at load 50"]
+#[ignore = "slow lane: compares every repository component's synthesized bytes, read from the synthesized corpus"]
 fn every_repository_component_keeps_its_synthesized_bytes() {
-    let (here, written) = table(component_lines, "SYNTHESIS_COMPONENT_SUITES_TABLE_WRITE");
-    if written {
+    if std::env::var_os("SYNTHESIS_COMPONENT_SUITES_TABLE_WRITE").is_some() {
+        table(
+            |label, model| component_lines(label, &compiled(model)),
+            "SYNTHESIS_COMPONENT_SUITES_TABLE_WRITE",
+        );
         return;
     }
+    let here: Vec<(String, Vec<String>)> = lines_at(1, &|_| true)
+        .into_iter()
+        .filter(|at| !at.components.is_empty())
+        .map(|at| (at.label, at.components))
+        .collect();
     compare(COMPONENT_TABLE, &here, COMPONENT_REPIN);
 }
 
-/// How many slices the comparison at one, two and seven jobs is dealt into. Every model and
-/// component synthesized two times more took 85 to 160 s in one test, over the 60 s a test may
-/// take (the organization rule `Tests stay fast`), so each slice is a test of its own.
-const JOB_SLICES: usize = 10;
-
-/// The labels of the models in slice `slice` (from 1) of [`JOB_SLICES`]: the models of
-/// [`models`] dealt round by walk position, so the models of one directory, often alike in size,
-/// spread over the slices.
-fn job_slice(slice: usize, labels: &[String]) -> BTreeSet<String> {
-    labels
-        .iter()
-        .enumerate()
-        .filter(|(at, _)| at % JOB_SLICES == slice - 1)
-        .map(|(_, label)| label.clone())
-        .collect()
-}
-
-/// The label of every model of [`models`], in walk order.
-fn labels() -> Vec<String> {
-    models(&root())
+/// Every model and component writes at every job count of [`JOBS`] — two and seven beside one — the
+/// lines it writes at one. The synthesized corpus makes the lines at each count once per run, each
+/// count by a generator of its own (`tests/support_corpus`); this compares them.
+#[test]
+#[ignore = "slow lane: compares every repository model and component at 1, 2 and 7 jobs, read from the synthesized corpus"]
+fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs() {
+    let one: Vec<(String, String)> = support_corpus::entries(&|_| true)
         .into_iter()
-        .map(|(label, _)| label)
-        .collect()
-}
-
-/// The lines by `lines` of the models `slice` holds, inside `with_jobs(count, ..)`, in walk order.
-fn lines_at(
-    count: usize,
-    lines: fn(&str, Model) -> Vec<String>,
-    slice: &BTreeSet<String>,
-) -> Vec<(String, Vec<String>)> {
-    with_jobs(NonZeroUsize::new(count).unwrap(), || {
-        models(&root())
-            .into_iter()
-            .filter(|(label, _)| slice.contains(label))
-            .map(|(label, model)| {
-                let made = lines(&label, model);
-                (label, made)
-            })
-            .collect()
-    })
-}
-
-/// Every model and component of slice `slice` writes at two and at seven jobs the lines it writes
-/// at one.
-fn one_two_and_seven_jobs(slice: usize) {
-    let held = job_slice(slice, &labels());
-    assert!(!held.is_empty(), "slice {slice} holds no model");
-    for (name, lines) in [
-        ("model", model_lines as fn(&str, Model) -> Vec<String>),
-        ("component", component_lines),
-    ] {
-        // The model lines at one job are the synthesized corpus's, made at one job.
-        let one = if name == "model" {
-            support_corpus::entries(&|label| held.contains(label))
-                .into_iter()
-                .map(|entry| (entry.label, vec![entry.line]))
-                .collect()
-        } else {
-            lines_at(1, lines, &held)
-        };
+        .map(|entry| (entry.label, entry.line))
+        .collect();
+    assert!(one.len() > 100, "every model is compared: {}", one.len());
+    let at: Vec<Vec<AtJobs>> = JOBS.iter().map(|jobs| lines_at(*jobs, &|_| true)).collect();
+    let mut differs = Vec::new();
+    for (jobs, lines) in JOBS.iter().zip(&at) {
         assert_eq!(
-            one.len(),
-            held.len(),
-            "{name} lines at one job of slice {slice}"
+            lines.iter().map(|at| at.label.as_str()).collect::<Vec<_>>(),
+            one.iter()
+                .map(|(label, _)| label.as_str())
+                .collect::<Vec<_>>(),
+            "the corpus holds every model at {jobs} jobs, in walk order"
         );
-        for count in [2, 7] {
-            let many = lines_at(count, lines, &held);
-            assert_eq!(one.len(), many.len(), "{name} lines at {count} jobs");
-            for ((label, at_one), (_, at_many)) in one.iter().zip(&many) {
-                assert!(
-                    at_one == at_many,
-                    "{name} `{label}` at {count} jobs differs from 1 job\n  1 job : {at_one:?}\n  \
-                     {count} jobs: {at_many:?}"
-                );
+        for (made, (label, line)) in lines.iter().zip(&one) {
+            assert_eq!(made.jobs, *jobs, "{label}");
+            if made.line != *line {
+                differs.push(format!(
+                    "model `{label}` at {jobs} jobs differs from its entry at 1 job\n  1 job : \
+                     {line}\n  {jobs} jobs: {}",
+                    made.line
+                ));
             }
         }
     }
-}
-
-/// The slices deal every model to exactly one of them, so together they compare every model.
-#[test]
-fn the_job_slices_hold_every_model_once() {
-    let every = labels();
-    let mut dealt = 0;
-    let mut union = BTreeSet::new();
-    for slice in 1..=JOB_SLICES {
-        let held = job_slice(slice, &every);
-        assert!(!held.is_empty(), "slice {slice} holds no model");
-        dealt += held.len();
-        union.extend(held);
+    for (lines, jobs) in at.iter().zip(JOBS).skip(1) {
+        for (made, first) in lines.iter().zip(&at[0]) {
+            if made.components != first.components {
+                differs.push(format!(
+                    "component lines of `{}` at {jobs} jobs differ from 1 job\n  1 job : {:?}\n  \
+                     {jobs} jobs: {:?}",
+                    made.label, first.components, made.components
+                ));
+            }
+        }
     }
-    assert_eq!(dealt, every.len(), "a model is dealt to two slices");
-    assert_eq!(union, every.into_iter().collect::<BTreeSet<_>>());
-}
-
-#[test]
-#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
-fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_1() {
-    one_two_and_seven_jobs(1);
-}
-
-#[test]
-#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
-fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_2() {
-    one_two_and_seven_jobs(2);
-}
-
-#[test]
-#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
-fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_3() {
-    one_two_and_seven_jobs(3);
-}
-
-#[test]
-#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
-fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_4() {
-    one_two_and_seven_jobs(4);
-}
-
-#[test]
-#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
-fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_5() {
-    one_two_and_seven_jobs(5);
-}
-
-#[test]
-#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
-fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_6() {
-    one_two_and_seven_jobs(6);
-}
-
-#[test]
-#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
-fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_7() {
-    one_two_and_seven_jobs(7);
-}
-
-#[test]
-#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
-fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_8() {
-    one_two_and_seven_jobs(8);
-}
-
-#[test]
-#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
-fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_9() {
-    one_two_and_seven_jobs(9);
-}
-
-#[test]
-#[ignore = "slow lane: a tenth of every model and component synthesized at 1, 2 and 7 jobs"]
-fn every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_10() {
-    one_two_and_seven_jobs(10);
+    assert_eq!(
+        differs,
+        Vec::<String>::new(),
+        "synthesis writes other bytes at another job count"
+    );
 }

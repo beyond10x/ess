@@ -67,7 +67,8 @@ pub enum LexicalOperand {
     DottedSpelling(FactPath),
     /// Unquoted text spelled as a function call, `base64url(sha256(ascii(input.verifier)))`: text
     /// before `ess/22`, and an expression of the shared language where it parses as one reading
-    /// one fact (beyond10x/ess#584), which the checker admits from `ess/27`.
+    /// one fact (beyond10x/ess#584), which the checker admits from `ess/27`. Any other call, and
+    /// one of one fact below `ess/22`, is refused in every format (`unread_calls`).
     CallSpelling(String),
 }
 
@@ -319,6 +320,25 @@ impl LexicalPredicate {
             over: quantified.over.clone(),
             bind: quantified.bind.clone(),
             body,
+        }
+    }
+
+    /// Every comparison whose right side was unquoted text spelled as a call, in pre-order: its
+    /// left side, its operator and the text.
+    fn call_spellings(&self) -> Vec<(&Operand, CompareOp, &str)> {
+        match self {
+            Self::Compare {
+                left,
+                op,
+                right: LexicalOperand::CallSpelling(text),
+                ..
+            } => vec![(left, *op, text.as_str())],
+            Self::Compare { .. } | Self::Leaf(_) => Vec::new(),
+            Self::All(children) | Self::Any(children) => {
+                children.iter().flat_map(Self::call_spellings).collect()
+            }
+            Self::Not(inner) => inner.call_spellings(),
+            Self::Forall(quantified) | Self::Exists(quantified) => quantified.body.call_spellings(),
         }
     }
 
@@ -928,6 +948,24 @@ pub(crate) fn slot<'a>(
     }
 }
 
+/// [`crate::expression::resolve_lexical_reading`] in `environment`, each operator between facts it
+/// keeps as text refused in `refused`.
+fn resolve_at<E: crate::expression::TypeEnvironment>(
+    environment: &E,
+    lexical: &LexicalPredicate,
+    input_namespace: bool,
+    refused: &std::cell::RefCell<Vec<String>>,
+) -> Predicate {
+    refused
+        .borrow_mut()
+        .extend(crate::expression::operators_between_facts(
+            environment,
+            lexical,
+            input_namespace,
+        ));
+    crate::expression::resolve_lexical_reading(environment, lexical, input_namespace)
+}
+
 /// What every authored predicate of a specification of `format` resolves to (A1): the site and
 /// the resolved predicate, for each site whose predicate is still exactly what the document wrote.
 ///
@@ -936,8 +974,10 @@ pub(crate) fn slot<'a>(
 /// the environment the checker checks that place in — a comparison of two `Timestamp` facts is
 /// tagged to compare instants, and a command's input guard reads `input.<path>` as the input it
 /// names (decision 6). The checker that runs next refuses what the decision cannot make sense of;
-/// this pass refuses only what lowering an enum attribute read (ess/23, beyond10x/ess#450) finds
-/// to be no value of the attribute, at the site it is written, in `refusals`.
+/// this pass refuses, at the site it is written, in `refusals`, what lowering an enum attribute
+/// read (ess/23, beyond10x/ess#450) finds to be no value of the attribute, and a String compared
+/// with an operator between facts the decision keeps as text
+/// ([`crate::expression::operators_between_facts`]).
 // One arm per predicate site, each building the environment that site is checked in.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn resolutions(
@@ -950,9 +990,7 @@ pub(crate) fn resolutions(
     // A read of an enum attribute (ess/23, beyond10x/ess#450) is lowered to membership in the
     // environment each site is resolved in, so no later pass reads one.
     use crate::expression::attributes::lower;
-    use crate::expression::{
-        read_input_namespace, resolve_lexical, resolve_lexical_reading, DomainEnvironment,
-    };
+    use crate::expression::{read_input_namespace, DomainEnvironment};
     if spec.system().format.major() < FormatVersion::V22.major() {
         return Vec::new();
     }
@@ -979,14 +1017,14 @@ pub(crate) fn resolutions(
             lower(
                 &environment,
                 refused,
-                resolve_lexical(&environment, lexical),
+                resolve_at(&environment, lexical, false, refused),
             )
         } else {
             let environment = environment.with_input(&command.input);
             lower(
                 &environment,
                 refused,
-                resolve_lexical(&environment, lexical),
+                resolve_at(&environment, lexical, false, refused),
             )
         }
     };
@@ -1011,7 +1049,7 @@ pub(crate) fn resolutions(
                 let environment =
                     DomainEnvironment::new(registry, &command.input).with_current_time();
                 let namespace = !declares(&command.input, INPUT_NAMESPACE);
-                let mut predicate = resolve_lexical_reading(&environment, lexical, namespace);
+                let mut predicate = resolve_at(&environment, lexical, namespace, refused);
                 if namespace {
                     predicate = read_input_namespace(&predicate);
                 }
@@ -1158,7 +1196,7 @@ pub(crate) fn resolutions(
                     lower(
                         &environment,
                         refused,
-                        resolve_lexical(&environment, lexical),
+                        resolve_at(&environment, lexical, false, refused),
                     ),
                 ))
             }),
@@ -1181,7 +1219,7 @@ pub(crate) fn resolutions(
                     lower(
                         &environment,
                         refused,
-                        resolve_lexical(&environment, lexical),
+                        resolve_at(&environment, lexical, false, refused),
                     ),
                 ))
             }),
@@ -1199,7 +1237,7 @@ pub(crate) fn resolutions(
                     lower(
                         &environment,
                         refused,
-                        resolve_lexical(&environment, lexical),
+                        resolve_at(&environment, lexical, false, refused),
                     ),
                 ))
             }),
@@ -1219,7 +1257,7 @@ pub(crate) fn resolutions(
                     lower(
                         &environment,
                         refused,
-                        resolve_lexical(&environment, lexical),
+                        resolve_at(&environment, lexical, false, refused),
                     ),
                 ))
             }),
@@ -1239,6 +1277,88 @@ pub(crate) fn resolutions(
         }
     }
     resolved
+}
+
+/// Every right side of a comparison written as unquoted text spelled as a call, `<name>(…)`, that
+/// is no function of exactly one fact, refused at every format. Such text was kept as the text it
+/// spells, which a String admits, so `digest != hex(sha256(tuple(route, input.body)))` validated
+/// and compiled to that text: a name that is no function is refused as `undeclared_reference`
+/// naming the functions, anything else as `type_mismatch` saying what it is. Below `ess/22`,
+/// where no right side is resolved, a function of one fact is refused naming `ess/27`, the
+/// format that reads it, as it is from `ess/22`. Quoted, the same text is the literal it spells.
+pub(crate) fn unread_calls(
+    format: FormatVersion,
+    written: &Written,
+) -> ess_primitives::error::ValidationErrors {
+    use ess_primitives::error::{ValidationCode, ValidationError, ValidationErrors};
+    use ess_primitives::expr::{Expr, Function};
+    use ess_primitives::predicate::Derived;
+    let mut errors = ValidationErrors::new();
+    for (site, lexical) in &written.sites {
+        for (left, op, text) in lexical.call_spellings() {
+            let comparison = format!("{left} {op} {text}");
+            let quoted = format!("Quoted, \"{text}\" is the text it spells");
+            let (code, message) = match Expr::parse(text) {
+                Err(error) => match Expr::unknown_function(text) {
+                    Some(name) => (
+                        ValidationCode::UndeclaredReference,
+                        format!(
+                            "`{comparison}` calls `{name}`, and `{name}` is no function; the \
+                             functions are {}. {quoted}",
+                            Function::listed()
+                        ),
+                    ),
+                    None => (
+                        ValidationCode::TypeMismatch,
+                        format!("`{comparison}`: {error}. {quoted}"),
+                    ),
+                },
+                Ok(expr) => {
+                    let reads = expr.reads();
+                    if reads.len() > 1 {
+                        (
+                            ValidationCode::TypeMismatch,
+                            crate::expression::several_facts(&comparison, text, &reads),
+                        )
+                    } else if let Some(derived) = Derived::call(expr.clone()) {
+                        if format.major() >= FormatVersion::V22.major() {
+                            continue;
+                        }
+                        errors.push(
+                            ValidationError::new(
+                                ValidationCode::UnsupportedFormatVersion,
+                                site.location(),
+                                format!(
+                                    "`{comparison}` reads `{}` through a function, which requires \
+                                     specification format ess/27; below it, quote the text to \
+                                     compare with it",
+                                    derived.parent()
+                                ),
+                            )
+                            .with_hint(FormatVersion::V27.declaration_hint()),
+                        );
+                        continue;
+                    } else {
+                        (
+                            ValidationCode::TypeMismatch,
+                            format!(
+                                "`{comparison}` reads `{text}` as text, but it is a call that is \
+                                 no function of exactly one fact, which is the call a comparison \
+                                 reads: one fact through {}. {quoted}",
+                                Function::ALL
+                                    .iter()
+                                    .map(|function| format!("`{}`", function.name()))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
+                        )
+                    }
+                }
+            };
+            errors.push(ValidationError::new(code, site.location(), message));
+        }
+    }
+    errors
 }
 
 /// Refuses an ordering between two identity tokens in an `ess/22` command guard
