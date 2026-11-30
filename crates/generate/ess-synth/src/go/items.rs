@@ -17,7 +17,6 @@ use std::fmt::Write as _;
 use ess_compiler::ir::{
     EssIr, EventHandle, ResolvedBody, ResolvedCommand, ResolvedConversion, ResolvedError,
     ResolvedEvent, ResolvedField, ResolvedOutcome, ResolvedType, ResolvedTypeRef, ResolvedView,
-    TypeHandle,
 };
 use ess_domain::entity::Invariant;
 use ess_domain::name::QualifiedName;
@@ -25,7 +24,7 @@ use std::collections::BTreeSet;
 
 use crate::plan::{
     condition_phrase, conversion_source, mechanical_conversion, Capability, CapabilityKind,
-    SynthesisPlan,
+    MechanicalConversion, SynthesisPlan,
 };
 
 use super::refusal::TargetRefusals;
@@ -119,7 +118,8 @@ pub(super) fn declarations(
     }
 }
 
-/// The mechanical conversions whose destination type this package owns.
+/// The mechanical conversions whose destination newtype this package owns, and those into a
+/// representation whose source newtype it owns.
 pub(super) fn conversions(
     out: &mut String,
     emit: &Emit<'_>,
@@ -128,10 +128,10 @@ pub(super) fn conversions(
     covered: &mut BTreeSet<Capability>,
 ) {
     for declared in emit.ir.conversions() {
-        let Some((from, to)) = mechanical_conversion(emit.ir, declared) else {
+        let Some(mechanical) = mechanical_conversion(emit.ir, declared) else {
             continue;
         };
-        if emit.owns(to.name())
+        if emit.owns(mechanical.owner().name())
             && cover(
                 plan,
                 refusals,
@@ -140,7 +140,7 @@ pub(super) fn conversions(
                 &conversion_source(declared),
             )
         {
-            conversion(out, emit, declared, from, to);
+            conversion(out, emit, declared, mechanical);
         }
     }
 }
@@ -551,31 +551,39 @@ fn view(out: &mut String, emit: &Emit<'_>, view: &ResolvedView) {
     struct_body(out, emit, type_name, &view.fields);
 }
 
-/// A mechanical conversion: the declared crossing between two newtypes over one representation,
-/// written by re-wrapping — the one kind of conversion the specification fully determines.
+/// A mechanical conversion: the declared crossing out of a newtype whose representation crosses
+/// unchanged — re-wrapped into another newtype over it, or unwrapped to it, and filled present
+/// where the target is `Optional` — the kind of conversion the specification fully determines.
 ///
 /// A function rather than a method, because Go has no `From` to implement and a method on the
 /// *source* type would have to live in the source's package, which is the package that must not
-/// know the destination exists.
+/// know the destination exists. A representation is declared by no package, so a crossing into
+/// one is filed in the source's.
 fn conversion(
     out: &mut String,
     emit: &Emit<'_>,
     declared: &ResolvedConversion,
-    from: &TypeHandle,
-    to: &TypeHandle,
+    mechanical: MechanicalConversion<'_>,
 ) {
     let function = emit.layout.convert(&conversion_source(declared));
-    let from_type = emit.reference(from.name());
-    let to_ctor = emit.layout.ctor(to.name());
+    let from_type = emit.reference(mechanical.from.name());
+    let value = match mechanical.into {
+        Some(into) => format!("{}(value.Value())", emit.layout.ctor(into.name())),
+        None => "value.Value()".to_owned(),
+    };
+    let body = if mechanical.present {
+        format!("\tconverted := {value}\n\treturn &converted")
+    } else {
+        format!("\treturn {value}")
+    };
     let _ = writeln!(
         out,
         "\n// {function} is the declared crossing `{}` → `{}`.\n//\n// Permitted by the \
-         specification because: {}\nfunc {function}(value {from_type}) {} {{\n\treturn \
-         {to_ctor}(value.Value())\n}}",
+         specification because: {}\nfunc {function}(value {from_type}) {} {{\n{body}\n}}",
         declared.from,
         declared.to,
         declared.because.trim(),
-        emit.reference(to.name()),
+        emit.go_type(&declared.to),
     );
 }
 

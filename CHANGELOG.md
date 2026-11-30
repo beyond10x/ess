@@ -5,6 +5,8 @@
 ### Fixed
 
 - `ess generate synthesize` counts every answer a generated server refuses to start without as a plan obligation, lists it in `PLAN.md` and names it at startup by the same source: a required value the specification leaves to the implementation (`{generated: true}` over a `String`, `Decimal` or enum) as `assigned value: notebook.notes.AddNote/added/sets.text`, a caller attribute a served command reads as `caller attribute: notebook.notes.AddNote/caller.author`, and an external branch as `external branch answer: notebook.notes.AddNote/declined`. The summary said `0 obligation(s)` while the server refused to start, naming only a type (`assigned value: String`) or an attribute (`caller attribute: author`).
+- `ess generate synthesize` generates a command that copies a value its branch proves present: an `Optional` input under `when: defined(label)` or in the default beside a refusal of its absence, or a stored `Optional` under `when_subject: {predicate: defined(note)}`, into a field of the present type. The Rust and Go behaviours take the value out of the `Optional`; the command was an obligation named by the read, and a served component accepting it did not start.
+- `ess generate synthesize` generates a declared conversion that carries a newtype's representation unchanged into the representation itself or into the `Optional` of it or of another newtype (`from: Label, to: Optional<String>`), and a command whose value crosses a mechanical conversion, a newtype-to-newtype one included. Only the newtype-to-newtype crossing was generated, a command whose value crossed any declared conversion was an obligation, and a served component accepting it did not start.
 
 ## [0.99.23] — 2026-11-29
 

@@ -318,9 +318,15 @@ express, and the plan names the first one it found. They are:
 | branches | `input_absent:`, `replays:`, `instances:`, `affects:`; a `wrong_state:` or `unknown_instance:` branch that acts or emits, except the creation of create-or-update |
 | selection by existence | a creation that `existing_instance:` or a creating `unknown_instance:` decides, whose identity is not read from the input (for create-or-update, a required input field; beside `existing_instance:`, the same input field on every creation) |
 | effects | `creates:` leaving a required field unset; a move, update or delete whose identity is observed; `sets:` without a subject |
-| values | a declared conversion; a value of another type; `{subject:}` on a branch that holds no row; `{increment:}` with no previous value or on a field that is not an `Integer`; a struct source leaving a required member unset; `{related:}`; `{count: changed}`; a response field; `{cleared}` on an event or error |
+| values | a declared conversion that is not mechanical (below); a value of another type; `{subject:}` on a branch that holds no row; `{increment:}` with no previous value or on a field that is not an `Integer`; a struct source leaving a required member unset; `{related:}`; `{count: changed}`; a response field; `{cleared}` on an event or error |
 | errors | an error field with no `payload:` source that the held row does not determine |
 | guards | a path that does not resolve; a read into a union or a collection element (`.count` is read); an ordering over text; a truthiness test of a value that is not a `Boolean`; a comparison of two kinds of value or two literals; the current time |
+
+A declared conversion is mechanical when it carries a newtype's representation unchanged: into
+another newtype over the same representation, into the representation itself, or into the
+`Optional` of either. The plan generates it, as `From` in Rust and a function in Go, and a branch
+reading an input or a row field across it calls it. Any other declared conversion is an obligation
+named by its two types.
 
 The Go target generates the same behaviours, with the same order of evaluation, in a
 `types/behaviour` package: one storage interface per entity (`InvoiceStorage`, with `Get`, `Put`,

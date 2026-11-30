@@ -1296,8 +1296,8 @@ pub(crate) fn view_contract(view: &ResolvedView) -> String {
     contract
 }
 
-/// A crossing between two newtypes over one representation is mechanical and generated; any other
-/// declared crossing has a declared *permission* but no declared *computation*, so it is owed.
+/// A mechanical crossing ([`mechanical_conversion`]) is generated; any other declared crossing has
+/// a declared *permission* but no declared *computation*, so it is owed.
 fn plan_conversions(ir: &EssIr, capabilities: &mut Vec<PlannedCapability>) {
     for conversion in ir.conversions() {
         let disposition = if mechanical_conversion(ir, conversion).is_some() {
@@ -1328,25 +1328,81 @@ pub fn conversion_source(conversion: &ResolvedConversion) -> String {
     format!("{} -> {}", conversion.from, conversion.to)
 }
 
-/// The two handles of a conversion any emitter can write by re-wrapping: both ends are declared
-/// newtypes and their representations are the same type. A model-level fact, which is why it is
-/// decided here and reused by emitters, rather than decided per target and eventually decided
-/// twice.
+/// A declared crossing any emitter can write without a choice: the value of a newtype re-wrapped
+/// into another newtype over the same representation, or unwrapped to that representation, and
+/// filled present where the target is `Optional`. Every value of the source is a value of the
+/// target, as the interpreter reads it: the representation crosses unchanged.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MechanicalConversion<'a> {
+    /// The newtype the value has.
+    pub from: &'a TypeHandle,
+    /// The newtype the representation is wrapped into; `None` where the target is the
+    /// representation itself.
+    pub into: Option<&'a TypeHandle>,
+    /// Whether the target is `Optional`, filled present.
+    pub present: bool,
+}
+
+impl<'a> MechanicalConversion<'a> {
+    /// The declaration the generated crossing is filed beside: the newtype it produces, or, where
+    /// it produces a representation that nothing declares, the newtype it reads.
+    pub fn owner(&self) -> &'a TypeHandle {
+        self.into.unwrap_or(self.from)
+    }
+}
+
+/// How a conversion crosses, where it is mechanical ([`MechanicalConversion`]). A model-level
+/// fact, which is why it is decided here and reused by emitters, rather than decided per target
+/// and eventually decided twice.
 pub(crate) fn mechanical_conversion<'a>(
     ir: &'a EssIr,
     conversion: &'a ResolvedConversion,
-) -> Option<(&'a TypeHandle, &'a TypeHandle)> {
-    let (ResolvedTypeRef::Declared { name: from }, ResolvedTypeRef::Declared { name: to }) =
-        (&conversion.from, &conversion.to)
+) -> Option<MechanicalConversion<'a>> {
+    let ResolvedTypeRef::Declared { name: from } = &conversion.from else {
+        return None;
+    };
+    let ResolvedBody::Newtype {
+        of: representation, ..
+    } = &ir.named_type(from).body
     else {
         return None;
     };
-    let (ResolvedBody::Newtype { of: from_inner, .. }, ResolvedBody::Newtype { of: to_inner, .. }) =
-        (&ir.named_type(from).body, &ir.named_type(to).body)
-    else {
+    let (target, present) = match &conversion.to {
+        ResolvedTypeRef::Optional { of } => (of.as_ref(), true),
+        target => (target, false),
+    };
+    if target == representation {
+        return Some(MechanicalConversion {
+            from,
+            into: None,
+            present,
+        });
+    }
+    let ResolvedTypeRef::Declared { name: into } = target else {
         return None;
     };
-    (from_inner == to_inner).then_some((from, to))
+    let ResolvedBody::Newtype { of, .. } = &ir.named_type(into).body else {
+        return None;
+    };
+    (of == representation).then_some(MechanicalConversion {
+        from,
+        into: Some(into),
+        present,
+    })
+}
+
+/// The declared conversion a value of `from` fills a field of `to` by, and how it crosses, where
+/// it is mechanical.
+pub(crate) fn mechanical_crossing<'a>(
+    ir: &'a EssIr,
+    from: &ResolvedTypeRef,
+    to: &ResolvedTypeRef,
+) -> Option<(&'a ResolvedConversion, MechanicalConversion<'a>)> {
+    let conversion = ir
+        .conversions()
+        .iter()
+        .find(|conversion| conversion.from == *from && conversion.to == *to)?;
+    mechanical_conversion(ir, conversion).map(|mechanical| (conversion, mechanical))
 }
 
 /// A grant is enforced where the specification serves a component, and refused, not owed, where it
@@ -1699,9 +1755,11 @@ pub(crate) enum DeterminedInput<'a> {
 /// The determined shapes are the ones the model itself closes. `ess-domain` refuses an unmapped
 /// *required* input and a literal into anything but text or an enum's variants, and the compiler
 /// verifies event fields and requires a declared crossing where types differ — so what is left
-/// undetermined here is exactly one reachable case: a declared crossing that is not mechanical,
-/// whose computation is the conversion obligation's to satisfy. The other `None` branches are
-/// defensive: unrepresentable after validation, but this function does not get to assume that.
+/// undetermined here is exactly one reachable case: a declared crossing other than a re-wrap
+/// between two newtypes over one representation. Its computation is the conversion obligation's
+/// to satisfy where it is not mechanical; a mapping does not yet call the generated crossing that
+/// unwraps a newtype or fills an `Optional`. The other `None` branches are defensive:
+/// unrepresentable after validation, but this function does not get to assume that.
 pub(crate) fn determined_input<'a>(
     ir: &'a EssIr,
     binding: &'a ResolvedBinding,
