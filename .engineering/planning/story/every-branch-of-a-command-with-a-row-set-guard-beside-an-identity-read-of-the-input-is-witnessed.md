@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:every-branch-of-a-command-with-a-row-set-guard-beside-an-identity-read-of-the-input-is-witnessed
 kind: story
-status: draft
+status: active
 title: Every branch of a command with a row-set guard beside a related row read by identity whose predicate reads the input is witnessed
 summary: Such a command gets no scenario for any branch (ESS-SYNTH-003, the strict beside-row search), and a row-set selector reading an Optional subject field adds ESS-SYNTH-001 (0.99.22 and the 0.99.25 build; downstream report 2026-11-30)
 tags:
@@ -12,7 +12,10 @@ relations:
 - decomposes: epic:adopter-gaps-synthesis
 - serves: vision:O2
 - informed_by: story:a-creator-reading-several-related-rows-arranges-its-row-for-other-scenarios
-revision: 2
+revision: 4
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-30T13:31:41Z", actor: "human:timo", revision: 3, correlation: "operator-order-2026-11-30-d1-a-accept-row-set-guard-story"}
+- {from: "proposed", to: "active", at: "2026-11-30T13:31:41Z", actor: "human:timo", revision: 4, correlation: "operator-order-2026-11-30-d1-a-accept-row-set-guard-story"}
 ---
 ## Need
 
