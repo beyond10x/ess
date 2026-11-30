@@ -404,9 +404,11 @@ The memory context supplies random v4 UUIDs and timestamps from the system clock
 optional `{generated: true}` value absent. Before opening
 the listener, an entry refuses startup if its reachable commands, views or bindings still owe
 behavior, caller attributes, external decisions or assigned values of another type. Diagnostics
-name the missing answers. Each assigned value of another type is an `assigned value` obligation
-in the plan, counted in the summary, listed in `PLAN.md` and named at startup by command, outcome
-and place, for example `notebook.notes.AddNote/added/sets.text`.
+name the missing answers. Each missing answer is an obligation in the plan, counted in the
+summary, listed in `PLAN.md` and named at startup by the same source: an `assigned value` by
+command, outcome and place (`notebook.notes.AddNote/added/sets.text`), a `caller attribute` by
+command and attribute (`notebook.notes.AddNote/caller.author`), and an `external branch answer` by
+command and outcome (`notebook.notes.AddNote/declined`).
 Unrelated components' context requirements do not prevent startup.
 To supply those answers, link a realization through the existing storage, context and `serve`
 callback ports. The generated executable is for ephemeral use: restarting it clears its stores.

@@ -2,25 +2,7 @@
 use super::{behaviour::Uses, layout::Layout};
 use ess_compiler::ir::{EssIr, ResolvedBody, ResolvedTypeRef};
 use ess_domain::types::Primitive;
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
-
-/// The context answers a served entry still owes that the plan does not list: caller attributes
-/// and external branches. An assigned value the generated context cannot supply is a plan
-/// obligation, named by its place among the entry's planned obligations.
-pub(super) fn unmet(uses: &Uses) -> BTreeSet<String> {
-    let mut unmet: BTreeSet<_> = uses
-        .callers
-        .values()
-        .map(|(_, attribute)| format!("caller attribute: {attribute}"))
-        .collect();
-    unmet.extend(
-        uses.externals
-            .iter()
-            .map(|branch| format!("external branch answer: {branch}")),
-    );
-    unmet
-}
 
 pub(super) fn implementation(ir: &EssIr, layout: &Layout, uses: &Uses) -> String {
     if uses.callers.is_empty() && uses.assigned.is_empty() && !uses.external && !uses.clock {

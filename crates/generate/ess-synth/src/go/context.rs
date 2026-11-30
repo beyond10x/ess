@@ -2,24 +2,7 @@
 use super::{behaviour::Uses, Emit};
 use ess_compiler::ir::{ResolvedBody, ResolvedTypeRef};
 use ess_domain::types::Primitive;
-use std::{collections::BTreeSet, fmt::Write as _};
-
-/// The context answers a served entry still owes that the plan does not list: caller attributes
-/// and external branches. An assigned value the generated context cannot supply is a plan
-/// obligation, named by its place among the entry's planned obligations.
-pub(super) fn unmet(uses: &Uses) -> BTreeSet<String> {
-    let mut unmet: BTreeSet<_> = uses
-        .callers
-        .values()
-        .map(|(_, attribute)| format!("caller attribute: {attribute}"))
-        .collect();
-    unmet.extend(
-        uses.externals
-            .iter()
-            .map(|branch| format!("external branch answer: {branch}")),
-    );
-    unmet
-}
+use std::fmt::Write as _;
 
 pub(super) fn implementation(emit: &Emit<'_>, uses: &Uses) -> String {
     let mut out = String::from("\n// MemoryContext supplies UUIDs and clock timestamps only.\ntype MemoryContext struct{}\n");

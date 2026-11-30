@@ -1,13 +1,37 @@
 //! Generated executable wiring, with explicit caller policy and named startup refusals.
-use super::{behaviour, context, layout::Layout, name};
+use super::{behaviour, layout::Layout, name};
 use crate::{
-    plan::{Capability, SynthesisPlan, REGENERATE},
-    served::Reachable,
+    plan::{Capability, CapabilityKind, SynthesisPlan, REGENERATE},
+    served::{ContextAsks, Reachable},
 };
 use ess_compiler::ir::{EssIr, ResolvedComponent};
+use ess_domain::name::QualifiedName;
 use ess_gen::Artifact;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+
+/// What this target's generated behaviour of `command` asks its context for, or `None` where the
+/// plan keeps the behaviour owed.
+fn asks(
+    ir: &EssIr,
+    plan: &SynthesisPlan,
+    layout: &Layout,
+    command: &QualifiedName,
+) -> Option<ContextAsks> {
+    if !plan.is_generated(CapabilityKind::CommandBehavior, &command.to_string()) {
+        return None;
+    }
+    let uses = behaviour::requirements(ir, plan, layout, Some(&Reachable::command(command)));
+    Some(ContextAsks {
+        assigned: uses.assigned.into_values().collect(),
+        callers: uses
+            .callers
+            .into_values()
+            .map(|(_, attribute)| attribute)
+            .collect(),
+        externals: uses.externals,
+    })
+}
 
 pub(super) fn binary(
     ir: &EssIr,
@@ -17,15 +41,13 @@ pub(super) fn binary(
     stubbed: &mut BTreeSet<Capability>,
 ) -> Artifact {
     let reachable = Reachable::of(ir, component);
-    let uses = behaviour::requirements(ir, plan, layout, Some(&reachable));
-    reachable.assert_planned(ir, plan, uses.assigned.values());
+    reachable.assert_planned(ir, plan, |command| asks(ir, plan, layout, command));
     stubbed.extend(
         reachable
-            .assigned(plan)
+            .context(plan)
             .map(|(capability, _)| capability.clone()),
     );
-    let mut unmet = reachable.obligations(plan);
-    unmet.extend(context::unmet(&uses));
+    let unmet = reachable.obligations(plan);
     let server = Layout::crate_ident(layout.server_package());
     let types = Layout::crate_ident(layout.package());
     let system = Layout::crate_ident(layout.system_package());

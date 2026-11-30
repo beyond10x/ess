@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- `ess generate synthesize` counts a required value of a served command that the specification leaves to the implementation (`{generated: true}` over a `String`, `Decimal` or enum) as an `assigned value` obligation, lists it in `PLAN.md` and names it at the generated server's startup by command, outcome and place (`assigned value: notebook.notes.AddNote/added/sets.text`). The summary said `0 obligation(s)` while the server refused to start naming only the type (`assigned value: String`).
+- `ess generate synthesize` counts every answer a generated server refuses to start without as a plan obligation, lists it in `PLAN.md` and names it at startup by the same source: a required value the specification leaves to the implementation (`{generated: true}` over a `String`, `Decimal` or enum) as `assigned value: notebook.notes.AddNote/added/sets.text`, a caller attribute a served command reads as `caller attribute: notebook.notes.AddNote/caller.author`, and an external branch as `external branch answer: notebook.notes.AddNote/declined`. The summary said `0 obligation(s)` while the server refused to start, naming only a type (`assigned value: String`) or an attribute (`caller attribute: author`).
 
 ## [0.99.22] — 2026-11-29
 

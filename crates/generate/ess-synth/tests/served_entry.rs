@@ -514,7 +514,7 @@ fn an_entry_point_needing_caller_attributes_refuses_to_start_naming_them() {
     for target in [Target::Rust, Target::Go] {
         refuses(
             &build(&text, target, "caller"),
-            &["caller attribute: author"],
+            &["caller attribute: notebook.notes.AddNote/caller.author"],
         );
     }
 }
@@ -617,8 +617,8 @@ fn fallible_context_names_do_not_collide_with_authored_types_or_commands() {
             &build(&text, target, "fallible-names"),
             &[
                 "assigned value: notebook.notes.AddNote/added/payload[notebook.notes.NoteAdded].stamp",
-                "caller attribute: author",
-                "external branch answer",
+                "caller attribute: notebook.notes.RemoveNote/caller.author",
+                "external branch answer: notebook.notes.TryExternal/external",
             ],
         );
     }
@@ -704,45 +704,109 @@ fn a_value_the_generated_context_cannot_assign_is_a_counted_obligation_named_whe
         "notebook.notes.ArchiveNote/archived/payload[notebook.notes.NoteArchived].weight",
     ];
     for target in [Target::Rust, Target::Go] {
-        let synthesis = synthesize_for(&model(&text), target).unwrap();
-        let planned: Vec<_> = synthesis
-            .plan
-            .obligations()
-            .map(|(capability, _)| (capability.kind.describes(), capability.source.as_str()))
-            .collect();
-        assert_eq!(
-            planned,
-            owed.map(|source| ("assigned value", source)),
-            "{target:?}"
-        );
-        let markdown = synthesis.plan.to_markdown();
-        assert!(
-            markdown.contains("**4 obligations**"),
-            "{target:?}: {markdown}"
-        );
-        for source in owed {
-            assert!(
-                markdown.contains(&format!("| assigned value | `{source}` |")),
-                "{target:?}: {source} in {markdown}"
-            );
-        }
-        let entry = match target {
-            Target::Rust => "crates/notebook-server/src/bin/notes-server.rs",
-            _ => "cmd/notes-server/main.go",
-        };
-        let entry = &synthesis.artifacts[entry].contents;
-        for source in owed {
-            assert!(
-                entry.contains(&format!("assigned value: {source}")),
-                "{target:?}: {source} in {entry}"
-            );
-        }
+        let entry = owed_where_named(&text, target, "assigned value", &owed);
         for kind in ["String", "Decimal", "notebook.notes.Reason", "Uuid"] {
             assert!(
                 !entry.contains(&format!("assigned value: {kind}")),
                 "{target:?}: a startup line names a type, not a place: {entry}"
             );
         }
+    }
+}
+
+/// Each value the generated server refuses to start without is one obligation of the plan,
+/// counted in `PLAN.md`'s summary, listed there and named in the served entry's startup refusal by
+/// the same source; nothing else is owed. Returns the entry's text.
+fn owed_where_named(text: &str, target: Target, kind: &str, owed: &[&str]) -> String {
+    let synthesis = synthesize_for(&model(text), target).unwrap();
+    let planned: Vec<_> = synthesis
+        .plan
+        .obligations()
+        .map(|(capability, _)| (capability.kind.describes(), capability.source.as_str()))
+        .collect();
+    let expected: Vec<_> = owed.iter().map(|source| (kind, *source)).collect();
+    assert_eq!(planned, expected, "{target:?}");
+    let markdown = synthesis.plan.to_markdown();
+    assert!(
+        markdown.contains(&format!("**{} obligations**", owed.len())),
+        "{target:?}: {markdown}"
+    );
+    for source in owed {
+        assert!(
+            markdown.contains(&format!("| {kind} | `{source}` |")),
+            "{target:?}: {source} in {markdown}"
+        );
+    }
+    let entry = match target {
+        Target::Rust => "crates/notebook-server/src/bin/notes-server.rs",
+        _ => "cmd/notes-server/main.go",
+    };
+    let entry = synthesis.artifacts[entry].contents.clone();
+    for source in owed {
+        assert!(
+            entry.contains(&format!("{kind}: {source}")),
+            "{target:?}: {source} in {entry}"
+        );
+    }
+    entry
+}
+
+/// A caller attribute a served command reads, as a value (`{caller: author}`) or only in a guard
+/// over the input or the addressed row, is an obligation of the plan named by command and
+/// attribute: the generated server authenticates no attribute, so it refuses to start without one.
+#[test]
+fn a_caller_attribute_a_served_command_reads_is_a_counted_obligation_named_by_command() {
+    let text = MODEL
+        .replace(
+            "    may: [",
+            "    attributes: [{name: author, type: String}, {name: desk, type: String}]\n    may: [",
+        )
+        .replace("sets: {text: input.text}", "sets: {text: {caller: author}}")
+        .replace("text: input.text}", "text: {caller: author}}")
+        .replace(
+            "      - name: added\n",
+            "      - {name: denied, when: text == caller.desk, error: notebook.notes.NoSuchNote}\n      - name: added\n",
+        )
+        .replace(
+            "      - name: archived\n",
+            "      - {name: elsewhere, when_subject: {predicate: text == caller.desk}, error: notebook.notes.AlreadyArchived}\n      - name: archived\n",
+        );
+    let owed = [
+        "notebook.notes.AddNote/caller.author",
+        "notebook.notes.AddNote/caller.desk",
+        "notebook.notes.ArchiveNote/caller.desk",
+    ];
+    for target in [Target::Rust, Target::Go] {
+        let entry = owed_where_named(&text, target, "caller attribute", &owed);
+        for attribute in ["author", "desk"] {
+            assert!(
+                !entry.contains(&format!("caller attribute: {attribute}")),
+                "{target:?}: a startup line names an attribute without its command: {entry}"
+            );
+        }
+    }
+}
+
+/// An external branch of a served command is an obligation of the plan named by command and
+/// outcome: the generated server decides no branch outside the system, so it refuses to start
+/// without an answer for each.
+#[test]
+fn an_external_branch_of_a_served_command_is_a_counted_obligation_named_by_its_outcome() {
+    let text = MODEL
+        .replace(
+            "      - name: added\n",
+            "      - {name: declined, external: an external decision, error: notebook.notes.NoSuchNote}\n      - name: added\n",
+        )
+        .replace(
+            "      - name: archived\n",
+            "      - {name: held, external: a retention hold, error: notebook.notes.AlreadyArchived}\n      - name: archived\n",
+        );
+    let owed = [
+        "notebook.notes.AddNote/declined",
+        "notebook.notes.ArchiveNote/held",
+    ];
+    for target in [Target::Rust, Target::Go] {
+        owed_where_named(&text, target, "external branch answer", &owed);
     }
 }
 
@@ -765,7 +829,7 @@ fn other_assigned_values_and_external_answers_remain_named_obligations() {
         );
         refuses(
             &build(&external, target, "external"),
-            &["external branch answer"],
+            &["external branch answer: notebook.notes.AddNote/declined"],
         );
     }
 }
