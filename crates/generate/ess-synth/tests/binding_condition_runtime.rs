@@ -54,6 +54,9 @@ use ess_domain::system::Source;
 use ess_primitives::node::Node;
 use ess_synth::{synthesize_for, Target};
 
+#[path = "support/built_once.rs"]
+mod built_once;
+
 const MODEL: &str =
     include_str!("../../../verify/ess-conformance/tests/fixtures/binding-condition.yaml");
 const WHERE: &str = "      where: [defined(event.order), event.kind == ship]\n";
@@ -402,47 +405,51 @@ fn build(label: &str, text: &str, selects: bool) -> Built {
         harness.join("src/main.rs"),
     )
     .unwrap();
-    let target = root.join("target");
-    let output = Command::new(std::env::var_os("CARGO").expect("Cargo supplies its executable"))
-        .args(["build", "--offline", "--quiet", "--target-dir"])
-        .arg(&target)
-        .current_dir(&harness)
-        .env_remove("CARGO_TARGET_DIR")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        // No compiler wrapper: a cached result from a shared server is not this build.
-        .env("RUSTC_WRAPPER", "")
-        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
-        .env("RUSTC_WORKSPACE_WRAPPER", "")
-        .env("CARGO_INCREMENTAL", "0")
-        // The selection support every selecting system carries declares `selection_all` and
-        // `selection_any` whether or not its predicates use them (pre-existing); only that warning
-        // is let through, and only where the binding selects.
-        .env(
-            "RUSTFLAGS",
-            if selects {
-                "-D warnings -A dead_code"
-            } else {
-                "-D warnings"
-            },
-        )
-        .output()
-        .expect("cargo runs");
-    if output.status.success() {
-        std::fs::copy(target.join("debug/harness"), kept.join("rust")).unwrap();
-    }
-    // The generated system is in the binary; its build tree is not needed again, built or not.
-    let _ = std::fs::remove_dir_all(&target);
-    assert!(
-        output.status.success(),
-        "the Rust harness builds against the generated system: {}",
-        shown(&output)
+    // The selection support every selecting system carries declares `selection_all` and
+    // `selection_any` whether or not its predicates use them (pre-existing); only that warning is
+    // let through, and only where the binding selects.
+    let rustflags = if selects {
+        "-D warnings -A dead_code"
+    } else {
+        "-D warnings"
+    };
+    let rust = built_once::built_once(
+        "binding-condition-harness",
+        &format!(
+            "binding-condition-harness/1: cargo build --offline in harness/ beside the generated \
+             demo/, no compiler wrapper, CARGO_INCREMENTAL=0, RUSTFLAGS={rustflags}"
+        ),
+        &[&tree, &harness],
+        || {
+            let target = root.join("target");
+            let output =
+                Command::new(std::env::var_os("CARGO").expect("Cargo supplies its executable"))
+                    .args(["build", "--offline", "--quiet", "--target-dir"])
+                    .arg(&target)
+                    .current_dir(&harness)
+                    .env_remove("CARGO_TARGET_DIR")
+                    .env_remove("CARGO_ENCODED_RUSTFLAGS")
+                    // No compiler wrapper: a cached result from a shared server is not this build.
+                    .env("RUSTC_WRAPPER", "")
+                    .env("CARGO_BUILD_RUSTC_WRAPPER", "")
+                    .env("RUSTC_WORKSPACE_WRAPPER", "")
+                    .env("CARGO_INCREMENTAL", "0")
+                    .env("RUSTFLAGS", rustflags)
+                    .output()
+                    .expect("cargo runs");
+            assert!(
+                output.status.success(),
+                "the Rust harness builds against the generated system: {}",
+                shown(&output)
+            );
+            target.join("debug/harness")
+        },
     );
+    // The generated system is in the binary; its build tree is not needed again.
+    let _ = std::fs::remove_dir_all(root.join("target"));
 
     let go = go_found().then(|| build_go(&ir, &root, &kept, selects));
-    Built {
-        rust: kept.join("rust"),
-        go,
-    }
+    Built { rust, go }
 }
 
 /// The Go harness built against the generated Go system, faults injected, kept as `kept/go`.

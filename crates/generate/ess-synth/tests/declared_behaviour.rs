@@ -236,12 +236,8 @@ fn a_same_named_optional_stored_field_does_not_gate_an_event_payload() {
         write_tree(&scratch.0, &synthesis);
         match target {
             Target::Rust => {
-                let target_dir = scratch.0.join("target");
-                let (built, log) = cargo(
-                    &scratch.0,
-                    &target_dir,
-                    &["check", "--workspace", "--all-targets"],
-                );
+                let (built, log) =
+                    cargo(&scratch.0, &["check", "--workspace", "--all-targets"], None);
                 assert!(built, "the generated Rust payload behavior builds:\n{log}");
             }
             Target::Go => {
@@ -288,12 +284,8 @@ fn required_and_creation_struct_payloads_still_build_in_rust_and_go() {
             write_tree(&scratch.0, &synthesis);
             match target {
                 Target::Rust => {
-                    let target_dir = scratch.0.join("target");
-                    let (built, log) = cargo(
-                        &scratch.0,
-                        &target_dir,
-                        &["check", "--workspace", "--all-targets"],
-                    );
+                    let (built, log) =
+                        cargo(&scratch.0, &["check", "--workspace", "--all-targets"], None);
                     assert!(built, "the generated Rust {label} payload builds:\n{log}");
                 }
                 Target::Go => {
@@ -1400,18 +1392,73 @@ fn write_tree(root: &Path, synthesis: &ess_synth::Synthesis) {
     }
 }
 
-/// Runs cargo offline in `directory`, with warnings denied, returning its combined output.
-fn cargo(directory: &Path, target: &Path, arguments: &[&str]) -> (bool, String) {
-    let output = Command::new(std::env::var_os("CARGO").expect("Cargo supplies its executable"))
+/// Runs cargo offline in `directory`, with warnings denied, in the target directory the generated
+/// Rust workspaces of this crate's tests share (`shared_target`), returning its combined output.
+/// When it succeeds and `binary` names one, the binary of that name is copied to its path before
+/// the directory is let go. The directory's own crates (the generated ones, and a harness) are
+/// cleaned first: another test's tree names its crates alike.
+fn cargo(directory: &Path, arguments: &[&str], binary: Option<(&str, &Path)>) -> (bool, String) {
+    let cargo = std::env::var_os("CARGO").expect("Cargo supplies its executable");
+    let locked = Command::new(&cargo)
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(directory)
+        .output()
+        .expect("cargo runs");
+    if !locked.status.success() {
+        return (false, String::from_utf8_lossy(&locked.stderr).into_owned());
+    }
+    let shared = related::shared_target::SharedTarget::acquire(
+        &std::fs::read_to_string(directory.join("Cargo.lock")).expect("the lock reads"),
+    );
+    if shared.has_builds() {
+        let metadata = Command::new(&cargo)
+            .args(["metadata", "--offline", "--format-version", "1"])
+            .current_dir(directory)
+            .output()
+            .expect("cargo metadata runs");
+        assert!(
+            metadata.status.success(),
+            "{}",
+            String::from_utf8_lossy(&metadata.stderr)
+        );
+        let metadata: serde_json::Value =
+            serde_json::from_slice(&metadata.stdout).expect("metadata JSON");
+        let mut clean = Command::new(&cargo);
+        clean
+            .args(["clean", "--offline", "--target-dir"])
+            .arg(shared.directory())
+            .current_dir(directory);
+        for package in metadata["packages"].as_array().expect("packages") {
+            if package["source"].is_null() {
+                clean
+                    .arg("--package")
+                    .arg(package["name"].as_str().expect("a name"));
+            }
+        }
+        let cleaned = clean.output().expect("cargo clean runs");
+        assert!(
+            cleaned.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cleaned.stderr)
+        );
+    }
+    let output = Command::new(&cargo)
         .args(arguments)
         .arg("--offline")
+        .arg("--target-dir")
+        .arg(shared.directory())
         .current_dir(directory)
-        .env("CARGO_TARGET_DIR", target)
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env("RUSTFLAGS", "-D warnings")
         .env("CARGO_INCREMENTAL", "0")
         .env_remove("RUSTC_WRAPPER")
         .output()
         .expect("cargo runs");
+    if let (true, Some((name, to))) = (output.status.success(), binary) {
+        std::fs::copy(shared.directory().join("debug").join(name), to)
+            .expect("the binary copies out");
+    }
     (
         output.status.success(),
         format!(
@@ -1520,20 +1567,19 @@ fn run_suite(
     )
     .expect("write");
     std::fs::write(harness.join("src/main.rs"), harness_source).expect("write the harness");
-    let target = scratch.0.join("target");
+    let binary = scratch.0.join("harness-binary");
 
-    let (built, log) = cargo(&tree, &target, check);
+    let (built, log) = cargo(&tree, check, None);
     assert!(
         built,
         "the generated {label} builds with -D warnings:\n{log}"
     );
-    let (built, log) = cargo(&harness, &target, &["build"]);
+    let (built, log) = cargo(&harness, &["build"], Some(("harness", &binary)));
     assert!(
         built,
         "the harness builds against the generated ports:\n{log}"
     );
 
-    let binary = target.join("debug/harness");
     let through_port = run_through(ir, &binary, &["port".to_owned()], "the component's port");
     assert_every_event_named_and_encoded(ir, &through_port);
     assert_absent_optional_increment_is_atomic(&through_port);

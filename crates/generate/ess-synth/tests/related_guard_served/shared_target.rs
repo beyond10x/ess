@@ -1,4 +1,4 @@
-//! One Cargo target directory for the generated Rust workspaces the tests build, keyed by the
+//! A few Cargo target directories for the generated Rust workspaces the tests build, keyed by the
 //! third-party packages of the workspace's `Cargo.lock` (the organization rule `Tests stay fast`:
 //! an expensive product is made once, never per test).
 //!
@@ -12,6 +12,13 @@
 //! one workspace's crate as fresh for the other. A test therefore holds [`SharedTarget`], a lock
 //! across processes, from cleaning its workspace's crates through building to copying out what it
 //! runs, and never runs a binary from the shared directory itself.
+//!
+//! One directory per dependency set made the generated Rust builds of a run queue behind each other.
+//! At eight test threads that queue outgrew what the shared dependencies saved: with
+//! `served_entry` and `declared_behaviour` building through it too, the ess-synth step took 258 s
+//! against 241 s before (2026-11-30, on the build node). So each dependency set has
+//! [`DIRECTORIES`] directories, each held by one test at a time, and a test takes the first that is
+//! free; each builds the dependencies once.
 #![allow(dead_code)]
 
 use std::fmt::Write as _;
@@ -24,45 +31,51 @@ use sha2::{Digest, Sha256};
 /// workspace holds it near this long while a test is bounded at 60 s.
 const STALE: Duration = Duration::from_secs(120);
 
-/// The shared target directory of one dependency set, held by this process until dropped.
+/// The target directories of one dependency set: the builds that may run at once. A directory is
+/// first used, and builds the dependencies, only while every one before it is held, so a run with
+/// fewer builds at once creates fewer.
+const DIRECTORIES: usize = 8;
+
+/// A shared target directory of one dependency set, held by this process until dropped.
 pub struct SharedTarget {
     directory: PathBuf,
     lock: PathBuf,
 }
 
 impl SharedTarget {
-    /// Waits for and takes the directory of the registry packages `lock` (the text of a generated
-    /// workspace's `Cargo.lock`) names, which Cargo creates on first use.
+    /// Waits for and takes a free directory of the registry packages `lock` (the text of a
+    /// generated workspace's `Cargo.lock`) names, which Cargo creates on first use.
     pub fn acquire(lock: &str) -> Self {
         let parent = Path::new(env!("CARGO_TARGET_TMPDIR")).join("generated-rust-targets");
         std::fs::create_dir_all(&parent).expect("the shared target directories' parent");
         let digest = registry_digest(lock);
-        // Beside the directory, not in it: Cargo cleans only a directory it created.
-        let held = parent.join(format!("{digest}.held"));
-        let directory = parent.join(digest);
         loop {
-            match std::fs::create_dir(&held) {
-                Ok(()) => {
-                    std::fs::write(held.join("pid"), std::process::id().to_string())
-                        .expect("the lock names its holder");
-                    // Cargo cleans only a directory it created.
-                    if directory.is_dir() && !directory.join("CACHEDIR.TAG").is_file() {
-                        let _ = std::fs::remove_dir_all(&directory);
+            for index in 0..DIRECTORIES {
+                // Beside the directory, not in it: Cargo cleans only a directory it created.
+                let held = parent.join(format!("{digest}-{index}.held"));
+                let directory = parent.join(format!("{digest}-{index}"));
+                match std::fs::create_dir(&held) {
+                    Ok(()) => {
+                        std::fs::write(held.join("pid"), std::process::id().to_string())
+                            .expect("the lock names its holder");
+                        // Cargo cleans only a directory it created.
+                        if directory.is_dir() && !directory.join("CACHEDIR.TAG").is_file() {
+                            let _ = std::fs::remove_dir_all(&directory);
+                        }
+                        return Self {
+                            directory,
+                            lock: held,
+                        };
                     }
-                    return Self {
-                        directory,
-                        lock: held,
-                    };
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    if abandoned(&held) {
-                        let _ = std::fs::remove_dir_all(&held);
-                    } else {
-                        std::thread::sleep(Duration::from_millis(50));
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        if abandoned(&held) {
+                            let _ = std::fs::remove_dir_all(&held);
+                        }
                     }
+                    Err(error) => panic!("{}: {error}", held.display()),
                 }
-                Err(error) => panic!("{}: {error}", held.display()),
             }
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 
