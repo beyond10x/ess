@@ -35,6 +35,7 @@ vars:
   INTEGER_SPELLINGS_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/integer-spellings-harness'
   APPEND_SET_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/append-set-harness'
   ROW_SETS_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/row-sets-harness'
+  CALLER_VIEW_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/caller-view-harness'
   JSON_BODY_CLOSURE_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/json-body-closure-harness'
   JSON_BODY_SECURITY_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/json-body-security-harness'
   UI_HTTP_SHELF_SERVER: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/ui-http-shelf-server'
@@ -110,6 +111,7 @@ tasks:
       ESS_INTEGER_SPELLINGS_HARNESS: '{{.INTEGER_SPELLINGS_HARNESS}}'
       ESS_APPEND_SET_HARNESS: '{{.APPEND_SET_HARNESS}}'
       ESS_ROW_SETS_HARNESS: '{{.ROW_SETS_HARNESS}}'
+      ESS_CALLER_VIEW_HARNESS: '{{.CALLER_VIEW_HARNESS}}'
       ESS_JSON_BODY_CLOSURE_HARNESS: '{{.JSON_BODY_CLOSURE_HARNESS}}'
       ESS_JSON_BODY_SECURITY_HARNESS: '{{.JSON_BODY_SECURITY_HARNESS}}'
       ESS_UI_HTTP_SHELF_SERVER: '{{.UI_HTTP_SHELF_SERVER}}'
@@ -126,6 +128,7 @@ tasks:
       - task: integer-spellings-harness
       - task: append-set-harness
       - task: row-sets-harness
+      - task: caller-view-harness
       - task: json-body-harnesses
       - task: ui-http-servers
       - task: body-cap-rust-server
@@ -154,6 +157,7 @@ tasks:
       ESS_INTEGER_SPELLINGS_HARNESS: '{{.INTEGER_SPELLINGS_HARNESS}}'
       ESS_APPEND_SET_HARNESS: '{{.APPEND_SET_HARNESS}}'
       ESS_ROW_SETS_HARNESS: '{{.ROW_SETS_HARNESS}}'
+      ESS_CALLER_VIEW_HARNESS: '{{.CALLER_VIEW_HARNESS}}'
       ESS_JSON_BODY_CLOSURE_HARNESS: '{{.JSON_BODY_CLOSURE_HARNESS}}'
       ESS_JSON_BODY_SECURITY_HARNESS: '{{.JSON_BODY_SECURITY_HARNESS}}'
       ESS_UI_HTTP_SHELF_SERVER: '{{.UI_HTTP_SHELF_SERVER}}'
@@ -170,6 +174,7 @@ tasks:
       - task: integer-spellings-harness
       - task: append-set-harness
       - task: row-sets-harness
+      - task: caller-view-harness
       - task: json-body-harnesses
       - task: ui-http-servers
       - task: body-cap-rust-server
@@ -220,6 +225,7 @@ tasks:
       - task: integer-spellings-harness
       - task: append-set-harness
       - task: row-sets-harness
+      - task: caller-view-harness
       - task: json-body-harnesses
       - task: ui-http-servers
       - task: body-cap-rust-server
@@ -369,6 +375,25 @@ tasks:
         CARGO_INCREMENTAL=0 RUSTFLAGS='-D warnings'
         cargo build --offline --quiet --manifest-path {{.WORK}}/harness/Cargo.toml --target-dir {{.WORK}}/target
       - cp {{.WORK}}/target/debug/harness {{.ROW_SETS_HARNESS}}
+      - rm -rf {{.WORK}}
+
+  caller-view-harness:
+    desc: Build the Rust harness ess-synth's generated_view_queries caller cases run, at CALLER_VIEW_HARNESS (no test builds with cargo, no_test_builds.rs).
+    vars:
+      WORK: target/caller-view-harness
+      FIXTURES: crates/generate/ess-synth/tests/fixtures
+    cmds:
+      - cargo build --workspace --exclude ess-xtask --locked --bin ess
+      - rm -rf {{.WORK}}
+      - mkdir -p {{.WORK}}/harness/src {{.NEXTEST_ARCHIVES}}
+      - target/debug/ess generate synthesize --path crates/verify/ess-conformance/tests/fixtures/caller-view-rows.yaml --target rust --out {{.WORK}}/example
+      - cp {{.FIXTURES}}/caller-view-harness/harness.toml {{.WORK}}/harness/Cargo.toml
+      - cp {{.FIXTURES}}/caller-view-harness/main.rs {{.WORK}}/harness/src/main.rs
+      - >-
+        env -u CARGO_TARGET_DIR -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WRAPPER
+        CARGO_INCREMENTAL=0 RUSTFLAGS='-D warnings'
+        cargo build --offline --quiet --manifest-path {{.WORK}}/harness/Cargo.toml --target-dir {{.WORK}}/target
+      - cp {{.WORK}}/target/debug/harness {{.CALLER_VIEW_HARNESS}}
       - rm -rf {{.WORK}}
 
   json-body-harnesses:
@@ -678,6 +703,7 @@ tasks:
       ESS_INTEGER_SPELLINGS_HARNESS: '{{.INTEGER_SPELLINGS_HARNESS}}'
       ESS_APPEND_SET_HARNESS: '{{.APPEND_SET_HARNESS}}'
       ESS_ROW_SETS_HARNESS: '{{.ROW_SETS_HARNESS}}'
+      ESS_CALLER_VIEW_HARNESS: '{{.CALLER_VIEW_HARNESS}}'
       ESS_JSON_BODY_CLOSURE_HARNESS: '{{.JSON_BODY_CLOSURE_HARNESS}}'
       ESS_JSON_BODY_SECURITY_HARNESS: '{{.JSON_BODY_SECURITY_HARNESS}}'
       ESS_UI_HTTP_SHELF_SERVER: '{{.UI_HTTP_SHELF_SERVER}}'

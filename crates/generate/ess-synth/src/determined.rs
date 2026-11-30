@@ -17,6 +17,7 @@ use ess_compiler::ir::{
     ResolvedPayloadField, ResolvedPayloadValue, ResolvedRelatedTest, ResolvedRelatedVia,
     ResolvedSubject, ResolvedTypeRef,
 };
+use ess_domain::command::caller_value::CALLER_NAMESPACE;
 use ess_domain::types::Primitive;
 use ess_primitives::facts::{FactPath, FactValue};
 use ess_primitives::predicate::{CompareOp, Derived, Operand, Predicate};
@@ -861,8 +862,9 @@ pub(crate) enum Env<'a> {
     /// The addressed row's stored fields and `state`, with the input under `input.` and the caller
     /// under `caller.`.
     Subject(&'a ResolvedCommand, &'a ResolvedEntity),
-    /// One stored row of an entity, as a view's `filter:` reads it: its fields and `state`, and the
-    /// view's parameters under `param.`; no input, no caller.
+    /// One stored row of an entity, as a view's `filter:` reads it: its fields and `state`, the
+    /// view's parameters under `param.`, and the caller of the read under `caller.` (ess/39); no
+    /// input.
     Row(&'a ResolvedEntity, &'a [ResolvedField]),
 }
 
@@ -972,6 +974,19 @@ pub(crate) fn resolve(ir: &EssIr, env: &Env<'_>, path: &FactPath) -> Result<Reso
                 ));
             }
             (Root::Param(name.clone()), param.type_ref.clone(), rest)
+        }
+        // A view filter's attribute of the caller the read is sent as (ess/39), unless the entity
+        // has a field named `caller`, which the filter reads instead, as the interpreted target
+        // does: the query reads it once, before the rows.
+        (Env::Row(entity, _), [first, attribute, rest @ ..])
+            if first == CALLER_NAMESPACE
+                && !entity.fields.iter().any(|field| &field.name == first) =>
+        {
+            (
+                Root::Caller(attribute.clone()),
+                caller_type(attribute).ok_or_else(unknown)?,
+                rest,
+            )
         }
         (Env::Row(entity, _), [first, rest @ ..]) => {
             if first == "state" {

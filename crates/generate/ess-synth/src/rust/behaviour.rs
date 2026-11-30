@@ -3181,6 +3181,7 @@ impl<'a> Writer<'a> {
             bounds: &mut self.bounds,
             row,
             params: &[],
+            callers: &[],
         }
     }
 }
@@ -3191,6 +3192,12 @@ impl<'a> Writer<'a> {
 /// argument names are its own.
 fn param_binding(position: usize) -> String {
     format!("param_{position}")
+}
+
+/// The local a generated view query binds the caller attribute at `position` to (ess/39): by
+/// position, as a parameter is, so no attribute name meets a helper or another local.
+fn caller_binding(position: usize) -> String {
+    format!("caller_{position}")
 }
 
 // ---- guards --------------------------------------------------------------------------------------
@@ -3207,6 +3214,10 @@ struct Guards<'a> {
     /// The parameters of the view whose query this renders, in declaration order, each bound to
     /// the argument [`param_binding`] names; none for a command's guard (beyond10x/ess#200).
     params: &'a [ess_compiler::ir::ResolvedField],
+    /// The caller attributes the view whose query this renders reads, in the order
+    /// `view_query::caller_attributes` gives, each read once before the rows and bound to the
+    /// local [`caller_binding`] names (ess/39); none for a command's guard, which reads the port.
+    callers: &'a [String],
 }
 
 /// The generated acceptor of an ordering `op` decides by: `core::cmp::Ordering::<acceptor>`.
@@ -3479,9 +3490,11 @@ impl Guards<'_> {
             Root::Input(field) => format!("Some(&input.{})", name::value_ident(field)),
             Root::Stored(field) => format!("Some(&{}.data.{})", self.row, name::value_ident(field)),
             Root::State => format!("Some(&{}.state)", self.row),
-            Root::Caller(attribute) => {
-                format!("{}.as_ref()", self.caller(attribute, &resolved.root_type))
-            }
+            Root::Caller(attribute) => match self.callers.iter().position(|read| read == attribute)
+            {
+                Some(position) => format!("Some(&{})", caller_binding(position)),
+                None => format!("{}.as_ref()", self.caller(attribute, &resolved.root_type)),
+            },
             Root::Param(param) => {
                 let position = self
                     .params

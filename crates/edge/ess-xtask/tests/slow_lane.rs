@@ -34,6 +34,7 @@ const MARKED: &[(&str, &[&str])] = &[
             "adversary_rust_typed_parameters_and_orders_answer_as_the_interpreted_target",
             "conditional_measure_all_six_functions_execute_in_the_generated_go_queries",
             "conditional_measure_all_six_functions_execute_in_the_generated_rust_queries",
+            "the_generated_go_query_answers_each_caller_its_own_rows",
             "the_generated_queries_build_with_warnings_denied_and_pass_their_own_suite",
             "the_go_queries_build_and_pass_their_own_suite",
             "the_go_servers_of_the_workbench_views_answer_their_parameters_and_orders",

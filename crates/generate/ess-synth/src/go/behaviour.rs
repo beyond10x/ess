@@ -4113,6 +4113,7 @@ impl<'a> Writer<'a> {
                 Env::Input(_) => None,
             },
             params: Vec::new(),
+            callers: Vec::new(),
         };
         guards.predicate(env, predicate)
     }
@@ -4218,6 +4219,9 @@ struct Guards<'a, 'w> {
     /// The parameters of the view whose query this renders, each with the Go identifier its
     /// argument is bound to; none for a command's guard (beyond10x/ess#200).
     params: Vec<(ess_compiler::ir::ResolvedField, String)>,
+    /// The caller attributes the view whose query this renders reads, each with the local it is
+    /// bound to before the rows (ess/39); none for a command's guard, which reads the port.
+    callers: Vec<(String, String)>,
 }
 
 impl Guards<'_, '_> {
@@ -4535,6 +4539,14 @@ impl Guards<'_, '_> {
                 .find(|(declared, _)| &declared.name == param)
                 .map(|(_, ident)| ident.clone())
                 .expect("a parameter path is read in the query of the view that declares it"),
+            // Read once before a query's rows, where the query binds it.
+            Root::Caller(attribute) if self.callers.iter().any(|(read, _)| read == attribute) => {
+                self.callers
+                    .iter()
+                    .find(|(read, _)| read == attribute)
+                    .map(|(_, local)| local.clone())
+                    .expect("the attribute is bound")
+            }
             Root::Caller(attribute) => {
                 let method = caller_method(self.emit, self.uses, attribute, &resolved.root_type);
                 let (value, ok) = (self.temp("c"), self.temp("ok"));

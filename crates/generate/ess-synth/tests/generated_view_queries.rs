@@ -2068,3 +2068,193 @@ fn adversary_go_typed_parameters_and_orders_answer_as_the_interpreted_target() {
     drop(served);
     drop(scratch);
 }
+
+// ---- a view that selects rows by a caller attribute (ess/39) -----------------------------------
+
+/// A view answering each caller its own account's notes: `filter: account_id ==
+/// caller.account_id`, over notes whose account the writing caller's is.
+const CALLER_VIEW: &str =
+    include_str!("../../../verify/ess-conformance/tests/fixtures/caller-view-rows.yaml");
+
+/// The reads the harnesses answer, one request per line, tab-separated: `write`, the caller's
+/// account and the note's text; or `read` and the caller's account. `-` is a read sent as no
+/// caller that states an account.
+const CALLER_READS: [(&str, &str, &str); 7] = [
+    ("write", "a", "a1"),
+    ("write", "b", "b1"),
+    ("write", "a", "a2"),
+    ("read", "a", ""),
+    ("read", "b", ""),
+    ("read", "c", ""),
+    ("read", "-", ""),
+];
+
+/// What the generated query answers each of [`CALLER_READS`]: each caller its own notes, in the
+/// order the port lists them, none to a caller with none, and a read sent as no caller refused,
+/// named by the attribute and the view, as the interpreted target refuses it.
+fn assert_each_caller_reads_its_own_rows(answers: &[String], label: &str) {
+    let answers: Vec<&str> = answers.iter().map(String::as_str).collect();
+    assert_eq!(
+        answers[..6],
+        [
+            "written",
+            "written",
+            "written",
+            "rows: a1,a2",
+            "rows: b1",
+            "rows:"
+        ],
+        "{label}: {answers:?}"
+    );
+    assert!(
+        answers[6].starts_with("none: ")
+            && answers[6].contains("account_id")
+            && answers[6].contains("example.v.MyNotes"),
+        "{label}: a read with no caller is refused by name, not {:?}",
+        answers[6]
+    );
+}
+
+/// Starts `binary` and sends it [`CALLER_READS`], returning its answers.
+fn caller_answers(binary: &Path) -> Vec<String> {
+    let mut child = Command::new(binary)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the harness starts");
+    let mut stdin = child.stdin.take().expect("piped");
+    let mut stdout = BufReader::new(child.stdout.take().expect("piped"));
+    let answers = CALLER_READS
+        .iter()
+        .map(|(request, account, text)| {
+            writeln!(stdin, "{request}\t{account}\t{text}").expect("the harness reads");
+            stdin.flush().expect("the harness reads");
+            let mut answer = String::new();
+            stdout.read_line(&mut answer).expect("the harness answers");
+            answer.trim_end().to_owned()
+        })
+        .collect();
+    let _ = child.kill();
+    let _ = child.wait();
+    answers
+}
+
+/// The query of a view whose filter reads the caller is generated: it reads the attribute once,
+/// through the context port, before it lists the rows.
+#[test]
+fn a_view_query_reading_the_caller_is_generated_over_the_context_port() {
+    let ir = compile_text(CALLER_VIEW);
+    let plan = SynthesisPlan::of(&ir);
+    assert!(
+        matches!(
+            plan.disposition_of(CapabilityKind::ViewQuery, "example.v.MyNotes"),
+            Some(SynthesisDisposition::Generated)
+        ),
+        "{}",
+        plan.to_markdown()
+    );
+    assert_eq!(plan.counts().obligations, 0, "{}", plan.to_markdown());
+    let rust = synthesize_for(&ir, Target::Rust).expect("Rust");
+    let behaviour = &rust.artifacts["crates/example-types/src/behaviour.rs"].contents;
+    let query = &behaviour[behaviour
+        .find("impl<P> crate::v::obligations::MyNotesQuery for Generated<P>")
+        .expect("MyNotes's query")..];
+    assert!(
+        query.contains("P: TryContext + NoteStorage")
+            && query.contains("self.ports.try_caller_account_id()?")
+            && query.contains("caller attribute: account_id, read by example.v.MyNotes"),
+        "{query}"
+    );
+    let go = synthesize_for(&ir, Target::Go).expect("Go");
+    let behaviour = &go.artifacts["types/behaviour/behaviour.go"].contents;
+    let query = &behaviour[behaviour
+        .find("func (b *Generated) MyNotes(")
+        .expect("MyNotes's query")..];
+    assert!(
+        query.contains("readCallerAccountId()")
+            && query.contains("caller attribute: account_id, read by example.v.MyNotes"),
+        "{query}"
+    );
+}
+
+/// The variable naming the Rust harness `task caller-view-harness` built.
+const CALLER_HARNESS: &str = "ESS_CALLER_VIEW_HARNESS";
+
+/// The harness `task caller-view-harness` built against the Rust query generated from
+/// [`CALLER_VIEW`], from the path [`CALLER_HARNESS`] names: a test that runs cargo compiles a crate
+/// graph inside its lane (`crates/edge/ess-xtask/tests/no_test_builds.rs`), so it is built once,
+/// before the test binaries run. A file that is not executable is made so: an uploaded CI artifact
+/// loses its mode bits.
+fn caller_harness() -> PathBuf {
+    let Some(path) = std::env::var_os(CALLER_HARNESS).map(PathBuf::from) else {
+        panic!(
+            "{CALLER_HARNESS} is not set: run `task caller-view-harness` and set it to the binary \
+             that task names, or run the tests through `task test`, which does both"
+        );
+    };
+    let metadata = std::fs::metadata(&path).unwrap_or_else(|error| {
+        panic!(
+            "{CALLER_HARNESS}={} names no harness ({error}): run `task caller-view-harness`",
+            path.display()
+        )
+    });
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut permissions = metadata.permissions();
+        if permissions.mode() & 0o111 == 0 {
+            permissions.set_mode(permissions.mode() | 0o755);
+            std::fs::set_permissions(&path, permissions).expect("the harness is made executable");
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = metadata;
+    path
+}
+
+#[test]
+fn the_generated_rust_query_answers_each_caller_its_own_rows() {
+    assert_each_caller_reads_its_own_rows(&caller_answers(&caller_harness()), "rust");
+}
+
+#[test]
+#[ignore = "slow lane: builds the generated Go query that reads the caller and runs it for two callers"]
+fn the_generated_go_query_answers_each_caller_its_own_rows() {
+    let Some(go) = go() else {
+        eprintln!("no Go toolchain on this machine; the generated Go query is unchecked here");
+        return;
+    };
+    let ir = compile_text(CALLER_VIEW);
+    let synthesis = synthesize_for(&ir, Target::Go).expect("the model synthesizes to Go");
+    let scratch = Scratch(
+        Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("caller-view-go-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&scratch.0);
+    write_tree(&scratch.0.join("example"), &synthesis);
+    let harness = scratch.0.join("harness");
+    std::fs::create_dir_all(&harness).expect("mkdir");
+    std::fs::write(
+        harness.join("go.mod"),
+        "module callerharness\n\ngo 1.21\n\nrequire example.invalid/example v0.0.0\n\nreplace \
+         example.invalid/example => ../example\n",
+    )
+    .expect("write");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/caller-view-go-harness/main.go"),
+        harness.join("main.go"),
+    )
+    .expect("the harness copies");
+    let binary = scratch.0.join("harness-bin");
+    let (built, log) = go_tool(
+        &harness,
+        &go,
+        &["build", "-o", binary.to_str().expect("a UTF-8 path"), "."],
+    );
+    assert!(
+        built,
+        "the harness builds against the generated query:\n{log}"
+    );
+    assert_each_caller_reads_its_own_rows(&caller_answers(&binary), "go");
+    drop(scratch);
+}
