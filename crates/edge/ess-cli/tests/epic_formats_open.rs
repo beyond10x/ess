@@ -122,7 +122,7 @@ fn ess_38_is_listed_as_released_in_0_99_18_and_reads_as_ess_37() {
 }
 
 #[test]
-fn ess_39_is_listed_unreleased_as_the_newest_and_reads_as_ess_38() {
+fn ess_39_is_listed_released_in_0_99_25_and_reads_as_ess_38() {
     let listed = good(&["specify", "formats", "--format", "json"]);
     let rows: Value = serde_json::from_slice(&listed.stdout).unwrap();
     let row = rows
@@ -131,7 +131,7 @@ fn ess_39_is_listed_unreleased_as_the_newest_and_reads_as_ess_38() {
         .iter()
         .find(|row| row["format"] == "ess/39")
         .unwrap_or_else(|| panic!("ess/39 is not listed: {rows}"));
-    assert_eq!(row["release"], Value::Null, "{row}");
+    assert_eq!(row["release"], json!("0.99.25"), "{row}");
     assert_eq!(row["newest"], json!(true), "{row}");
 
     let directory = TemporaryDirectory::create("ess-epic-formats-source-39").unwrap();
