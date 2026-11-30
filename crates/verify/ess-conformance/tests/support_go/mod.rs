@@ -101,33 +101,59 @@ pub fn rewrite_suite(directory: &std::path::Path, edit: impl FnOnce(&mut serde_j
 }
 
 /// Runs `test` in the package at `directory` with `env`, and reads the report it wrote.
+///
+/// The package's test binary is built once per digest of what its compile reads ([`test_binary`])
+/// and run as `go test` runs it: in the package directory, with `go test`'s own flags.
 pub fn go_test(directory: &std::path::Path, test: &str, env: &[(&str, &str)]) -> GoRun {
     let report = directory.join("report.json");
     let _ = std::fs::remove_file(&report);
-    let mut command = std::process::Command::new("go");
+    let (binary, suite_file) = match test_binary(directory) {
+        Ok(built) => built,
+        Err(log) => {
+            return GoRun {
+                outcomes: BTreeMap::new(),
+                log,
+                success: false,
+            }
+        }
+    };
+    let mut command = std::process::Command::new(binary);
     command
         .args([
-            "test",
-            "./essconform",
-            "-run",
-            &format!("^{test}$"),
-            "-count=1",
-            "-v",
+            format!("-test.run=^{test}$").as_str(),
+            "-test.count=1",
+            "-test.v=true",
+            "-test.paniconexit0",
+            "-test.timeout=10m0s",
         ])
         .env("GOWORK", "off")
         .env("GOMAXPROCS", "2")
         .env("ESS_REPORT_FORMAT", "2")
         .env("ESS_REPORT_OUT", &report)
-        .current_dir(directory);
+        .current_dir(directory.join("essconform"));
+    let receipt = directory.join("suite-receipt.json");
+    let _ = std::fs::remove_file(&receipt);
+    if let Some(suite_file) = &suite_file {
+        command
+            .env(SUITE_FILE, suite_file)
+            .env(SUITE_RECEIPT, &receipt);
+    }
     for (key, value) in env {
         command.env(key, value);
     }
-    let output = command.output().expect("required Go toolchain executes");
+    let output = command.output().expect("the Go test binary executes");
     let log = format!(
         "{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    if let Some(suite_file) = &suite_file {
+        assert!(
+            std::fs::read(&receipt).ok() == Some(std::fs::read(suite_file).unwrap()),
+            "the Go test binary did not run the suite in {}:\n{log}",
+            suite_file.display()
+        );
+    }
     let mut outcomes = BTreeMap::new();
     if let Ok(text) = std::fs::read_to_string(&report) {
         let document: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -142,6 +168,389 @@ pub fn go_test(directory: &std::path::Path, test: &str, env: &[(&str, &str)]) ->
         log,
         success: output.status.success(),
     }
+}
+
+// ---- the compiled test binary ----------------------------------------------------------------
+
+/// Removes the lock file of a build of [`test_binary`] when the build ends, also by a panic.
+struct Unlock(std::path::PathBuf);
+
+impl Drop for Unlock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The variable a test binary built by [`test_binary`] reads the suite's file from.
+const SUITE_FILE: &str = "ESS_TEST_SUITE_FILE";
+
+/// Where that binary writes back the suite it holds once it read it, for [`go_test`] to compare
+/// with the file: a run that refuses its suite then cannot pass on a suite it never read.
+const SUITE_RECEIPT: &str = "ESS_TEST_SUITE_RECEIPT";
+
+/// Added to the compiled copy of a package whose suite only `suite.go` embeds: the run reads the
+/// suite from the package directory's own file, the bytes `go:embed` would have embedded, into
+/// the variable `Run` admits. So one binary serves every suite of one runtime and target.
+const SUITE_FROM_FILE: &str = "package essconform
+
+import \"os\"
+
+func init() {
+\tif path := os.Getenv(\"ESS_TEST_SUITE_FILE\"); path != \"\" {
+\t\traw, err := os.ReadFile(path)
+\t\tif err != nil {
+\t\t\tpanic(err)
+\t\t}
+\t\tsuiteJSON = string(raw)
+\t\tif err := os.WriteFile(os.Getenv(\"ESS_TEST_SUITE_RECEIPT\"), []byte(suiteJSON), 0o644); err != nil {
+\t\t\tpanic(err)
+\t\t}
+\t}
+}
+";
+
+/// What a compiled test binary depends on besides its files: the toolchain and its settings.
+fn go_environment() -> &'static [u8] {
+    static ENVIRONMENT: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    ENVIRONMENT.get_or_init(|| {
+        std::process::Command::new("go")
+            .args([
+                "env",
+                "GOVERSION",
+                "GOOS",
+                "GOARCH",
+                "GOAMD64",
+                "GOFLAGS",
+                "GOEXPERIMENT",
+                "CGO_ENABLED",
+            ])
+            .env("GOWORK", "off")
+            .output()
+            .expect("required Go toolchain executes")
+            .stdout
+    })
+}
+
+/// The file `suite.go` embeds into `suiteJSON` when nothing else in the package embeds it, so the
+/// binary can read it at run time ([`SUITE_FROM_FILE`]); `None` for any other package.
+fn suite_data(package: &std::path::Path) -> Option<String> {
+    let embedded = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter_map(|line| line.trim().strip_prefix("//go:embed "))
+            .flat_map(|names| names.split_whitespace().map(str::to_owned))
+            .collect()
+    };
+    let suite = std::fs::read_to_string(package.join("suite.go")).ok()?;
+    let [name]: [String; 1] = embedded(&suite).try_into().ok()?;
+    if !suite.contains("\nvar suiteJSON string\n") || !package.join(&name).is_file() {
+        return None;
+    }
+    for entry in std::fs::read_dir(package).ok()? {
+        let path = entry.ok()?.path();
+        if path.extension().is_some_and(|extension| extension == "go")
+            && path.file_name().is_some_and(|file| file != "suite.go")
+            && embedded(&std::fs::read_to_string(&path).ok()?).contains(&name)
+        {
+            return None;
+        }
+    }
+    Some(name)
+}
+
+/// Every file of the module at `directory` that a compile of its packages can read, by path
+/// relative to it, in path order: `go.mod`, `go.sum` and the Go files at the root, and every file
+/// in the directories below except READMEs, `suite` (read at run time instead) and data files no
+/// `go:embed` line of their directory names.
+fn compiled_files(directory: &std::path::Path, suite: Option<&str>) -> Vec<(String, Vec<u8>)> {
+    fn walk(
+        root: &std::path::Path,
+        at: &std::path::Path,
+        suite: Option<&str>,
+        files: &mut Vec<(String, Vec<u8>)>,
+    ) {
+        let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(at)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        entries.sort();
+        let top = at == root;
+        let embeds: Vec<String> = entries
+            .iter()
+            .filter(|path| path.extension().is_some_and(|extension| extension == "go"))
+            .flat_map(|path| {
+                std::fs::read_to_string(path)
+                    .unwrap_or_default()
+                    .lines()
+                    .filter_map(|line| line.trim().strip_prefix("//go:embed ").map(str::to_owned))
+                    .flat_map(|names| {
+                        names
+                            .split_whitespace()
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        // A pattern or a directory embedded: every file here may be read.
+        let everything = embeds
+            .iter()
+            .any(|name| name.contains(['*', '?', '[', '/', '"', '`']) || at.join(name).is_dir());
+        for path in entries {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                walk(root, &path, suite, files);
+                continue;
+            }
+            let code = [".go", ".s", ".c", ".h", ".syso"]
+                .iter()
+                .any(|extension| name.ends_with(extension));
+            let wanted = if top {
+                code || name == "go.mod" || name == "go.sum"
+            } else if at == root.join("essconform") && Some(name.as_str()) == suite {
+                false
+            } else {
+                code || everything || embeds.contains(&name)
+            };
+            if wanted {
+                let relative = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                files.push((relative, std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(directory, directory, suite, &mut files);
+    files
+}
+
+/// The test binary of the package `essconform` in the module at `directory`, and the suite file
+/// it reads at run time when it reads one ([`suite_data`]); `Err` is the compiler's log.
+///
+/// Go keys a compile on the package's directory, so `go test` in a fresh directory compiled, vetted
+/// and linked the whole runtime again on every call, also for byte-identical packages. The binary
+/// is built once per digest of the files the compile reads and the toolchain
+/// (`go test -c`, which vets as `go test` does), under the build's temporary directory, shared by
+/// every test process: written beside its final name and renamed into place, and one process
+/// builds it while the others wait on a lock file.
+fn test_binary(
+    directory: &std::path::Path,
+) -> Result<(std::path::PathBuf, Option<std::path::PathBuf>), String> {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    let package = directory.join("essconform");
+    let suite = suite_data(&package);
+    let files = compiled_files(directory, suite.as_deref());
+    let mut hasher = Sha256::new();
+    hasher.update(go_environment());
+    if suite.is_some() {
+        hasher.update(SUITE_FROM_FILE.as_bytes());
+    }
+    for (path, bytes) in &files {
+        hasher.update((path.len() as u64).to_le_bytes());
+        hasher.update(path.as_bytes());
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+    }
+    let digest = hasher
+        .finalize()
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        });
+    let cache = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("go-test-binaries");
+    std::fs::create_dir_all(&cache).unwrap();
+    let binary = cache.join(format!("{digest}.test"));
+    let suite_file = suite.as_ref().map(|name| package.join(name));
+    let lock = cache.join(format!("{digest}.lock"));
+    loop {
+        if binary.is_file() {
+            return Ok((binary, suite_file));
+        }
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock)
+        {
+            Ok(_) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                // A lock its builder left behind when it was killed is taken over.
+                let stale = std::fs::metadata(&lock)
+                    .and_then(|metadata| metadata.modified())
+                    .is_ok_and(|modified| {
+                        modified
+                            .elapsed()
+                            .is_ok_and(|age| age > std::time::Duration::from_secs(300))
+                    });
+                if stale {
+                    let _ = std::fs::remove_file(&lock);
+                } else {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+            Err(error) => panic!("{}: {error}", lock.display()),
+        }
+    }
+    let _unlock = Unlock(lock);
+    if binary.is_file() {
+        return Ok((binary, suite_file));
+    }
+    let staging = Scratch::adopt(cache.join(format!(
+        "{digest}.build-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )));
+    for (path, bytes) in &files {
+        let at = staging.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, bytes).unwrap();
+    }
+    if let Some(name) = &suite {
+        std::fs::write(staging.join("essconform").join(name), "").unwrap();
+        std::fs::write(
+            staging.join("essconform/zz_suite_from_file_test.go"),
+            SUITE_FROM_FILE,
+        )
+        .unwrap();
+    }
+    let built = staging.join("essconform.test");
+    let output = std::process::Command::new("go")
+        .args(["test", "-c", "-o"])
+        .arg(&built)
+        .arg("./essconform")
+        .env("GOWORK", "off")
+        .current_dir(&staging)
+        .output()
+        .expect("required Go toolchain executes");
+    if !output.status.success() || !built.is_file() {
+        return Err(format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    std::fs::rename(&built, &binary).unwrap();
+    Ok((binary, suite_file))
+}
+
+// ---- the compiled TypeScript runtime -----------------------------------------------------------
+
+/// Every file of `at` and below, by path relative to `root`, in path order.
+fn files_below(root: &std::path::Path, at: &std::path::Path, files: &mut Vec<(String, Vec<u8>)>) {
+    let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(at)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            files_below(root, &path, files);
+        } else {
+            let relative = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            files.push((relative, std::fs::read(&path).unwrap()));
+        }
+    }
+}
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    let mut files = Vec::new();
+    files_below(from, from, &mut files);
+    for (path, bytes) in files {
+        let at = to.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, bytes).unwrap();
+    }
+}
+
+/// Compiles the emitted TypeScript package at `package` into its `dist/`, as
+/// `tsc --project tsconfig.json --noCheck` (with `ESS_TYPES_NODE`'s `@types` as type roots when
+/// set) writes it; `Err` is the compiler's log.
+///
+/// The emitted runtime is the same for every suite (the suite is read at run time), so its output
+/// is compiled once per digest of what the compiler reads — `tsconfig.json`, `package.json`,
+/// everything under `src/`, the compiler's version and the type roots — kept under the build's
+/// temporary directory for every test process, and copied into `dist/`.
+pub fn compile_typescript(package: &std::path::Path) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    static VERSION: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let version = VERSION.get_or_init(|| {
+        std::process::Command::new("tsc")
+            .arg("--version")
+            .output()
+            .expect("the TypeScript compiler runs")
+            .stdout
+    });
+    let roots = std::env::var_os("ESS_TYPES_NODE")
+        .map(|modules| std::path::Path::new(&modules).join("@types"));
+    let mut files = Vec::new();
+    for name in ["tsconfig.json", "package.json"] {
+        files.push((name.to_owned(), std::fs::read(package.join(name)).unwrap()));
+    }
+    files_below(package, &package.join("src"), &mut files);
+    let mut hasher = Sha256::new();
+    hasher.update(version);
+    hasher.update(format!("{roots:?}\n--noCheck\n").as_bytes());
+    for (path, bytes) in &files {
+        hasher.update((path.len() as u64).to_le_bytes());
+        hasher.update(path.as_bytes());
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+    }
+    let digest = hasher
+        .finalize()
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        });
+    let cache = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("typescript-dist")
+        .join(&digest);
+    let dist = package.join("dist");
+    if cache.is_dir() {
+        copy_tree(&cache, &dist);
+        return Ok(());
+    }
+    let mut compile = std::process::Command::new("tsc");
+    if let Some(roots) = &roots {
+        compile.arg("--typeRoots").arg(roots);
+    }
+    let output = compile
+        .args(["--project", "tsconfig.json", "--noCheck"])
+        .current_dir(package)
+        .output()
+        .expect("the TypeScript compiler runs");
+    if !output.status.success() {
+        return Err(format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    // Written beside its final name and renamed into place; a process that lost the race keeps
+    // the other's identical copy.
+    let staging = Scratch::adopt(cache.with_extension(format!(
+        "build-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )));
+    copy_tree(&dist, &staging);
+    let _ = std::fs::rename(&staging, &cache);
+    Ok(())
 }
 
 // ---- the transcript --------------------------------------------------------------------------

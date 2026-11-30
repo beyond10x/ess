@@ -20,14 +20,6 @@ const MARKED: &[(&str, &[&str])] = &[
         &["the_walkthrough_runs_the_npm_and_go_blocks_too"],
     ),
     (
-        "crates/generate/ess-synth/tests/adversary_e_u2_bytes.rs",
-        &["adv_e_u2_byte_identity_probe"],
-    ),
-    (
-        "crates/generate/ess-synth/tests/adversary_e_u6_bytes.rs",
-        &["adv_e_u6_byte_identity_probe"],
-    ),
-    (
         "crates/generate/ess-synth/tests/generated_view_queries.rs",
         &[
             "adversary_go_typed_parameters_and_orders_answer_as_the_interpreted_target",
@@ -43,20 +35,23 @@ const MARKED: &[(&str, &[&str])] = &[
     ),
     (
         "crates/verify/ess-conformance/tests/adversary_244b_window_free_bytes.rs",
-        &["adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a"],
+        &[
+            "adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a",
+            "adversary_244b_window_free_models_keep_their_bytes_slice_1",
+            "adversary_244b_window_free_models_keep_their_bytes_slice_2",
+            "adversary_244b_window_free_models_keep_their_bytes_slice_3",
+            "adversary_244b_window_free_models_keep_their_bytes_slice_4",
+            "adversary_244b_window_free_models_keep_their_bytes_slice_5",
+            "adversary_244b_window_free_models_keep_their_bytes_slice_6",
+            "adversary_244b_window_free_models_keep_their_bytes_slice_7",
+            "adversary_244b_window_free_models_keep_their_bytes_slice_8",
+        ],
     ),
     (
         "crates/verify/ess-conformance/tests/adversary_273_pass1.rs",
         &[
             "sweep_every_input_identity_an_event_copies_is_compared",
             "sweep_identity_comparisons_never_fail_the_reference_interpreter",
-        ],
-    ),
-    (
-        "crates/verify/ess-conformance/tests/adversary_287_pass1.rs",
-        &[
-            "caller_set_wasm_matches_actual_native_outcomes",
-            "caller_upsert_wasm_matches_actual_native_outcomes",
         ],
     ),
     (
@@ -80,8 +75,40 @@ const MARKED: &[(&str, &[&str])] = &[
         &[
             "a_refusal_the_step_bound_cut_short_names_the_bound",
             "a_seeded_chain_synthesizes_the_same_suite_twice",
-            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario",
-            "every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_1",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_2",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_3",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_4",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_5",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_6",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_7",
+            "every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_8",
+            "every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_1",
+            "every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_2",
+            "every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_3",
+            "every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_4",
+            "every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_5",
+        ],
+    ),
+    (
+        "crates/verify/ess-conformance/tests/adversary_u22_pass2.rs",
+        &[
+            "every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario_slice_1",
+            "every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario_slice_2",
+            "every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario_slice_3",
+        ],
+    ),
+    (
+        "crates/verify/ess-conformance/tests/adversary_u22_pass3.rs",
+        &[
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_1",
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_2",
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_3",
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_4",
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_5",
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_6",
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_7",
+            "every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario_slice_8",
         ],
     ),
     (
@@ -97,6 +124,10 @@ const MARKED: &[(&str, &[&str])] = &[
         &["no_corpus_suite_requires_a_branch_the_precedence_takes_elsewhere"],
     ),
     (
+        "crates/verify/ess-conformance/tests/mixed_guard_overlap.rs",
+        &["no_condition_of_a_fixture_contradicts_itself"],
+    ),
+    (
         "crates/verify/ess-conformance/tests/one_row_instance_bound.rs",
         &["one_row_no_repository_scenario_reads_an_instance_no_earlier_step_binds"],
     ),
@@ -104,7 +135,16 @@ const MARKED: &[(&str, &[&str])] = &[
         "crates/verify/ess-conformance/tests/synthesis_suite_bytes_table.rs",
         &[
             "every_repository_component_keeps_its_synthesized_bytes",
-            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs",
+            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_1",
+            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_2",
+            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_3",
+            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_4",
+            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_5",
+            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_6",
+            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_7",
+            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_8",
+            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_9",
+            "every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs_slice_10",
             "every_repository_model_keeps_its_synthesized_bytes",
         ],
     ),
@@ -130,7 +170,77 @@ fn args(packages: bool, package: Option<&str>, targets: bool, filter: bool) -> A
         package: package.map(str::to_owned),
         targets,
         filter,
+        without_synthesis: false,
     }
+}
+
+/// A synthesis sweep is a slow-lane test like any other, and `--without-synthesis` leaves it out
+/// of every list, a package holding nothing else included; a sweep marker with no reason is
+/// refused.
+#[test]
+fn without_synthesis_leaves_out_exactly_the_synthesis_sweeps() {
+    let scratch = Scratch::new("slow-lane-synthesis");
+    demo(&scratch);
+    write(
+        scratch.path(),
+        "crates/area/demo/tests/a.rs",
+        "#[test]\n#[ignore = \"slow lane: builds a crate\"]\nfn one() {}\n\
+         #[test]\n#[ignore = \"slow lane: synthesis sweep: seeded chains\"]\nfn sweep() {}\n",
+    );
+    write(
+        scratch.path(),
+        "crates/area/demo/tests/b.rs",
+        "#[test]\n#[ignore = \"slow lane: synthesis sweep: more chains\"]\nfn only_sweep() {}\n",
+    );
+    let sweeps: Vec<(String, bool)> = scan(scratch.path())
+        .unwrap()
+        .into_iter()
+        .map(|m| (m.test, m.synthesis))
+        .collect();
+    assert_eq!(
+        sweeps,
+        [("one", false), ("sweep", true), ("only_sweep", true)]
+            .map(|(test, synthesis)| (test.to_owned(), synthesis))
+    );
+    let all = |packages, package: Option<&str>, targets, filter| {
+        run(scratch.path(), &args(packages, package, targets, filter)).unwrap()
+    };
+    let without = |packages, package: Option<&str>, targets, filter| {
+        let mut args = args(packages, package, targets, filter);
+        args.without_synthesis = true;
+        run(scratch.path(), &args).unwrap()
+    };
+    assert_eq!(
+        all(false, Some("demo-pkg"), false, true),
+        "test(/(^|::)(one|only_sweep|sweep)$/)\n"
+    );
+    assert_eq!(
+        without(false, Some("demo-pkg"), false, true),
+        "test(/(^|::)(one)$/)\n"
+    );
+    assert_eq!(all(false, Some("demo-pkg"), true, false), "a\nb\n");
+    assert_eq!(without(false, Some("demo-pkg"), true, false), "a\n");
+    assert_eq!(without(false, None, false, false), "demo-pkg\ta\tone\n");
+    assert_eq!(all(true, None, false, false), "demo-pkg\n");
+
+    write(
+        scratch.path(),
+        "crates/area/demo/tests/a.rs",
+        "#[test]\n#[ignore = \"slow lane: synthesis sweep: seeded chains\"]\nfn sweep() {}\n",
+    );
+    fs::remove_file(scratch.path().join("crates/area/demo/tests/b.rs")).unwrap();
+    assert_eq!(without(true, None, false, false), "");
+    assert_eq!(all(true, None, false, false), "demo-pkg\n");
+    write(
+        scratch.path(),
+        "crates/area/demo/tests/a.rs",
+        "#[test]\n#[ignore = \"slow lane: synthesis sweep:\"]\nfn sweep() {}\n",
+    );
+    let refusal = scan(scratch.path()).unwrap_err();
+    assert!(
+        refusal.contains("`sweep` carries a `slow lane: synthesis sweep:` marker with no reason"),
+        "{refusal}"
+    );
 }
 
 #[test]
@@ -514,4 +624,38 @@ fn adversary_a_change_to_what_slow_list_runs_on_reaches_the_slow_lane() {
             "a pull request changing only {path} skips the slow lane"
         );
     }
+}
+
+/// The `synthesis` step of `ci.yml`'s `diff` job runs the synthesis sweeps when a file holding one
+/// changed, so its `sweeps` list is exactly the files of this tree that hold a sweep: a sweep in a
+/// file the list misses would be skipped by a pull request that changes it.
+#[test]
+fn the_synthesis_decision_lists_every_file_that_holds_a_synthesis_sweep() {
+    let ci = fs::read_to_string(workspace().join(".github/workflows/ci.yml")).unwrap();
+    let line = ci
+        .lines()
+        .map(str::trim_start)
+        .find(|line| line.starts_with("sweeps=("))
+        .expect("the synthesis step's `sweeps` list");
+    let listed: std::collections::BTreeSet<&str> = line
+        .trim_start_matches("sweeps=(")
+        .trim_end_matches(')')
+        .split_whitespace()
+        .map(|path| path.trim_matches('\''))
+        .collect();
+    let holding: std::collections::BTreeSet<String> = scan(workspace())
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.synthesis)
+        .map(|m| m.file)
+        .collect();
+    assert!(
+        !holding.is_empty(),
+        "no test is marked as a synthesis sweep"
+    );
+    assert_eq!(
+        listed,
+        holding.iter().map(String::as_str).collect(),
+        "the synthesis step's `sweeps` list is not the files that hold a synthesis sweep"
+    );
 }

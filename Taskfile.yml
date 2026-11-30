@@ -38,6 +38,7 @@ vars:
   JSON_BODY_SECURITY_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/json-body-security-harness'
   UI_HTTP_SHELF_SERVER: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/ui-http-shelf-server'
   UI_HTTP_ITEMS_SERVER: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/ui-http-items-server'
+  UI_TUI_DESK: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/ui-tui-desk'
   BODY_CAP_RUST_SERVER: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/body-cap-rust-server'
   BODY_CAP_GO_SERVER: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/body-cap-go-server'
   HTTP_BINDING_SERVERS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/http-binding-servers'
@@ -49,6 +50,9 @@ vars:
   # Every repository model synthesized once by `synthesized-corpus`, for the slow-lane walks of
   # ess-conformance that read every model's suite (`tests/support_corpus`).
   SYNTHESIZED_CORPUS: '{{.ROOT_DIR}}/target/synthesized-corpus'
+  CONFORMANCE_WASM_HOSTS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/conformance-wasm-hosts'
+  # The packages ess-cli's concurrent-explorer tests run, compiled by `explore-lanes`.
+  EXPLORE_LANES: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/explore-lanes'
   # The feature-off cases a pull request runs, when `FEATURE_OFF=number-semantics`: every package
   # but ess-cli, ess-cli's unit tests, and the ess-cli binaries about number semantics — every one
   # whose source names `arbitrary_precision` among them, which `ci_lanes.rs` checks. The `main`
@@ -115,6 +119,7 @@ tasks:
       ESS_JSON_BODY_SECURITY_HARNESS: '{{.JSON_BODY_SECURITY_HARNESS}}'
       ESS_UI_HTTP_SHELF_SERVER: '{{.UI_HTTP_SHELF_SERVER}}'
       ESS_UI_HTTP_ITEMS_SERVER: '{{.UI_HTTP_ITEMS_SERVER}}'
+      ESS_UI_TUI_DESK: '{{.UI_TUI_DESK}}'
       ESS_BODY_CAP_RUST_SERVER: '{{.BODY_CAP_RUST_SERVER}}'
       ESS_BODY_CAP_GO_SERVER: '{{.BODY_CAP_GO_SERVER}}'
       ESS_HTTP_BINDING_SERVERS: '{{.HTTP_BINDING_SERVERS}}'
@@ -123,11 +128,14 @@ tasks:
       ESS_LIBRARY_CRATE_HARNESS: '{{.LIBRARY_CRATE_HARNESS}}'
       ESS_REFUSAL_POLICY_HARNESS: '{{.REFUSAL_POLICY_HARNESS}}'
       ESS_SCHEMA_CONTRACT_NATIVE_CRATES: '{{.SCHEMA_CONTRACT_NATIVE_CRATES}}'
+      ESS_CONFORMANCE_WASM_HOSTS: '{{.CONFORMANCE_WASM_HOSTS}}'
+      ESS_EXPLORE_LANES: '{{.EXPLORE_LANES}}'
     cmds:
       - task: integer-spellings-harness
       - task: append-set-harness
       - task: json-body-harnesses
       - task: ui-http-servers
+      - task: ui-tui-desk
       - task: body-cap-rust-server
       - task: body-cap-go-server
       - task: http-binding-servers
@@ -136,10 +144,15 @@ tasks:
       - task: library-crate-harness
       - task: refusal-policy-harness
       - task: schema-contract-native-crates
+      - task: go-build-cache
+      - task: conformance-wasm-hosts
+      - task: explore-lanes
       - cargo test --workspace --exclude ess-xtask --locked
       # The workspace run has serde_json's `arbitrary_precision` on: entity-core enables it, and
       # ess-entity-runtime unifies it in. This run selects packages that do not depend on
       # entity-core, so it has the feature off; ESS number semantics must hold in both.
+      - task: explore-lanes
+        vars: { BUILD: feature-off }
       - cargo test --locked {{.FEATURE_OFF_PACKAGES}}
       - task: test-xtask
 
@@ -157,6 +170,7 @@ tasks:
       ESS_JSON_BODY_SECURITY_HARNESS: '{{.JSON_BODY_SECURITY_HARNESS}}'
       ESS_UI_HTTP_SHELF_SERVER: '{{.UI_HTTP_SHELF_SERVER}}'
       ESS_UI_HTTP_ITEMS_SERVER: '{{.UI_HTTP_ITEMS_SERVER}}'
+      ESS_UI_TUI_DESK: '{{.UI_TUI_DESK}}'
       ESS_BODY_CAP_RUST_SERVER: '{{.BODY_CAP_RUST_SERVER}}'
       ESS_BODY_CAP_GO_SERVER: '{{.BODY_CAP_GO_SERVER}}'
       ESS_HTTP_BINDING_SERVERS: '{{.HTTP_BINDING_SERVERS}}'
@@ -165,11 +179,14 @@ tasks:
       ESS_LIBRARY_CRATE_HARNESS: '{{.LIBRARY_CRATE_HARNESS}}'
       ESS_REFUSAL_POLICY_HARNESS: '{{.REFUSAL_POLICY_HARNESS}}'
       ESS_SCHEMA_CONTRACT_NATIVE_CRATES: '{{.SCHEMA_CONTRACT_NATIVE_CRATES}}'
+      ESS_CONFORMANCE_WASM_HOSTS: '{{.CONFORMANCE_WASM_HOSTS}}'
+      ESS_EXPLORE_LANES: '{{.EXPLORE_LANES}}'
     cmds:
       - task: integer-spellings-harness
       - task: append-set-harness
       - task: json-body-harnesses
       - task: ui-http-servers
+      - task: ui-tui-desk
       - task: body-cap-rust-server
       - task: body-cap-go-server
       - task: http-binding-servers
@@ -178,6 +195,9 @@ tasks:
       - task: library-crate-harness
       - task: refusal-policy-harness
       - task: schema-contract-native-crates
+      - task: go-build-cache
+      - task: conformance-wasm-hosts
+      - task: explore-lanes
       # The ten slowest are printed here, before `test-xtask` below writes its own report.
       - |
         set -eu
@@ -215,10 +235,12 @@ tasks:
       - mkdir -p {{.NEXTEST_ARCHIVES}}
       - cargo nextest archive --workspace --exclude ess-xtask --locked -E '{{.WORKSPACE_GROUP_A}}' --archive-file {{.NEXTEST_ARCHIVES}}/workspace-a.tar.zst
       - cargo nextest archive --workspace --exclude ess-xtask --locked -E 'not ({{.WORKSPACE_GROUP_A}})' --archive-file {{.NEXTEST_ARCHIVES}}/workspace-b.tar.zst
+      - task: explore-lanes
       - task: integer-spellings-harness
       - task: append-set-harness
       - task: json-body-harnesses
       - task: ui-http-servers
+      - task: ui-tui-desk
       - task: body-cap-rust-server
       - task: body-cap-go-server
       - task: http-binding-servers
@@ -227,6 +249,24 @@ tasks:
       - task: library-crate-harness
       - task: refusal-policy-harness
       - task: schema-contract-native-crates
+      - task: conformance-wasm-hosts
+
+  # The Go standard library, compiled into Go's own build cache once before a test step, as the
+  # tests build it: with cgo and without, and with the race detector. Cold, it was compiled inside
+  # the first Go tests of each shard, once per test running beside them, and held them over 60 s
+  # (2026-11-29). Go keys each cache entry by the digest of its sources and flags, so the tests
+  # read these entries as they are and compile only the generated packages.
+  go-build-cache:
+    desc: Compile the Go standard library into Go's build cache before the tests; does nothing without Go on PATH.
+    cmds:
+      - |
+        if ! command -v go > /dev/null; then
+          echo 'go-build-cache: no go on PATH'
+          exit 0
+        fi
+        CGO_ENABLED=1 go build std
+        CGO_ENABLED=0 go build std
+        CGO_ENABLED=1 go build -race std
 
   # A test that runs cargo builds a crate graph inside its lane
   # (`crates/edge/ess-xtask/tests/no_test_builds.rs`), so the harness the `integer_spellings` test
@@ -399,6 +439,36 @@ tasks:
         cargo build --offline --quiet --features server --bin items-server --manifest-path {{.WORK}}/items/Cargo.toml --target-dir {{.WORK}}/target
       - cp {{.WORK}}/target/debug/shelf-service-server {{.UI_HTTP_SHELF_SERVER}}
       - cp {{.WORK}}/target/debug/items-server {{.UI_HTTP_ITEMS_SERVER}}
+      - rm -rf {{.WORK}}
+
+  # The terminal app ess-cli's generate_ui_tui runs, generated from its committed desk with
+  # `ess-ui-tui` patched to this workspace and built offline, and the gatepass server it reads
+  # from. UI_TUI_DESK holds `desk`, `gatepass-server` and the generated sources under `app/`,
+  # which the test compares with what it generates (the organization rule `Tests stay fast`).
+  ui-tui-desk:
+    desc: >-
+      Build the generated terminal app and the gatepass server ess-cli's generate_ui_tui runs, at
+      UI_TUI_DESK (no test builds with cargo, no_test_builds.rs).
+    vars:
+      WORK: target/ui-tui-desk
+    cmds:
+      - cargo build --workspace --exclude ess-xtask --locked --bin ess --bin gatepass-server
+      - rm -rf {{.WORK}} {{.UI_TUI_DESK}}
+      - mkdir -p {{.WORK}} {{.UI_TUI_DESK}}
+      - cp crates/edge/ess-cli/tests/fixtures/ui-tui/desk.yaml {{.WORK}}/desk.yaml
+      - "${CARGO_TARGET_DIR:-target}/debug/ess generate ui --target tui --path {{.WORK}}/desk.yaml --model examples/gatepass --out {{.WORK}}/app"
+      - cp -R {{.WORK}}/app {{.UI_TUI_DESK}}/app
+      # The lock an online resolve with the patch below would write: the workspace's own, and the
+      # generated package locked to the patched `ess-ui-tui`, so the offline build needs no fetch.
+      - cp Cargo.lock {{.WORK}}/app/Cargo.lock
+      - printf '\n[[package]]\nname = "desk"\nversion = "0.1.0"\ndependencies = [\n "clap",\n "ess-ui-tui",\n]\n' >> {{.WORK}}/app/Cargo.lock
+      - >-
+        env -u CARGO_TARGET_DIR -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WRAPPER CARGO_INCREMENTAL=0
+        cargo build --offline --quiet
+        --config 'patch."https://github.com/beyond10x/ess".ess-ui-tui.path = "{{.ROOT_DIR}}/crates/ui/ess-ui-tui"'
+        --manifest-path {{.WORK}}/app/Cargo.toml --target-dir {{.WORK}}/target
+      - cp {{.WORK}}/target/debug/desk {{.UI_TUI_DESK}}/desk
+      - cp "${CARGO_TARGET_DIR:-target}/debug/gatepass-server" {{.UI_TUI_DESK}}/gatepass-server
       - rm -rf {{.WORK}}
 
   body-cap-rust-server:
@@ -598,6 +668,124 @@ tasks:
         wait "$arbitrary"
       - rm -rf {{.WORK}}
 
+  # The Go and TypeScript packages ess-cli's concurrent-explorer tests run
+  # (`tests/support/explore_lanes.rs`), compiled once here rather than by the first test that
+  # needs one (the organization rule `Tests stay fast`): on a cold CI shard that test paid up to
+  # eight package builds inside its 60 s, and one was killed beside two others doing the same
+  # (2026-11-29). Each test binary's ignored `write_the_explore_lanes` emits its packages, each
+  # named by the digest of its files; a package already under EXPLORE_LANES is kept, and one that
+  # does not compile leaves <name>.failed with the compiler's output, which its tests print.
+  # BUILD=feature-off emits with the feature-off build's `ess`.
+  explore-lanes:
+    desc: >-
+      Compile the Go and TypeScript packages ess-cli's concurrent-explorer tests run, under
+      EXPLORE_LANES (BUILD=feature-off: as the feature-off build's `ess` emits them).
+    vars:
+      WORK: target/explore-lanes
+      TESTS: >-
+        --test explore_concurrent --test explore_concurrent_adversary
+        --test explore_concurrent_adversary_pass2 --test explore_concurrent_reads_adversary
+        --test explore_concurrent_reads_adversary_2
+      SELECT: '{{if eq .BUILD "feature-off"}}{{.FEATURE_OFF_PACKAGES}}{{else}}--workspace --exclude ess-xtask{{end}}'
+    env:
+      ESS_EXPLORE_LANES_SOURCES: '{{.ROOT_DIR}}/{{.WORK}}/sources'
+    cmds:
+      - rm -rf {{.WORK}}
+      - mkdir -p {{.WORK}}/sources {{.EXPLORE_LANES}}
+      # The writers are the test binaries' ignored tests, built first and run as a test step.
+      - cargo nextest run {{.SELECT}} --locked {{.TESTS}} --profile ci --no-run
+      - rm -f target/nextest/ci/junit.xml
+      - defer: { task: test-slowest }
+      - >-
+        {{.TEST_STEP}} explore-lanes 60 cargo nextest run {{.SELECT}} --locked {{.TESTS}}
+        --profile ci --run-ignored only -E 'test(=write_the_explore_lanes)'
+      - |
+        set -eu
+        out={{.EXPLORE_LANES}}
+        build() {
+          source=$1
+          name=$(basename "$source")
+          if [ -f "$out/$name/built" ]; then
+            echo "explore-lanes: $name is built"
+            return 0
+          fi
+          started=$(date +%s)
+          rm -rf "$out/$name" "$out/$name.failed"
+          if (
+            cd "$source/module/essconform"
+            case "$(cat "$source/language")" in
+              go) GOWORK=off go test -c -o essconform.test . ;;
+              typescript) tsc --project runtime-test.tsconfig.json ;;
+            esac
+          ) > "$source/log" 2>&1; then
+            mv "$source/module" "$out/$name"
+            : > "$out/$name/built"
+            echo "explore-lanes: $name built in $(( $(date +%s) - started )) s"
+          else
+            cp "$source/log" "$out/$name.failed"
+            echo "explore-lanes: $name does not compile, see $out/$name.failed"
+          fi
+        }
+        width=$(nproc)
+        n=0
+        for source in {{.ROOT_DIR}}/{{.WORK}}/sources/*; do
+          build "$source" &
+          n=$((n + 1))
+          if [ $((n % width)) -eq 0 ]; then
+            wait
+          fi
+        done
+        wait
+      - rm -rf {{.WORK}}
+
+  # The WebAssembly hosts ess-conformance's wasm tests drive, built once here rather than in each
+  # test (the organization rule `Tests stay fast`; no_test_builds.rs). Each test binary's ignored
+  # `write_the_wasm_host_source` writes its host crate under its digest; every host builds against
+  # the workspace's Cargo.lock into one target directory, so the dependencies build once, to
+  # CONFORMANCE_WASM_HOSTS/<digest>.wasm. A host that does not build leaves <digest>.failed with
+  # the compiler's output, which its tests print.
+  conformance-wasm-hosts:
+    desc: >-
+      Build the WebAssembly hosts the wasm tests of ess-conformance and ess-synth drive, under
+      CONFORMANCE_WASM_HOSTS (no test builds with cargo, no_test_builds.rs).
+    vars:
+      WORK: target/conformance-wasm-hosts
+      TESTS: >-
+        --test adversary_287_pass1 --test aggregate_group_selection --test nested_response_wasm
+        --test one_time_wasm
+    env:
+      ESS_CONFORMANCE_WASM_SOURCES: '{{.ROOT_DIR}}/{{.WORK}}/sources'
+    cmds:
+      - rm -rf {{.WORK}} {{.CONFORMANCE_WASM_HOSTS}}
+      - mkdir -p {{.WORK}}/sources {{.CONFORMANCE_WASM_HOSTS}}
+      # The writers are the test binaries' ignored tests, built first and run as a test step.
+      - cargo nextest run --workspace --exclude ess-xtask --locked {{.TESTS}} --profile ci --no-run
+      - rm -f target/nextest/ci/junit.xml
+      - defer: { task: test-slowest }
+      - >-
+        {{.TEST_STEP}} conformance-wasm-hosts 60 cargo nextest run --workspace --exclude
+        ess-xtask --locked {{.TESTS}} --profile ci --run-ignored only
+        -E 'test(=write_the_wasm_host_source)'
+      - |
+        set -eu
+        out={{.CONFORMANCE_WASM_HOSTS}}
+        work={{.ROOT_DIR}}/{{.WORK}}
+        for source in "$work"/sources/*; do
+          digest=$(basename "$source")
+          started=$(date +%s)
+          cp Cargo.lock "$source/Cargo.lock"
+          if env -u CARGO_TARGET_DIR -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WRAPPER CARGO_INCREMENTAL=0 \
+            cargo build --offline --quiet --target wasm32-unknown-unknown \
+            --manifest-path "$source/Cargo.toml" --target-dir "$work/target" 2> "$out/$digest.failed"; then
+            cp "$work/target/wasm32-unknown-unknown/debug/$(cat "$source/module")" "$out/$digest.wasm"
+            rm "$out/$digest.failed"
+            echo "conformance-wasm-hosts: $(cat "$source/module") built in $(( $(date +%s) - started )) s"
+          else
+            echo "conformance-wasm-hosts: $(cat "$source/module") does not build, see $out/$digest.failed"
+          fi
+        done
+      - rm -rf {{.WORK}}
+
   test-archive-feature-off:
     desc: Compile the feature-off test binaries into the nextest archive `test-feature-off` runs.
     cmds:
@@ -605,6 +793,8 @@ tasks:
       # A second archive, not a second selection of the first: without entity-core in the build,
       # serde_json's `arbitrary_precision` is off, so these are different binaries.
       - cargo nextest archive --locked {{.FEATURE_OFF_PACKAGES}} {{if eq .FEATURE_OFF "number-semantics"}}-E '{{.FEATURE_OFF_NUMBER_SEMANTICS}}'{{end}} --archive-file {{.NEXTEST_ARCHIVES}}/feature-off.tar.zst
+      # The explorer packages as the feature-off `ess` emits them, when the archive holds their tests.
+      - '[ "{{.FEATURE_OFF}}" = number-semantics ] || task explore-lanes BUILD=feature-off'
 
   test-browser-product:
     desc: Run the browser-product Firefox tests a CI test shard cannot hold; run before tagging a release. About 19 min with the first wasm host build (1120 s at debuginfo 0, 2026-10-22, 0.69.0).
@@ -631,11 +821,12 @@ tasks:
         -E 'test(=write_the_synthesized_corpus)'
 
   test-slow:
-    desc: Run every test marked for the slow lane under the nextest profile `slow`, one run per package (optional PACKAGES), and print the ten slowest of each.
+    desc: Run every test marked for the slow lane under the nextest profile `slow`, one run per package (optional PACKAGES), and print the ten slowest of each; SYNTHESIS_SWEEPS=false leaves out the synthesis sweeps.
     env:
       ESS_TUTORIAL_NETWORK: "1"
       ESS_SYNTHESIZED_CORPUS: '{{.SYNTHESIZED_CORPUS}}'
     cmds:
+      - task: go-build-cache
       - |
         set -eu
         status=0
@@ -644,17 +835,22 @@ tasks:
           echo 'test-slow: no test is marked #[ignore = "slow lane: ..."]'
           exit 1
         fi
-        for package in $(cargo xtask slow-list --packages); do
+        sweeps=""
+        if [ "${SYNTHESIS_SWEEPS:-}" = false ]; then
+          sweeps=--without-synthesis
+          echo "test-slow: SYNTHESIS_SWEEPS=false: the synthesis sweeps do not run (cargo xtask slow-list --without-synthesis)"
+        fi
+        for package in $(cargo xtask slow-list --packages $sweeps); do
           if [ -n "$wanted" ] && ! echo " $wanted " | grep -q " $package "; then
             continue
           fi
           [ "$package" != ess-conformance ] || task synthesized-corpus
           targets=""
-          for target in $(cargo xtask slow-list --package "$package" --targets); do
+          for target in $(cargo xtask slow-list --package "$package" --targets $sweeps); do
             targets="$targets --test $target"
           done
           rm -f target/nextest/slow/junit.xml
-          cargo nextest run --locked --profile slow --run-ignored only --no-fail-fast --package "$package" $targets -E "$(cargo xtask slow-list --package "$package" --filter)" || status=1
+          cargo nextest run --locked --profile slow --run-ignored only --no-fail-fast --package "$package" $targets -E "$(cargo xtask slow-list --package "$package" --filter $sweeps)" || status=1
           SLOWEST_REPORT=target/nextest/slow/junit.xml task test-slowest
         done
         exit "$status"
@@ -679,6 +875,7 @@ tasks:
       ESS_JSON_BODY_SECURITY_HARNESS: '{{.JSON_BODY_SECURITY_HARNESS}}'
       ESS_UI_HTTP_SHELF_SERVER: '{{.UI_HTTP_SHELF_SERVER}}'
       ESS_UI_HTTP_ITEMS_SERVER: '{{.UI_HTTP_ITEMS_SERVER}}'
+      ESS_UI_TUI_DESK: '{{.UI_TUI_DESK}}'
       ESS_BODY_CAP_RUST_SERVER: '{{.BODY_CAP_RUST_SERVER}}'
       ESS_BODY_CAP_GO_SERVER: '{{.BODY_CAP_GO_SERVER}}'
       ESS_HTTP_BINDING_SERVERS: '{{.HTTP_BINDING_SERVERS}}'
@@ -687,11 +884,14 @@ tasks:
       ESS_LIBRARY_CRATE_HARNESS: '{{.LIBRARY_CRATE_HARNESS}}'
       ESS_REFUSAL_POLICY_HARNESS: '{{.REFUSAL_POLICY_HARNESS}}'
       ESS_SCHEMA_CONTRACT_NATIVE_CRATES: '{{.SCHEMA_CONTRACT_NATIVE_CRATES}}'
+      ESS_CONFORMANCE_WASM_HOSTS: '{{.CONFORMANCE_WASM_HOSTS}}'
+      ESS_EXPLORE_LANES: '{{.EXPLORE_LANES}}'
     cmds:
       - rm -f {{.NEXTEST_ARCHIVES}}/workspace-{{.OTHER_GROUP}}.tar.zst
       - cargo nextest list --archive-file {{.NEXTEST_ARCHIVES}}/workspace-{{.GROUP}}.tar.zst --workspace-remap . --extract-to . --extract-overwrite > /dev/null
       - rm {{.NEXTEST_ARCHIVES}}/workspace-{{.GROUP}}.tar.zst
       - task: restore-harness-modes
+      - task: go-build-cache
       - rm -f target/nextest/ci/junit.xml
       - defer: { task: test-slowest }
       - '{{.TEST_STEP}} test-shard 1483 cargo nextest run --binaries-metadata target/nextest/binaries-metadata.json --cargo-metadata target/nextest/cargo-metadata.json --workspace-remap . --target-dir-remap target --profile ci --no-fail-fast --partition slice:{{.PART}}'
@@ -725,7 +925,10 @@ tasks:
     env:
       ESS_UI_HTTP_SHELF_SERVER: '{{.UI_HTTP_SHELF_SERVER}}'
       ESS_UI_HTTP_ITEMS_SERVER: '{{.UI_HTTP_ITEMS_SERVER}}'
+      ESS_UI_TUI_DESK: '{{.UI_TUI_DESK}}'
       ESS_SCHEMA_CONTRACT_NATIVE_CRATES: '{{.SCHEMA_CONTRACT_NATIVE_CRATES}}'
+      ESS_CONFORMANCE_WASM_HOSTS: '{{.CONFORMANCE_WASM_HOSTS}}'
+      ESS_EXPLORE_LANES: '{{.EXPLORE_LANES}}'
     cmds:
       - rm -f target/nextest/ci/junit.xml
       - task: test-feature-off-extract

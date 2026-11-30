@@ -1058,10 +1058,41 @@ fn go_over_emission(module: &Path, emitted: &Path) {
             .iter()
             .filter_map(|it| it["dir"].as_str().map(str::to_owned)),
     );
-    for dir in dirs {
-        let at = emitted.join(&dir);
-        let output = go_run(module, &read(&at.join("suite.json")), &at, false);
-        assert!(at.join("report.json").exists(), "{dir}: {}", text(&output));
+    // Each suite is embedded into its own copy of the module, so the runs go side by side.
+    let label = emitted.file_name().unwrap().to_string_lossy().into_owned();
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = dirs
+            .iter()
+            .enumerate()
+            .map(|(index, dir)| {
+                let copy = module.with_file_name(format!("go-billing-{label}-{index}"));
+                scope.spawn(move || {
+                    copy_tree(module, &copy);
+                    let at = emitted.join(dir);
+                    let output = go_run(&copy, &read(&at.join("suite.json")), &at, false);
+                    assert!(at.join("report.json").exists(), "{dir}: {}", text(&output));
+                })
+            })
+            .collect();
+        for handle in runs {
+            handle
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        }
+    });
+}
+
+/// Copies the directory `from` to `to`, which must not exist yet.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
     }
 }
 

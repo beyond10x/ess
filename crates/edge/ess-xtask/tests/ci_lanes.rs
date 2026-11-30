@@ -4400,6 +4400,46 @@ fn binaries_where(matches: impl Fn(&str) -> bool) -> BTreeSet<String> {
     found
 }
 
+/// Whether a test source includes the Firefox fixture `ess-cli/tests/support/browser.rs`: a line
+/// `#[path = "<path>"]` whose path ends there, from `ess-cli`'s own tests (`support/browser.rs`)
+/// or from another package's (`ess-conformance`'s `adversary_w3_389_s2_pass1`, through
+/// `../../../edge/ess-cli/tests/support/browser.rs`).
+fn includes_the_browser_fixture(source: &str) -> bool {
+    // Split, so that this file does not contain what it scans for.
+    let end = ["support/", "browser.rs\"]"].concat();
+    source.lines().any(|line| {
+        let line = line.trim();
+        line.starts_with("#[path = \"") && line.ends_with(&end)
+    })
+}
+
+#[test]
+fn the_browser_scan_finds_the_fixture_from_another_package_and_nothing_but_the_attribute() {
+    let attribute = [
+        "#[path = \"../../../edge/ess-cli/tests/",
+        "support/browser.rs\"]",
+    ]
+    .concat();
+    assert!(includes_the_browser_fixture(&format!(
+        "mod a;\n{attribute}\nmod browser;\n"
+    )));
+    let listed = [
+        "const NEVER: &[&str] = &[\"crates/edge/ess-cli/tests/",
+        "support/browser.rs\"];",
+    ]
+    .concat();
+    assert!(!includes_the_browser_fixture(&listed));
+    let browser = binaries_where(includes_the_browser_fixture);
+    assert!(
+        browser.contains("ess-conformance::adversary_w3_389_s2_pass1"),
+        "{browser:?}"
+    );
+    assert!(
+        !browser.contains("ess-xtask::no_test_builds"),
+        "{browser:?}"
+    );
+}
+
 /// The binary ids nextest runs one test at a time: every `binary_id(...)` in a filter whose
 /// override assigns a test group declared with `max-threads = 1`.
 fn serialised_binaries(config: &str) -> BTreeSet<String> {
@@ -4447,9 +4487,7 @@ fn nextest_serialises_exactly_the_binaries_that_coordinate_through_process_state
     let config = fs::read_to_string(workspace_root().join(".config/nextest.toml"))
         .expect("the nextest configuration is readable");
     let serialised = serialised_binaries(&config);
-    // Split, so that this file does not contain what it scans for.
-    let include = ["#[path = \"support/", "browser.rs\"]"].concat();
-    let browser = binaries_where(|source| source.contains(&include));
+    let browser = binaries_where(includes_the_browser_fixture);
     let pruning = binaries_where(prunes_from_a_once_per_process);
     assert!(
         browser.contains("ess-cli::coverage_browser"),
@@ -4510,9 +4548,7 @@ fn every_browser_binary_takes_the_whole_shard_while_it_runs() {
     let config = fs::read_to_string(workspace_root().join(".config/nextest.toml"))
         .expect("the nextest configuration is readable");
     let whole = whole_shard_binaries(&config);
-    // Split, so that this file does not contain what it scans for.
-    let include = ["#[path = \"support/", "browser.rs\"]"].concat();
-    let browser = binaries_where(|source| source.contains(&include));
+    let browser = binaries_where(includes_the_browser_fixture);
     assert!(
         browser.contains("ess-cli::coverage_browser"),
         "the browser scan found {browser:?}; it no longer sees the fixture it exists to find"
@@ -5316,9 +5352,9 @@ fn the_gate_passes_skipped_test_jobs_only_for_a_plan_only_diff() {
     );
 }
 
-/// Runs the deciding job's step `id` (`plan-only` or `slow`) in `checkout` the way Actions does,
-/// and returns the decision it wrote and its log. The step must exit 0 whatever it finds: an
-/// error decides, it never fails the job.
+/// Runs the deciding job's step `id` (`plan-only`, `slow` or `synthesis`) in `checkout` the way
+/// Actions does, and returns the decision it wrote and its log. The step must exit 0 whatever it
+/// finds: an error decides, it never fails the job.
 fn run_plan_only_step(case: &Path, checkout: &Path, id: &str) -> (String, String) {
     let ci = yaml(".github/workflows/ci.yml");
     let step = ci["jobs"][PLAN_ONLY_JOB]["steps"]
@@ -6251,6 +6287,276 @@ fn the_slow_decision_is_every_changed_path_in_the_skippable_list() {
     );
 }
 
+fn synthesis_decision_step(ci: &Value) -> &Value {
+    job_steps(&ci["jobs"][PLAN_ONLY_JOB])
+        .into_iter()
+        .find(|step| text(&step["id"]) == "synthesis")
+        .expect("the deciding job has no `synthesis` step")
+}
+
+/// The synthesis decision is made on the same runs as the plan-only one, a pull request of an
+/// ordinary head or a fork, and reaches `task test-slow` as `SYNTHESIS_SWEEPS`, which leaves the
+/// sweeps out only on `false`: a `main` push, the nightly run, a `queue/**` head, a merge group and
+/// a call from `release.yml` leave it empty and run them, and nothing else sets it.
+#[test]
+fn the_synthesis_decision_may_skip_the_sweeps_only_on_a_pull_request_of_an_ordinary_head() {
+    let ci = yaml(".github/workflows/ci.yml");
+    assert_eq!(
+        text(&ci["jobs"][PLAN_ONLY_JOB]["outputs"]["synthesis"]),
+        "${{ steps.synthesis.outputs.synthesis }}",
+        "`{PLAN_ONLY_JOB}` reports a `synthesis` decision its `synthesis` step did not make"
+    );
+    assert_eq!(
+        text(&synthesis_decision_step(&ci)["if"]),
+        PLAN_ONLY_STEP_IF,
+        "the `synthesis` step runs on a run that may not skip"
+    );
+    let wrong: Vec<String> = candidate_runs()
+        .iter()
+        .filter(|&&(event, head_ref, repository, checkout, may)| {
+            plan_only_candidate(&ci, &ci_context(event, head_ref, repository, checkout)) != may
+        })
+        .map(|run| format!("{run:?}"))
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "the synthesis decision may run wrongly on: {wrong:?}"
+    );
+
+    let mut setters = Vec::new();
+    for file in [".github/workflows/ci.yml", ".github/workflows/release.yml"] {
+        let workflow = yaml(file);
+        for (name, job) in workflow["jobs"].as_mapping().into_iter().flatten() {
+            if !job["env"]["SYNTHESIS_SWEEPS"].is_null() {
+                setters.push(format!("{file} {}: job env", text(name)));
+            }
+            for step in job_steps(job) {
+                if !step["env"]["SYNTHESIS_SWEEPS"].is_null() {
+                    setters.push(format!(
+                        "{file} {}: {} = {}",
+                        text(name),
+                        text(&step["name"]),
+                        text(&step["env"]["SYNTHESIS_SWEEPS"])
+                    ));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        setters,
+        ["\
+.github/workflows/ci.yml slow: Slow lane = ${{ needs.diff.outputs.synthesis }}"],
+        "SYNTHESIS_SWEEPS is set somewhere besides the slow lane's step, or not from the decision"
+    );
+
+    let taskfile = yaml("Taskfile.yml");
+    let script: String = taskfile["tasks"]["test-slow"]["cmds"]
+        .as_sequence()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        script.contains(
+            "if [ \"${SYNTHESIS_SWEEPS:-}\" = false ]; then\n  sweeps=--without-synthesis\n"
+        ),
+        "`test-slow` leaves out the sweeps on something besides SYNTHESIS_SWEEPS=false: {script}"
+    );
+    let lists: Vec<&str> = script
+        .lines()
+        .filter(|line| line.contains("cargo xtask slow-list --pack"))
+        .collect();
+    let unfiltered: Vec<&&str> = lists
+        .iter()
+        .filter(|line| !line.contains("$sweeps") && !line.contains("if [ -z"))
+        .collect();
+    assert!(
+        lists.len() == 4 && unfiltered.is_empty(),
+        "a `slow-list` call of `test-slow` that picks the tests ignores the decision: {lists:?}"
+    );
+}
+
+/// The synthesis decision is `false` only when the synthesis sources stamp at the merge commit is
+/// the base's blob and no file holding a sweep changed, read from the merge commit against its
+/// first parent, as plan-only is. A change to a synthesis source moves the stamp in the same
+/// change (`the_synthesis_sources_digest_matches_the_committed_stamp`), so the stamp alone stands
+/// for the sources. Anything the step cannot read runs the sweeps.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn the_synthesis_decision_is_the_stamp_and_the_sweep_files_against_the_base() {
+    const STAMP: &str = "crates/verify/ess-conformance/tests/fixtures/synthesis-sources.digest";
+    const SWEEP: &str = "crates/verify/ess-conformance/tests/adversary_u22_pass1.rs";
+    let case = Scratch::new("synthesis-decision");
+    let origin = case.0.join("origin");
+    fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "--quiet", "--initial-branch=main"]);
+    let write = |path: &str, contents: &str| {
+        let file = origin.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, contents).unwrap();
+    };
+    for (path, contents) in [
+        (STAMP, "first aa\nkeep\nkeep\nkeep\nlast aa\n"),
+        (SWEEP, "sweep"),
+        (
+            "crates/verify/ess-conformance/tests/synthesis_suite_bytes_table.rs",
+            "other",
+        ),
+        ("crates/verify/ess-conformance/src/synthesize.rs", "source"),
+        ("docs/x.md", "docs"),
+    ] {
+        write(path, contents);
+    }
+    git(&origin, &["add", "--all"]);
+    git(&origin, &["commit", "--quiet", "--message", "base"]);
+    let base = git(&origin, &["rev-parse", "HEAD"]);
+    // `main` moves on after every branch below left it, its stamp included: a stamp the branch did
+    // not change is the base's at the merge commit.
+    write(STAMP, "first bb\nkeep\nkeep\nkeep\nlast aa\n");
+    write("crates/b.rs", "b");
+    git(&origin, &["add", "--all"]);
+    git(
+        &origin,
+        &["commit", "--quiet", "--message", "main moves on"],
+    );
+
+    let cases: Vec<(&str, PlanChange<'_>, &str)> = vec![
+        (
+            "the stamp moved",
+            Box::new(|| write(STAMP, "first aa\nkeep\nkeep\nkeep\nlast cc\n")),
+            "true",
+        ),
+        (
+            "the stamp moved to main's",
+            Box::new(|| write(STAMP, "first bb\nkeep\nkeep\nkeep\nlast aa\n")),
+            "false",
+        ),
+        (
+            "a file holding a sweep",
+            Box::new(|| write(SWEEP, "changed")),
+            "true",
+        ),
+        (
+            "a file holding a sweep renamed away",
+            Box::new(|| {
+                git(&origin, &["mv", SWEEP, "docs/renamed.rs"]);
+            }),
+            "true",
+        ),
+        (
+            "another conformance test",
+            Box::new(|| {
+                write(
+                    "crates/verify/ess-conformance/tests/synthesis_suite_bytes_table.rs",
+                    "changed",
+                );
+            }),
+            "false",
+        ),
+        (
+            "a synthesis source without its stamp, which the test step refuses",
+            Box::new(|| write("crates/verify/ess-conformance/src/synthesize.rs", "changed")),
+            "false",
+        ),
+        (
+            "docs only",
+            Box::new(|| write("docs/x.md", "changed")),
+            "false",
+        ),
+        ("no change", Box::new(|| {}), "false"),
+    ];
+
+    let mut wrong = Vec::new();
+    for (index, (name, change, expected)) in cases.iter().enumerate() {
+        let branch = format!("case-{index}");
+        git(&origin, &["checkout", "--quiet", "-b", &branch, &base]);
+        change();
+        git(&origin, &["add", "--all"]);
+        git(
+            &origin,
+            &["commit", "--quiet", "--allow-empty", "--message", name],
+        );
+        git(&origin, &["checkout", "--quiet", "--detach", "main"]);
+        git(
+            &origin,
+            &["merge", "--quiet", "--no-ff", "--message", name, &branch],
+        );
+        git(&origin, &["branch", &format!("merge-{index}"), "HEAD"]);
+        let checkout = plan_only_checkout(&case.0, &origin, &format!("merge-{index}"), 2);
+        let (decision, log) = run_plan_only_step(&case.0, &checkout, "synthesis");
+        if decision != *expected {
+            wrong.push(format!("{name}: {decision}, expected {expected}\n{log}"));
+        }
+    }
+
+    // A base without the stamp: a pull request that adds it is compared with nothing.
+    git(&origin, &["checkout", "--quiet", "--detach", &base]);
+    git(&origin, &["rm", "--quiet", STAMP]);
+    git(&origin, &["commit", "--quiet", "--message", "no stamp"]);
+    let stampless = git(&origin, &["rev-parse", "HEAD"]);
+    git(&origin, &["checkout", "--quiet", "-b", "adds-the-stamp"]);
+    write(STAMP, "#\tsources=dd\n");
+    git(&origin, &["add", "--all"]);
+    git(&origin, &["commit", "--quiet", "--message", "adds it"]);
+    git(&origin, &["checkout", "--quiet", "--detach", &stampless]);
+    git(
+        &origin,
+        &[
+            "merge",
+            "--quiet",
+            "--no-ff",
+            "--message",
+            "adds",
+            "adds-the-stamp",
+        ],
+    );
+    git(&origin, &["branch", "merge-stampless", "HEAD"]);
+    // A head without the stamp: a pull request that deletes it.
+    git(
+        &origin,
+        &["checkout", "--quiet", "-b", "deletes-the-stamp", "main"],
+    );
+    git(&origin, &["rm", "--quiet", STAMP]);
+    git(&origin, &["commit", "--quiet", "--message", "deletes it"]);
+    git(&origin, &["checkout", "--quiet", "--detach", "main"]);
+    git(
+        &origin,
+        &[
+            "merge",
+            "--quiet",
+            "--no-ff",
+            "--message",
+            "deletes",
+            "deletes-the-stamp",
+        ],
+    );
+    git(&origin, &["branch", "merge-deleted", "HEAD"]);
+
+    let shallow = plan_only_checkout(&case.0, &origin, "merge-1", 1);
+    let plain = plan_only_checkout(&case.0, &origin, "case-1", 2);
+    let added = plan_only_checkout(&case.0, &origin, "merge-stampless", 2);
+    let deleted = plan_only_checkout(&case.0, &origin, "merge-deleted", 2);
+    let empty = case.0.join("no-repository");
+    fs::create_dir_all(&empty).unwrap();
+    for (name, checkout) in [
+        ("a checkout without the base", shallow),
+        ("a head that is no merge commit", plain),
+        ("a base without the stamp", added),
+        ("a head without the stamp", deleted),
+        ("no repository", empty),
+    ] {
+        let (decision, log) = run_plan_only_step(&case.0, &checkout, "synthesis");
+        if decision != "true" {
+            wrong.push(format!("{name}: {decision}, expected true\n{log}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the synthesis step decides wrongly:\n{}",
+        wrong.join("\n")
+    );
+}
+
 /// `Gate` passes a skipped `slow` job only when `diff` succeeded and said `false`, and says so.
 #[test]
 fn the_gate_passes_a_skipped_slow_job_only_when_the_diff_said_so() {
@@ -6890,22 +7196,37 @@ fn the_step_limit_kills_a_step_over_it_and_names_the_step_and_its_time() {
         "the failure does not name the step and its time: {stderr}"
     );
 
-    let (code, stdout, stderr, _) = run_test_step("5", &["sh", "-c", "exit 3"]);
+    let (code, stdout, stderr, elapsed) = run_test_step("5", &["sh", "-c", "exit 3"]);
     assert_eq!(
         code,
         Some(3),
         "a failing command's status is lost: {stderr}"
     );
-    assert!(
-        stdout.contains("test step demo ran 0 s of its 5 s"),
-        "{stdout}"
-    );
+    assert_reports_its_time(&stdout, elapsed);
 
-    let (code, stdout, _, _) = run_test_step("5", &["true"]);
+    let (code, stdout, _, elapsed) = run_test_step("5", &["true"]);
     assert_eq!(code, Some(0));
+    assert_reports_its_time(&stdout, elapsed);
+}
+
+/// The step prints `test step demo ran <n> s of its 5 s`, `<n>` the difference of two whole-second
+/// clock readings taken inside the measured run. A command of a few milliseconds that starts just
+/// before a second turns over reads 1 s, not 0 s (`ci_lanes`, 2026-11-29: 579 of 580 green on one
+/// run), so `<n>` is held to at most the whole seconds the run took, rounded up: never the limit,
+/// never a time the run did not take.
+fn assert_reports_its_time(stdout: &str, elapsed: f64) {
+    let took: u32 = stdout
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("test step demo ran ")?
+                .strip_suffix(" s of its 5 s")
+        })
+        .unwrap_or_else(|| panic!("the step does not name its time and limit: {stdout}"))
+        .parse()
+        .unwrap_or_else(|error| panic!("the step's time is not whole seconds ({error}): {stdout}"));
     assert!(
-        stdout.contains("test step demo ran 0 s of its 5 s"),
-        "{stdout}"
+        f64::from(took) <= elapsed.ceil(),
+        "the step reports {took} s for a run of {elapsed} s: {stdout}"
     );
 }
 
@@ -6991,125 +7312,12 @@ fn no_workflow_job_runs_tests_outside_a_task_unless_it_is_named_here() {
 /// 2026-11-27 (at most 72 s for the tests whose longest time was 50 to 60 s). A line may only
 /// be dropped or its seconds lowered.
 const CI_EXCEPTIONS: &str = "\
-ess-cli::coverage_producers actual_coverage_producers_refuse_noninvoked_negative_clock_and_report1_without_output 79
-ess-cli::coverage_producers actual_go_coverage_exports_match_the_independent_plan 188
-ess-cli::explore_concurrent a_call_whose_answer_was_lost_is_written_indeterminate_counted_and_passes 292
-ess-cli::explore_concurrent a_client_count_outside_two_to_four_is_refused_with_one_message_in_both_languages 380
-ess-cli::explore_concurrent a_client_retry_of_a_command_declaring_replays_is_written_equally_and_catches_an_unretained_target 195
-ess-cli::explore_concurrent adversary_every_call_records::every_command_call_of_every_lane_records_its_input_and_every_answered_one_its_events 329
-ess-cli::explore_concurrent a_go_history_and_a_typescript_history_from_one_seed_are_equal_bytes_reads_included 223
-ess-cli::explore_concurrent a_lost_creation_of_one_entity_never_withholds_a_row_of_another_entitys_view 243
-ess-cli::explore_concurrent a_negative_seed_count_seed_or_call_count_is_refused_with_one_message_in_both_languages 267
-ess-cli::explore_concurrent an_unsupported_command_is_left_out_and_fails_the_check_unless_accepted 195
-ess-cli::explore_concurrent both_languages_write_the_same_explore_histories_and_verdicts 223
-ess-cli::explore_concurrent check_history_holds_each_answer_to_its_recorded_input_and_events_on_a_model_without_entities 69
-ess-cli::explore_concurrent concurrent_exploration_arranges_external_branches_and_catches_a_backend_dependent_defect 63
-ess-cli::explore_concurrent double_apply_on_redelivery_is_caught_through_a_view_read_with_injection_and_missed_without 235
-ess-cli::explore_concurrent every_written_history_is_admitted_and_is_the_readers_own_spelling 288
-ess-cli::explore_concurrent go_and_typescript_write_equal_bytes_from_the_same_seed_over_examples_billing 264
-ess-cli::explore_concurrent injection_over_examples_billing_writes_equal_bytes_in_go_and_typescript_and_stays_linearizable 253
-ess-cli::explore_concurrent seed_one_schedules_with_the_same_splitmix64_outputs_in_rust_typescript_and_go 293
-ess-cli::explore_concurrent the_correct_explore_target_gives_no_violation_and_no_unknown_over_200_seeds 379
-ess-cli::explore_concurrent the_explorers_read_every_view_and_write_rows_only_on_an_answered_read 243
-ess-cli::explore_concurrent the_lost_update_mutant_gives_a_violation_under_at_least_one_of_200_seeds 267
-ess-cli::explore_concurrent the_lost_update_violations_are_checked_again_by_ess_and_are_violations 234
-ess-cli::explore_concurrent the_same_seed_writes_the_same_history_bytes_on_two_runs_in_each_language 282
-ess-cli::explore_concurrent the_stale_read_mutant_gives_a_read_violation_under_at_least_one_of_200_seeds 264
-ess-cli::explore_concurrent without_ess_on_path_the_concurrent_mode_fails_naming_ess 253
-ess-cli::explore_concurrent_adversary a_target_that_does_not_support_close_ticket_does_not_pass_concurrent_exploration 70
-ess-cli::explore_concurrent_adversary_pass2 an_exclusion_found_at_seed_five_leaves_go_and_typescript_histories_equal 61
-ess-cli::explore_concurrent_adversary_pass2 replaying_a_seed_with_seed_writes_the_history_the_batch_wrote_for_it 63
-ess-cli::explore_concurrent_reads_adversary a_lost_answer_of_a_rejected_creation_does_not_hide_a_stale_read 189
-ess-cli::explore_concurrent_reads_adversary a_read_that_timed_out_is_written_indeterminate_without_rows_and_equally 193
-ess-cli::explore_concurrent_reads_adversary a_target_lagging_until_a_token_is_demanded_is_clean_and_a_deaf_one_is_caught 218
-ess-cli::explore_concurrent_reads_adversary a_view_the_target_does_not_expose_is_excluded_and_never_written 196
-ess-cli::explore_concurrent_reads_adversary correct_targets_over_200_seeds_wider_and_injected_give_no_violation 233
-ess-cli::explore_concurrent_reads_adversary_2 a_stale_read_beside_the_row_of_a_lost_creation_is_not_hidden 167
-ess-cli::explore_concurrent_reads_adversary_2 more_phantoms_than_lost_creations_are_still_a_violation 148
-ess-cli::explore_concurrent_reads_adversary_2 the_rule_writes_equal_bytes_in_go_and_typescript_and_again 190
-ess-cli::explore_optional_unknown_concurrent actual_concurrent_ports_record_optional_upserts_and_call_the_native_checker 73
-ess-cli::generate_ui_tui the_built_crate_reads_a_view_from_a_synthesized_gatepass_server 71
-ess-cli::generate_ui_tui the_generated_crate_builds_and_its_help_names_base_url 94
-ess-cli::known_failures_cli mutation_audit_of_a_generated_go_runner_under_a_bound_declaration 72
-ess-conformance::adversary_287_pass1 caller_upsert_go_and_typescript_match_actual_native_outcomes 101
-ess-conformance::adversary_287_pass1 wasm_executes_the_same_shared_row_and_isolation_fixtures 300
-ess-conformance::adversary_e1_reachability go_gives_the_native_verdict_at_every_position 129
-ess-conformance::adversary_e1_reachability typescript_gives_the_native_verdict_at_every_position 155
-ess-conformance::adversary_ess_issues_2_u9 accepting_pairs_over_the_enum_stand_in_decide_soundly 63
-ess-conformance::adversary_ess_issues_2_u9 guards_differing_only_by_the_answer_stay_scored 63
-ess-conformance::adversary_ess_issues_2_u9 not_and_defined_decide_soundly 66
-ess-conformance::adversary_map_witness_pass1 adv196_go_runtime_agrees_and_catches_every_dropped_map 151
-ess-conformance::adversary_mutate_pass2 a_mutant_whose_only_excluded_scenario_is_unchanged_from_the_baseline_survives 79
-ess-conformance::adversary_u22_pass2 every_reachable_branch_of_seeded_chains_over_optional_integer_and_compared_enums_has_its_scenario 268
-ess-conformance::adversary_u22_pass3 every_reachable_branch_of_seeded_chains_over_wide_shared_inputs_has_its_scenario 440
-ess-conformance::adversary_u22_pass3 guards_sharing_an_enum_have_their_scenarios_at_sixteen_variants_and_name_the_bound_at_seventeen 176
-ess-conformance::adversary_w3_389_s2_pass1 adversary_player_and_rust_agree_a_1025_source_manifest_is_a_resource_limit 90
-ess-conformance::aggregate_delta_go go_gives_the_reference_verdict_for_every_change_mutant_on_both_seeds 97
-ess-conformance::aggregate_group_selection the_generated_go_runtime_agrees_with_the_native_runner 116
-ess-conformance::aggregate_group_selection the_generated_typescript_runtime_agrees_with_the_native_runner 97
-ess-conformance::aggregate_group_selection the_wasm_runner_agrees_with_the_native_runner 268
-ess-conformance::binding_arrangement_go go_fails_every_drop_control 66
-ess-conformance::binding_arrangement_typescript typescript_fails_every_drop_control 63
-ess-conformance::direct_response_constraints the_go_runner_gives_the_native_verdicts_on_the_same_vectors 77
-ess-conformance::direct_response_constraints the_typescript_runner_gives_the_native_verdicts_on_the_same_vectors 101
-ess-conformance::mixed_guard_overlap no_condition_contradicts_itself 75
-ess-conformance::nested_response_observations actual_foreign_readers_refuse_malformed_authority_before_any_target_callback 236
-ess-conformance::one_time_compact_suite a_malformed_absent_run_or_unpublished_list_is_refused_by_every_reader 81
-ess-conformance::refusal_policy go_gives_the_native_verdicts_for_every_sender 66
-ess-conformance::row_sets_runtimes row_sets_typescript_gives_the_reference_verdicts_for_the_healthy_and_each_faulty_target 90
-ess-conformance::runtime_parity_go_28_35 direct_profile_preserves_presence_and_payload_local_bounds 72
-ess-conformance::set_effects_go go_gives_the_reference_verdict_for_every_set_effect_mode 67
-ess-conformance::undeclared_fields the_typescript_runner_gives_the_native_verdicts_on_the_same_vectors 78
-ess-synth::actor_grants the_go_server_refuses_a_caller_no_grant_admits_before_the_port_runs 62
-ess-synth::adversary_go_behaviour_pass2 adversary_a_domain_named_like_a_standard_library_import_still_builds 73
-ess-synth::adversary_related_guard_behaviour_pass1 adv319_a_missing_row_answered_before_existing_instance_is_caught_go 83
-ess-synth::adversary_related_guard_behaviour_pass1 adv319_a_related_row_of_another_domain_go 65
-ess-synth::adversary_related_guard_behaviour_pass1 adv319_concurrent_requests_against_the_go_entry_point_race_free 100
-ess-synth::adversary_related_guard_behaviour_pass1 adv319_existing_instance_answers_before_a_missing_related_row_go 67
-ess-synth::adversary_related_guard_behaviour_pass1 adv319_generated_go_answers_every_sequence_as_the_interpreter 114
-ess-synth::adversary_related_guard_behaviour_pass1 adv319_generated_rust_answers_every_sequence_as_the_interpreter 73
-ess-synth::declared_behaviour an_absent_optional_reference_reads_no_row_go 76
-ess-synth::declared_behaviour a_related_guard_command_is_generated_and_passes_its_suite_go 64
-ess-synth::emit_swap_served a_typescript_runner_that_discards_event_expectations_fails_the_audit 84
-ess-synth::emit_swap_served the_generated_runners_kill_every_swap_against_each_generated_service_as_the_native_one_does 217
-ess-synth::external_request_binding go_matching_and_missing_proof_controls_compile_and_execute 141
-ess-synth::external_request_binding go_substituted_request_is_refused_by_direct_and_http 129
-ess-synth::external_request_binding no_use_and_owed_only_models_compile_without_an_external_port 278
-ess-synth::external_request_binding served_code_alias_preserves_direct_and_http_request_binding 352
-ess-synth::json_go issue_224_json_round_trips_through_the_go_server_package 66
-ess-synth::nested_response_wasm actual_wasm_observes_independent_response_event_and_generated_sibling 345
-ess-synth::one_time_wasm shared_disclosure_controls_execute_inside_wasm_through_browser_bridge 340
-ess-synth::optional_recursive_codecs adv_g_dotted_and_coded_labels_reach_every_rust_and_go_site 83
-ess-synth::optional_recursive_codecs a_variant_code_names_its_identifier_on_every_target 88
-ess-synth::optional_recursive_codecs dotted_labels_synthesize_as_derived_identifiers_on_every_code_target 81
-ess-synth::optional_recursive_codecs go_server_codecs_carry_labels_and_recursive_values 73
-ess-synth::served_entry generated_names_do_not_hide_ports_or_runtime_imports 64
-ess-synth::served_unfinished_committed the_go_server_answers_a_failed_delivery_as_committed 76
-ess-synth::typed_text_operands t200_the_generated_rust_system_applies_every_operand_and_each_fault_fails 63
-ess-synth::union_unit_variants go_server_codecs_round_trip_both_variants_and_refuse_the_malformed_shapes 93
-ess-synth::union_unit_variants_adversary the_go_target_vets_an_optional_union_with_a_unit_variant 67
-ess-synth::view_params_served a_param_bound_by_the_ui_binding_reaches_the_port_through_both_servers 87
-ess-synth::view_params_served a_request_head_past_the_shared_bound_is_a_431_from_both_servers 71
-ess-ui-test::adversary_pass2 a_move_of_exactly_the_limit_is_played 63
 ";
 
 /// The tests the nextest profile `slow` gives more than 60 s, in the form of [`CI_EXCEPTIONS`].
 const SLOW_EXCEPTIONS: &str = "\
-ess-conformance::adversary_244b_window_free_bytes adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a 216
-ess-conformance::adversary_287_pass1 caller_set_wasm_matches_actual_native_outcomes 102
-ess-conformance::adversary_287_pass1 caller_upsert_wasm_matches_actual_native_outcomes 107
+ess-conformance::adversary_244b_window_free_bytes adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a 115
 ess-conformance::adversary_u22_pass1 a_refusal_the_step_bound_cut_short_names_the_bound 99
-ess-conformance::adversary_u22_pass1 every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario 375
-ess-conformance::adversary_u22_pass1 every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario 227
-ess-conformance::adversary_w3_266_267_dump adv_every_model_synthesizes_one_document_and_dumps_for_base_comparison 341
-ess-conformance::enum_presence_guard no_corpus_suite_requires_a_branch_the_precedence_takes_elsewhere 192
-ess-conformance::synthesis_suite_bytes_table every_repository_model_and_component_writes_its_bytes_at_one_two_and_seven_jobs 192
-ess-conformance::synthesis_suite_bytes_table every_repository_model_keeps_its_synthesized_bytes 67
-ess-synth::adversary_e_u2_bytes adv_e_u2_byte_identity_probe 267
-ess-synth::adversary_e_u6_bytes adv_e_u6_byte_identity_probe 405
-ess-synth::generated_view_queries conditional_measure_all_six_functions_execute_in_the_generated_go_queries 144
-ess-synth::generated_view_queries conditional_measure_all_six_functions_execute_in_the_generated_rust_queries 159
-ess-synth::generated_view_queries the_rust_servers_of_the_workbench_views_answer_their_parameters_and_orders 69
 ";
 
 /// The pinned exceptions of `list`: `(binary id, test name, seconds)`.
@@ -7322,7 +7530,8 @@ fn the_ci_and_slow_profiles_kill_a_test_at_sixty_seconds_and_their_exceptions_on
         "a `default` override sets slow-timeout, which every profile inherits"
     );
 
-    let (binary, test, ceiling) = pinned_exceptions(CI_EXCEPTIONS).remove(0);
+    // The ci profile has no exception left; the slow profile's first one stands for both.
+    let (binary, test, ceiling) = pinned_exceptions(SLOW_EXCEPTIONS).remove(0);
     let raised = config.replace(
         &format!(
             "filter = \"binary_id({binary}) & test(={test})\"\nslow-timeout = {{ period = \"{ceiling}s\""
@@ -7334,13 +7543,13 @@ fn the_ci_and_slow_profiles_kill_a_test_at_sixty_seconds_and_their_exceptions_on
     );
     assert_ne!(
         raised, config,
-        "the first ci exception is not where the case expects it"
+        "the first slow exception is not where the case expects it"
     );
     assert!(
         std::panic::catch_unwind(|| assert_profile_kills_at_sixty_seconds(
             &raised,
-            "ci",
-            CI_EXCEPTIONS
+            "slow",
+            SLOW_EXCEPTIONS
         ))
         .is_err(),
         "a raised exception went unnoticed"
@@ -7527,24 +7736,15 @@ fn adversary_budget_a_feature_off_step_that_wrote_no_report_prints_no_earlier_on
 // Adversary pass 2 on the test budget.
 
 /// The slow lane's tests whose longest time in the CI runs of 2026-11-26 and 2026-11-27 was 50 to
-/// 60 s, each with that time in milliseconds (both in run 45901071526, Slow lane job). AGENTS.md
-/// § Gate: "and so has each
-/// test whose longest time there was 50 to 60 s (1.2 times it, at most 72 s), since tests that
-/// close cross 60 s on some runs". The `slow` profile kills at 60 s and gates the merge (`Gate`
-/// needs `slow`); in run 45901071526 every pinned slow-lane test ran 20 % to 57 % over its longest
-/// time in the four runs before.
-const ADVERSARY_SLOW_NEAR_SIXTY: [(&str, &str, u32); 2] = [
-    (
-        "ess-synth::generated_view_queries",
-        "the_rust_servers_of_the_workbench_views_answer_their_parameters_and_orders",
-        57_113,
-    ),
-    (
-        "ess-conformance::synthesis_suite_bytes_table",
-        "every_repository_model_keeps_its_synthesized_bytes",
-        55_390,
-    ),
-];
+/// 60 s, each with that time in milliseconds (run 45901071526, Slow lane job). AGENTS.md § Gate:
+/// "and so has each test whose longest time there was 50 to 60 s (1.2 times it, at most 72 s),
+/// since tests that close cross 60 s on some runs". The `slow` profile kills at 60 s and gates the
+/// merge (`Gate` needs `slow`); in run 45901071526 every pinned slow-lane test ran 20 % to 57 %
+/// over its longest time in the four runs before. The list is empty since 2026-11-29: the
+/// workbench Rust servers (57,113 ms) left it when their four examples came to share one target,
+/// and `synthesis_suite_bytes_table`'s `every_repository_model_keeps_its_synthesized_bytes`
+/// (55,390 ms) when it came to read the synthesized corpus instead of synthesizing every model.
+const ADVERSARY_SLOW_NEAR_SIXTY: [(&str, &str, u32); 0] = [];
 
 #[test]
 fn adversary_budget_a_slow_lane_test_of_fifty_to_sixty_seconds_has_its_exception() {
@@ -7634,6 +7834,192 @@ fn adversary_budget_the_feature_off_ceiling_is_one_point_two_times_its_longest_s
             limit >= wanted,
             "test-feature-off's ceiling is {limit} s, under 1.2 times its longest step on CI \
              ({longest_ms} ms, so {wanted} s)"
+        );
+    }
+}
+
+/// The concurrent-explorer packages ess-cli's tests run are compiled by `task explore-lanes` before
+/// the tests, never by the first test that needs one: on a cold CI shard that test paid up to eight
+/// Go and TypeScript package builds inside its 60 s, and one was killed beside two others doing
+/// the same (run 46309980721, 2026-11-29). Both archive jobs build them beside the archives they
+/// upload, with the compilers the shards use; every task that runs the tests builds them first and
+/// names their directory; and every test file that reads one has the generator the task runs.
+#[test]
+fn the_explorer_packages_are_compiled_before_the_tests_and_reach_every_shard() {
+    let ci = yaml(".github/workflows/ci.yml");
+    let taskfile = yaml("Taskfile.yml");
+
+    let lanes = text(&taskfile["vars"]["EXPLORE_LANES"]);
+    assert!(
+        lanes.starts_with("{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/"),
+        "EXPLORE_LANES is `{lanes}`, outside the directory the archive jobs upload"
+    );
+    for task in ["test", "test-packages", "test-shard", "test-feature-off"] {
+        assert_eq!(
+            text(&taskfile["tasks"][task]["env"]["ESS_EXPLORE_LANES"]),
+            "{{.EXPLORE_LANES}}",
+            "`{task}` runs the explorer tests without naming the packages' directory"
+        );
+    }
+
+    // The workspace archive job builds them right after its archives; the feature-off one does
+    // whenever its archive holds the explorer tests.
+    assert!(
+        direct_subtasks(&taskfile, "test-archive-workspace").contains(&"explore-lanes".to_owned()),
+        "`test-archive-workspace` does not run `explore-lanes`"
+    );
+    let feature_off = shell_commands(&taskfile, "test-archive-feature-off");
+    assert!(
+        feature_off.iter().any(|command| command
+            == r#"[ "{{.FEATURE_OFF}}" = number-semantics ] || task explore-lanes BUILD=feature-off"#),
+        "`test-archive-feature-off` does not run `explore-lanes BUILD=feature-off` when its \
+         archive holds the explorer tests: {feature_off:?}"
+    );
+    let mut reach = BTreeSet::new();
+    reached(&taskfile, "test-packages", &mut reach);
+    assert!(
+        reach.contains("explore-lanes"),
+        "`test-packages` does not run `explore-lanes`"
+    );
+
+    assert_task_test_builds_the_explorer_packages_first(&taskfile);
+    assert_every_explorer_reader_has_the_generator_the_task_runs(&taskfile);
+    assert_the_archive_jobs_have_the_shards_compilers(&ci);
+}
+
+/// `task test` builds the explorer packages for each build before the `cargo test` that runs it.
+fn assert_task_test_builds_the_explorer_packages_first(taskfile: &Value) {
+    let commands: Vec<&Value> = taskfile["tasks"]["test"]["cmds"]
+        .as_sequence()
+        .into_iter()
+        .flatten()
+        .collect();
+    let position = |found: &dyn Fn(&Value) -> bool, what: &str| {
+        commands
+            .iter()
+            .position(|command| found(command))
+            .unwrap_or_else(|| panic!("`test` has no {what}"))
+    };
+    let workspace_lanes = position(
+        &|command| text(&command["task"]) == "explore-lanes" && command["vars"].is_null(),
+        "`explore-lanes`",
+    );
+    let feature_off_lanes = position(
+        &|command| {
+            text(&command["task"]) == "explore-lanes"
+                && text(&command["vars"]["BUILD"]) == "feature-off"
+        },
+        "`explore-lanes` with BUILD=feature-off",
+    );
+    let workspace_tests = position(
+        &|command| text(command).starts_with("cargo test --workspace"),
+        "workspace `cargo test`",
+    );
+    let feature_off_tests = position(
+        &|command| text(command).starts_with("cargo test --locked {{.FEATURE_OFF_PACKAGES}}"),
+        "feature-off `cargo test`",
+    );
+    assert!(
+        workspace_lanes < workspace_tests && workspace_tests < feature_off_lanes,
+        "`test` does not build the workspace build's explorer packages before its tests"
+    );
+    assert!(
+        feature_off_lanes < feature_off_tests,
+        "`test` does not build the feature-off build's explorer packages before its tests"
+    );
+}
+
+/// Every ess-cli test file that reads an explorer package has the generator, and the task runs it.
+fn assert_every_explorer_reader_has_the_generator_the_task_runs(taskfile: &Value) {
+    let task_tests = text(&taskfile["tasks"]["explore-lanes"]["vars"]["TESTS"]);
+    let named: BTreeSet<&str> = task_tests
+        .split_whitespace()
+        .filter(|word| *word != "--test")
+        .collect();
+    let tests = workspace_root().join("crates/edge/ess-cli/tests");
+    let mut readers = BTreeSet::new();
+    for entry in fs::read_dir(&tests).expect("ess-cli's tests directory") {
+        let path = entry.expect("an entry").path();
+        if path.extension().is_none_or(|extension| extension != "rs") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("a test file reads");
+        if !source.contains("explore_lanes::") {
+            continue;
+        }
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        assert!(
+            source.contains("fn write_the_explore_lanes()"),
+            "{stem}.rs reads explorer packages and has no `write_the_explore_lanes`"
+        );
+        readers.insert(stem);
+    }
+    assert!(
+        !readers.is_empty(),
+        "no ess-cli test reads an explorer package"
+    );
+    assert_eq!(
+        readers.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+        named,
+        "`explore-lanes` runs the generators of other test files than those reading its packages"
+    );
+    assert!(
+        shell_commands(taskfile, "explore-lanes")
+            .iter()
+            .any(|command| command
+                .contains("--run-ignored only -E 'test(=write_the_explore_lanes)'")),
+        "`explore-lanes` does not run the generators"
+    );
+}
+
+/// Both archive jobs have the Go and the TypeScript compiler the shards use before the step that
+/// builds the explorer packages.
+fn assert_the_archive_jobs_have_the_shards_compilers(ci: &Value) {
+    let typescript_of = |job: &Value| -> Option<String> {
+        job["steps"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .filter_map(|step| step["run"].as_str())
+            .flat_map(str::split_whitespace)
+            .find(|word| word.starts_with("typescript@"))
+            .map(str::to_owned)
+    };
+    let shards = &ci["jobs"]["test"];
+    let shard_typescript = typescript_of(shards).expect("the test shards install TypeScript");
+    let shard_go = text(
+        &step_using(shards, "actions/setup-go")
+            .expect("the shards install Go")
+            .1["with"]["go-version"],
+    )
+    .to_owned();
+    for (job, task) in [
+        ("build-tests", "test-archive-workspace"),
+        ("build-feature-off", "test-archive-feature-off"),
+    ] {
+        let job = &ci["jobs"][job];
+        let builds = job["steps"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .position(|step| text(&step["run"]) == format!("task {task}"))
+            .unwrap_or_else(|| panic!("no step of the job runs `task {task}`"));
+        let (go, setup) = step_using(job, "actions/setup-go")
+            .unwrap_or_else(|| panic!("the job of `{task}` installs no Go"));
+        assert!(go < builds, "the job of `{task}` installs Go after it");
+        assert_eq!(
+            text(&setup["with"]["go-version"]),
+            shard_go,
+            "the job of `{task}` compiles the Go packages with another Go than the shards"
+        );
+        let (node, _) = step_using(job, "actions/setup-node")
+            .unwrap_or_else(|| panic!("the job of `{task}` installs no Node"));
+        assert!(node < builds, "the job of `{task}` installs Node after it");
+        assert_eq!(
+            typescript_of(job).as_deref(),
+            Some(shard_typescript.as_str()),
+            "the job of `{task}` compiles the TypeScript packages with another compiler than the \
+             shards install"
         );
     }
 }

@@ -1,6 +1,6 @@
 //! The real native observer and shared target execute inside WebAssembly, through browser glue.
 //! This deliberately does not claim the fixed billing lab accepts arbitrary conformance suites.
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use ess_compiler::{resolve::compile, source::SourceMap};
@@ -144,70 +144,68 @@ fn run(command: &mut Command, label: &str) -> std::process::Output {
     output
 }
 
-fn build_host(root: &Path, conformance: &Path) -> PathBuf {
-    std::fs::create_dir_all(root.join("src")).unwrap();
-    let primitives = conformance
-        .join("../../specify/ess-primitives")
-        .canonicalize()
-        .unwrap();
-    let conformance_path = serde_json::to_string(conformance.to_str().unwrap()).unwrap();
-    let primitives_path = serde_json::to_string(primitives.to_str().unwrap()).unwrap();
-    let manifest = format!(
-        "[package]\nname = \"one-time-wasm-host\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
-         [workspace]\n[lib]\ncrate-type = [\"cdylib\"]\n[dependencies]\n\
-         ess-conformance = {{path = {conformance_path}}}\n\
-         ess-primitives = {{path = {primitives_path}}}\n\
-         serde = {{version = \"1\", features = [\"derive\"]}}\n\
-         serde_json = {{version = \"1\", features = [\"arbitrary_precision\"]}}\n"
+#[path = "../../../verify/ess-conformance/tests/support_initial_state/wasm_host.rs"]
+mod wasm_host;
+
+/// The host crate: `ess-conformance`'s one-time disclosure targets (`support_one_time`, its
+/// resources and fields) as modules of their own, and the exports of [`HOST`]. `task
+/// conformance-wasm-hosts` builds it once before the tests; no test builds it (`no_test_builds.rs`).
+fn host() -> wasm_host::WasmHost {
+    let mut support =
+        include_str!("../../../verify/ess-conformance/tests/support_one_time/mod.rs").to_owned();
+    // The host crate is built away from `ess-conformance`'s `tests/`, so the fixtures its target
+    // reads go in as literals, and the module's digest covers them.
+    for (name, contents) in [
+        (
+            "valid-constrained-string.json",
+            include_str!("../../../verify/ess-conformance/tests/fixtures/one-time-response/valid-constrained-string.json"),
+        ),
+        (
+            "valid-event-window.json",
+            include_str!("../../../verify/ess-conformance/tests/fixtures/one-time-response/valid-event-window.json"),
+        ),
+        (
+            "valid-string.json",
+            include_str!("../../../verify/ess-conformance/tests/fixtures/one-time-response/valid-string.json"),
+        ),
+    ] {
+        let site = format!("include_str!(\"../fixtures/one-time-response/{name}\")");
+        assert!(support.contains(&site), "support_one_time reads {name}");
+        support = support.replace(&site, &format!("{contents:?}"));
+    }
+    assert!(
+        !support.contains("include_str!("),
+        "support_one_time reads a file this host does not inline"
     );
-    std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
-    let support = conformance.join("tests/support_one_time/mod.rs");
-    let support_path = serde_json::to_string(support.to_str().unwrap()).unwrap();
-    let resources = conformance.join("tests/support_one_time/resources.rs");
-    let resources_path = serde_json::to_string(resources.to_str().unwrap()).unwrap();
-    let fields = conformance.join("tests/support_one_time/fields.rs");
-    let fields_path = serde_json::to_string(fields.to_str().unwrap()).unwrap();
-    std::fs::write(
-        root.join("src/lib.rs"),
-        format!("#[allow(dead_code)]\n#[path = {support_path}]\nmod support;\n#[allow(dead_code)]\n#[path = {resources_path}]\nmod resources;\n#[allow(dead_code)]\n#[path = {fields_path}]\nmod fields;\n{HOST}"),
+    let resources =
+        include_str!("../../../verify/ess-conformance/tests/support_one_time/resources.rs");
+    let fields = include_str!("../../../verify/ess-conformance/tests/support_one_time/fields.rs");
+    wasm_host::WasmHost::new(
+        "one-time-wasm-host",
+        &format!(
+            "mod support {{\n{support}\n}}\nmod resources {{\n{resources}\n}}\nmod fields {{\n{fields}\n}}\n{HOST}"
+        ),
     )
-    .unwrap();
-    let target = root.join("target");
-    let cargo = std::env::var_os("CARGO").unwrap();
-    run(
-        Command::new(&cargo)
-            .args(["generate-lockfile", "--offline"])
-            .current_dir(root),
-        "host lock",
-    );
-    run(
-        Command::new(cargo)
-            .args([
-                "build",
-                "--locked",
-                "--offline",
-                "--target",
-                "wasm32-unknown-unknown",
-            ])
-            .arg("--target-dir")
-            .arg(&target)
-            .current_dir(root)
-            .env_remove("CARGO_TARGET_DIR")
-            .env_remove("CARGO_ENCODED_RUSTFLAGS")
-            .env("RUSTFLAGS", "-D warnings"),
-        "actual WASM observer build",
-    );
-    target.join("wasm32-unknown-unknown/debug/one_time_wasm_host.wasm")
+    .with_dependency("serde = {version = \"1\", features = [\"derive\"]}")
+}
+
+/// Writes the WebAssembly host the test below drives, for `task conformance-wasm-hosts` to build.
+/// A step of that task, never a test of the suite.
+#[test]
+#[ignore = "generator: `task conformance-wasm-hosts` runs it before the tests"]
+fn write_the_wasm_host_source() {
+    host().write_source();
 }
 
 #[test]
 fn shared_disclosure_controls_execute_inside_wasm_through_browser_bridge() {
+    let wasm = host().built();
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("one-time-wasm");
+    std::fs::create_dir_all(&root).unwrap();
     let conformance = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../verify/ess-conformance")
         .canonicalize()
         .unwrap();
-    let wasm = build_host(&root, &conformance);
     // Use the actual emitted browser transport. This unmarked model only supplies transport;
     // the execution request carries the frozen marked suite, unchanged, into the WASM runner.
     let source = "format: ess/20\nsystem: credentials\nversion: v1\ndomain: credentials.api\ncommands:\n  - name: credentials.api.Issue\n    response: [{name: secret, type: String}]\n    outcomes: [{name: issued, returns: true}]\n";

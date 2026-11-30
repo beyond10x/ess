@@ -28,7 +28,7 @@ use ess_conformance::target::{
     SemanticCommandRequest, SemanticCommandResult, SemanticViewRequest, SemanticViewResult,
     TargetError, ViewRow,
 };
-use ess_conformance::{AdmittedSuite, Runner};
+use ess_conformance::{AdmittedSuite, ConformanceSuite, Runner};
 use ess_domain::spec::{RawSpecFile, Specification};
 use ess_domain::system::Source;
 use ess_primitives::consistency::ConsistencyToken;
@@ -343,6 +343,7 @@ fn the_generated_queries_build_with_warnings_denied_and_pass_their_own_suite() {
         &harness_source(),
         &["check", "--workspace", "--all-targets"],
         &VIEWS,
+        &ess_conformance::synthesize(&ir).suite,
     );
 }
 
@@ -364,11 +365,13 @@ fn the_single_crate_layout_passes_the_same_suite_with_its_server_feature() {
         &harness,
         &["check", "--all-targets", "--features", "server"],
         &VIEWS,
+        &ess_conformance::synthesize(&ir).suite,
     );
 }
 
-/// Writes the synthesis and the harness beside it, builds both with warnings denied, and runs the
-/// suite the specification synthesizes against the harness.
+/// Writes the synthesis and the harness beside it, builds both with warnings denied, and runs
+/// `suite`, which the specification synthesizes, against the harness.
+#[allow(clippy::too_many_arguments)]
 fn run_suite(
     ir: &EssIr,
     synthesis: &ess_synth::Synthesis,
@@ -377,6 +380,7 @@ fn run_suite(
     harness_source: &str,
     check: &[&str],
     views: &[&str],
+    suite: &ConformanceSuite,
 ) {
     let scratch = Scratch(
         Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -406,18 +410,22 @@ fn run_suite(
         "the harness builds against the generated ports:\n{log}"
     );
 
-    assert_suite_passes(ir, &target.join("debug/harness"), &[], views);
+    assert_suite_passes(suite, ir, &target.join("debug/harness"), &[], views);
     drop(scratch);
 }
 
-/// Runs the suite the specification synthesizes against one harness process, which every scenario
-/// must pass, and which must read every view.
-fn assert_suite_passes(ir: &EssIr, binary: &Path, arguments: &[String], views: &[&str]) {
-    let synthesized = ess_conformance::synthesize(ir);
-    let suite = synthesized.suite;
-    let admitted = AdmittedSuite::from_suite(&suite).unwrap_or_else(|error| panic!("{error}"));
+/// Runs `suite`, which the specification synthesizes, against one harness process, which every
+/// scenario must pass, and which must read every view.
+fn assert_suite_passes(
+    suite: &ConformanceSuite,
+    ir: &EssIr,
+    binary: &Path,
+    arguments: &[String],
+    views: &[&str],
+) {
+    let admitted = AdmittedSuite::from_suite(suite).unwrap_or_else(|error| panic!("{error}"));
     let target = Harnessed::start(binary, arguments, ir);
-    let report = Runner::for_suite(&suite)
+    let report = Runner::for_suite(suite)
         .run_admitted(&admitted, &target)
         .into_report();
     let failed: Vec<String> = report
@@ -437,7 +445,7 @@ fn assert_suite_passes(ir: &EssIr, binary: &Path, arguments: &[String], views: &
     // its generated query.
     let mut read = std::collections::BTreeSet::new();
     views_read(
-        &serde_json::to_value(&suite).expect("a suite serializes"),
+        &serde_json::to_value(suite).expect("a suite serializes"),
         &mut read,
     );
     for view in views {
@@ -504,12 +512,12 @@ fn the_go_queries_build_and_pass_their_own_suite() {
         eprintln!("no Go toolchain on this machine; the generated Go queries are unchecked here");
         return;
     };
-    go_suite(&go, &fixture(), "generated-views", &VIEWS);
+    go_suite(&go, &fixture(), "generated-views", &VIEWS, None);
 }
 
 /// Synthesizes `text` to Go, checks every view in `views` is generated, and builds and runs the
 /// generated surface against its own suite through the Go harness.
-fn go_suite(go: &str, text: &str, label: &str, views: &[&str]) {
+fn go_suite(go: &str, text: &str, label: &str, views: &[&str], suite: Option<&ConformanceSuite>) {
     let ir = compile_text(text);
     let synthesis = synthesize_for(&ir, Target::Go).expect("the fixture synthesizes to Go");
     for view in views {
@@ -581,7 +589,14 @@ fn go_suite(go: &str, text: &str, label: &str, views: &[&str]) {
             routes.extend([name, route.method.as_str().to_owned(), route.path]);
         }
     }
-    assert_suite_passes(&ir, &binary, &routes, views);
+    let synthesized;
+    let suite = if let Some(suite) = suite {
+        suite
+    } else {
+        synthesized = ess_conformance::synthesize(&ir).suite;
+        &synthesized
+    };
+    assert_suite_passes(suite, &ir, &binary, &routes, views);
     drop(scratch);
 }
 
@@ -629,6 +644,7 @@ fn conditional_measure_all_six_functions_execute_in_the_generated_rust_queries()
         &conditional_harness_source(),
         &["check", "--workspace", "--all-targets"],
         &CONDITIONAL_VIEWS,
+        &conditional_suite(),
     );
 }
 
@@ -644,6 +660,88 @@ fn conditional_measure_all_six_functions_execute_in_the_generated_go_queries() {
         &conditional_fixture(),
         "conditional",
         &CONDITIONAL_VIEWS,
+        Some(&conditional_suite()),
+    );
+}
+
+/// The suite synthesis writes for the conditioned fixture, as committed: synthesizing it took 65 s
+/// of a debug build (2026-11-29), so the two tests above read it, and
+/// [`the_committed_conditional_suite_is_the_one_synthesis_pins`] holds it to synthesis.
+const CONDITIONAL_SUITE: &str = "tests/fixtures/conditional-measures-generated.suite.json";
+
+/// [`CONDITIONAL_SUITE`], read.
+fn conditional_suite() -> ConformanceSuite {
+    let text =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(CONDITIONAL_SUITE))
+            .expect("the committed suite is readable");
+    ConformanceSuite::from_json(&text).expect("the committed suite reads")
+}
+
+/// The digest `adversary_244b_window_free_bytes` pins for the conditioned fixture's suite: its
+/// intended move where it names one, else its base table's line. That probe (ess-conformance, slow
+/// lane) synthesizes the fixture again and compares the digest with the suite it gets.
+fn pinned_conditional_suite_digest() -> String {
+    const PROBE: &str =
+        include_str!("../../../verify/ess-conformance/tests/adversary_244b_window_free_bytes.rs");
+    const BASE: &str = include_str!(
+        "../../../verify/ess-conformance/tests/fixtures/adversary-244b-base-digests.tsv"
+    );
+    const LABEL: &str =
+        "crates/generate/ess-synth/tests/fixtures/conditional-measures-generated.yaml";
+    let intended = PROBE
+        .split_once(&format!("\"{LABEL}\",\n"))
+        .and_then(|(_, after)| after.split_once('"'))
+        .and_then(|(_, value)| value.split_once('"'))
+        .map(|(value, _)| value);
+    let base = BASE
+        .lines()
+        .find_map(|line| line.strip_prefix(&format!("{LABEL}\t")));
+    let digests = intended
+        .or(base)
+        .expect("adversary_244b_window_free_bytes pins the conditioned fixture");
+    digests
+        .split(' ')
+        .find_map(|column| column.strip_prefix("suite="))
+        .expect("a suite column")
+        .to_owned()
+}
+
+/// The committed suite of the conditioned fixture is the one synthesis writes: its digest, in the
+/// form `adversary_244b_window_free_bytes` writes (the first ten bytes of the SHA-256 in hex, and
+/// the length), is the one that probe pins and compares with a fresh synthesis. With
+/// `CONDITIONAL_SUITE_WRITE=<path>` it synthesizes the suite and writes it to `<path>` instead, a
+/// relative path read from this crate's directory, where Cargo runs the test:
+/// `CONDITIONAL_SUITE_WRITE=tests/fixtures/conditional-measures-generated.suite.json cargo test -p
+/// ess-synth --locked --test generated_view_queries
+/// the_committed_conditional_suite_is_the_one_synthesis_pins`.
+#[test]
+fn the_committed_conditional_suite_is_the_one_synthesis_pins() {
+    if let Some(path) = std::env::var_os("CONDITIONAL_SUITE_WRITE") {
+        let suite = ess_conformance::synthesize(&compile_text(&conditional_fixture())).suite;
+        std::fs::write(
+            path,
+            suite.to_canonical_json().expect("the suite serializes"),
+        )
+        .expect("the suite writes");
+        return;
+    }
+    let committed =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(CONDITIONAL_SUITE))
+            .expect("the committed suite is readable");
+    let sha256 = ess_conformance::known_failures::sha256(committed.as_bytes());
+    let digest = format!("{}:{}", &sha256["sha256:".len()..][..20], committed.len());
+    assert_eq!(
+        digest,
+        pinned_conditional_suite_digest(),
+        "{CONDITIONAL_SUITE} is not the suite adversary_244b_window_free_bytes pins; write it again \
+         with CONDITIONAL_SUITE_WRITE (this test's documentation)"
+    );
+    assert_eq!(
+        conditional_suite()
+            .to_canonical_json()
+            .expect("the suite serializes"),
+        committed,
+        "the committed suite reads back to its own bytes"
     );
 }
 
@@ -986,6 +1084,9 @@ gap-system = { path = \"../gap/crates/gap-system\" }
 #[test]
 #[ignore = "slow lane: builds and runs the Rust workbench servers"]
 fn the_rust_servers_of_the_workbench_views_answer_their_parameters_and_orders() {
+    // One target for every example: their third-party dependencies compile once, not once each.
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("workbench-rust-target-{}", std::process::id()));
     for example in examples() {
         let ir = compile_files(&accepting_commands(&example.files));
         let synthesis = synthesize_for(&ir, Target::Rust).expect("the example synthesizes");
@@ -1010,7 +1111,7 @@ fn the_rust_servers_of_the_workbench_views_answer_their_parameters_and_orders() 
             harness.join("src/main.rs"),
         )
         .expect("the harness copies");
-        let target = scratch.0.join("target");
+        clear_path_packages(&harness, &target);
         let (built, log) = cargo(&tree, &target, &["check", "--workspace", "--all-targets"]);
         assert!(
             built,
@@ -1025,12 +1126,51 @@ fn the_rust_servers_of_the_workbench_views_answer_their_parameters_and_orders() 
         );
         let binary = target.join("debug/harness");
         let routes = route_table(&ir);
-        assert_suite_passes(&ir, &binary, &routes, example.views);
+        let suite = ess_conformance::synthesize(&ir).suite;
+        assert_suite_passes(&suite, &ir, &binary, &routes, example.views);
         let served = Harnessed::start(&binary, &routes, &ir);
         (example.behave)(&served);
         drop(served);
         drop(scratch);
     }
+    let _ = std::fs::remove_dir_all(&target);
+}
+
+/// Cleans every path package `directory`'s build reaches out of `target`, keeping the third-party
+/// dependencies: generated trees reuse package names and relative layouts, so Cargo would take
+/// the last tree's artifacts as fresh for the next.
+fn clear_path_packages(directory: &Path, target: &Path) {
+    let cargo = std::env::var_os("CARGO").expect("Cargo supplies its executable");
+    let metadata = Command::new(&cargo)
+        .args(["metadata", "--offline", "--format-version", "1"])
+        .current_dir(directory)
+        .output()
+        .expect("cargo metadata runs");
+    assert!(
+        metadata.status.success(),
+        "{}",
+        String::from_utf8_lossy(&metadata.stderr)
+    );
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&metadata.stdout).expect("metadata JSON");
+    let mut clean = Command::new(&cargo);
+    clean
+        .args(["clean", "--offline", "--target-dir"])
+        .arg(target)
+        .current_dir(directory);
+    for package in metadata["packages"].as_array().expect("packages") {
+        if package["source"].is_null() {
+            clean
+                .arg("--package")
+                .arg(package["name"].as_str().expect("a name"));
+        }
+    }
+    let cleaned = clean.output().expect("cargo clean runs");
+    assert!(
+        cleaned.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cleaned.stderr)
+    );
 }
 
 #[test]
@@ -1089,7 +1229,8 @@ fn the_go_servers_of_the_workbench_views_answer_their_parameters_and_orders() {
             example.label
         );
         let routes = route_table(&ir);
-        assert_suite_passes(&ir, &binary, &routes, example.views);
+        let suite = ess_conformance::synthesize(&ir).suite;
+        assert_suite_passes(&suite, &ir, &binary, &routes, example.views);
         let served = Harnessed::start(&binary, &routes, &ir);
         (example.behave)(&served);
         drop(served);

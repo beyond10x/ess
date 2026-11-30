@@ -367,43 +367,58 @@ fn control_the_same_chain_with_six_decoys_has_its_scenario() {
 /// The ten-decoy chain this case first used is synthesized now, so it is cut short on a chain that
 /// still meets the bound: every guard above the target also reads a seventeen-variant enum `k`
 /// through `{any: [k == V0, ..., k == V16]}`, one value more than the search splits a shared input
-/// into cases for (`adversary_u22_pass3.rs` holds the same chain at sixteen and seventeen). The
-/// refusal must be there before what it says is checked.
+/// into cases for (`adversary_u22_pass3.rs` holds the same chain at sixteen, where both get their
+/// scenario). Both branches some input reaches are refused here, the target and `created`, and
+/// each refusal must be there before what it says is checked.
 #[test]
 #[ignore = "slow lane: synthesizes a chain until the step bound cuts it short"]
 fn a_refusal_the_step_bound_cut_short_names_the_bound() {
     let chain = every_variant_glue_chain(17);
     let ir = model(&chain);
+    let witness = |reached: &[&str]| -> BTreeMap<String, Node> {
+        chain
+            .inputs
+            .iter()
+            .map(|(name, kind)| match kind {
+                Kind::Enum(..) => (name.clone(), Node::Text("V0".to_owned())),
+                Kind::Boolean => (name.clone(), Node::Bool(reached.contains(&name.as_str()))),
+            })
+            .collect()
+    };
+    assert_eq!(selected(&ir, &witness(&["t", "s"])), "target");
+    assert_eq!(selected(&ir, &witness(&["s"])), "created");
     let synthesis = synthesize(&ir);
-    let id = "demo.adv.Submit/outcome/target";
-    assert!(
-        !synthesis
-            .suite
-            .scenarios
-            .keys()
-            .any(|key| key.to_string() == id),
-        "the target is synthesized, so this chain no longer meets the step bound"
-    );
-    let causes: Vec<String> = synthesis
-        .refusals
-        .iter()
-        .filter(|refusal| {
-            refusal
-                .scenario
-                .as_ref()
-                .is_some_and(|s| s.to_string() == id)
-        })
-        .map(|refusal| refusal.cause.to_string())
-        .collect();
-    assert!(
-        !causes.is_empty(),
-        "the target is neither synthesized nor refused"
-    );
-    for cause in &causes {
+    for branch in ["target", "created"] {
+        let id = format!("demo.adv.Submit/outcome/{branch}");
         assert!(
-            cause.contains("at its bound of 1024 steps"),
-            "a refusal the step bound caused does not name it: {cause}"
+            !synthesis
+                .suite
+                .scenarios
+                .keys()
+                .any(|key| key.to_string() == id),
+            "`{branch}` is synthesized, so this chain no longer meets the step bound"
         );
+        let causes: Vec<String> = synthesis
+            .refusals
+            .iter()
+            .filter(|refusal| {
+                refusal
+                    .scenario
+                    .as_ref()
+                    .is_some_and(|s| s.to_string() == id)
+            })
+            .map(|refusal| refusal.cause.to_string())
+            .collect();
+        assert!(
+            !causes.is_empty(),
+            "`{branch}` is neither synthesized nor refused"
+        );
+        for cause in &causes {
+            assert!(
+                cause.contains("at its bound of 1024 steps"),
+                "a refusal of `{branch}` the step bound caused does not name it: {cause}"
+            );
+        }
     }
 }
 
@@ -550,13 +565,49 @@ fn seeded_chain(seed: u64, length: usize) -> Chain {
     }
 }
 
-/// Attacks 1 and 2 over the adopter's own input shape: sixteen-refusal chains drawn from fixed
-/// seeds, with `not:` and nested `any:` beside `==`, each reachable branch held to its scenario.
+/// Attacks 1 and 2 over the adopter's own input shape: sixteen-refusal chains drawn from seeds
+/// `0..24`, with `not:` and nested `any:` beside `==`, each reachable branch held to its scenario.
+/// The short twin below sweeps the first seeds in the step; the slow lane sweeps the rest in
+/// these slices, one test each, so no test runs past the 60 s bound (about 7 s of synthesis per
+/// seed on the build node). [`the_sweeps_cover_every_seed_once`] holds the partition.
+const SEEDED_SLICES: [std::ops::Range<u64>; 5] = [2..7, 7..12, 12..16, 16..20, 20..24];
+
+/// The seeds of the adopter-shape sweep: the step's twin and the slow lane's slices together.
+const SEEDED_SEEDS: std::ops::Range<u64> = 0..24;
+
 #[test]
-#[ignore = "slow lane: sweeps 24 seeded sixteen-refusal chains"]
-fn every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario()
-{
-    sweep(0..24, seeded_chain_of_sixteen, false);
+#[ignore = "slow lane: synthesis sweep: sweeps seeded sixteen-refusal chains"]
+fn every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_1(
+) {
+    sweep(SEEDED_SLICES[0].clone(), seeded_chain_of_sixteen, false);
+}
+
+#[test]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded sixteen-refusal chains"]
+fn every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_2(
+) {
+    sweep(SEEDED_SLICES[1].clone(), seeded_chain_of_sixteen, false);
+}
+
+#[test]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded sixteen-refusal chains"]
+fn every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_3(
+) {
+    sweep(SEEDED_SLICES[2].clone(), seeded_chain_of_sixteen, false);
+}
+
+#[test]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded sixteen-refusal chains"]
+fn every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_4(
+) {
+    sweep(SEEDED_SLICES[3].clone(), seeded_chain_of_sixteen, false);
+}
+
+#[test]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded sixteen-refusal chains"]
+fn every_reachable_branch_of_seeded_sixteen_refusal_chains_over_the_adopter_shape_has_its_scenario_slice_5(
+) {
+    sweep(SEEDED_SLICES[4].clone(), seeded_chain_of_sixteen, false);
 }
 
 /// Seeds swept of the seeded chains by the short twin: 7.4 s per seed, load 31.
@@ -565,7 +616,12 @@ const STEP_SEEDS_SEEDED: u64 = 2;
 /// The first seeds of the seeded sixteen-refusal sweep, the same assertions as its full range.
 #[test]
 fn the_first_seeds_of_the_seeded_sixteen_refusal_chains_have_their_scenario_in_the_step() {
-    sweep(0..STEP_SEEDS_SEEDED, seeded_chain_of_sixteen, false);
+    let first = SEEDED_SEEDS.start;
+    sweep(
+        first..first + STEP_SEEDS_SEEDED,
+        seeded_chain_of_sixteen,
+        false,
+    );
 }
 
 fn seeded_chain_of_sixteen(seed: u64) -> Chain {
@@ -725,11 +781,70 @@ fn plain_guard(random: &mut Seeded) -> String {
 }
 
 /// Acceptance, in the adopter's syntax: sixteen-refusal chains of plain conjunctions over the
-/// adopter's input shape, from fixed seeds; every reachable branch has its scenario.
+/// adopter's input shape, from seeds `100..148`; every reachable branch has its scenario. The
+/// short twin below sweeps the first seeds in the step; the slow lane sweeps the rest in these
+/// slices, one test each, so no test runs past the 60 s bound (about 6 s of synthesis per seed on
+/// the build node). [`the_sweeps_cover_every_seed_once`] holds the partition.
+const PLAIN_SLICES: [std::ops::Range<u64>; 8] = [
+    102..108,
+    108..114,
+    114..120,
+    120..126,
+    126..132,
+    132..138,
+    138..143,
+    143..148,
+];
+
+/// The seeds of the plain sweep: the step's twin and the slow lane's slices together.
+const PLAIN_SEEDS: std::ops::Range<u64> = 100..148;
+
 #[test]
-#[ignore = "slow lane: sweeps 48 seeded plain sixteen-refusal chains"]
-fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario() {
-    sweep(100..148, plain_chain, true);
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
+fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_1() {
+    sweep(PLAIN_SLICES[0].clone(), plain_chain, true);
+}
+
+#[test]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
+fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_2() {
+    sweep(PLAIN_SLICES[1].clone(), plain_chain, true);
+}
+
+#[test]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
+fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_3() {
+    sweep(PLAIN_SLICES[2].clone(), plain_chain, true);
+}
+
+#[test]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
+fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_4() {
+    sweep(PLAIN_SLICES[3].clone(), plain_chain, true);
+}
+
+#[test]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
+fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_5() {
+    sweep(PLAIN_SLICES[4].clone(), plain_chain, true);
+}
+
+#[test]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
+fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_6() {
+    sweep(PLAIN_SLICES[5].clone(), plain_chain, true);
+}
+
+#[test]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
+fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_7() {
+    sweep(PLAIN_SLICES[6].clone(), plain_chain, true);
+}
+
+#[test]
+#[ignore = "slow lane: synthesis sweep: sweeps seeded plain sixteen-refusal chains"]
+fn every_reachable_branch_of_seeded_plain_sixteen_refusal_chains_has_its_scenario_slice_8() {
+    sweep(PLAIN_SLICES[7].clone(), plain_chain, true);
 }
 
 /// Seeds swept of the plain chains by the short twin: 5.6 s per seed, load 31.
@@ -738,7 +853,8 @@ const STEP_SEEDS_PLAIN: u64 = 2;
 /// The first seeds of the plain sixteen-refusal sweep, the same assertions as its full range.
 #[test]
 fn the_first_seeds_of_the_plain_sixteen_refusal_chains_have_their_scenario_in_the_step() {
-    sweep(100..100 + STEP_SEEDS_PLAIN, plain_chain, true);
+    let first = PLAIN_SEEDS.start;
+    sweep(first..first + STEP_SEEDS_PLAIN, plain_chain, true);
 }
 
 fn plain_chain(seed: u64) -> Chain {
@@ -772,6 +888,29 @@ fn the_dropped_bound_scales_with_the_seeds_swept() {
             (allowed - 1) * 4 < seeds * refusals && allowed * 4 >= seeds * refusals,
             "{seeds} seeds of {refusals}: `dropped < {allowed}` is `dropped * 4 < {}`",
             seeds * refusals
+        );
+    }
+}
+
+/// The short twin and the slow lane's slices of each sweep cover its seeds in order, each seed
+/// once, so splitting a sweep to keep each test under the 60 s bound loses none.
+#[test]
+fn the_sweeps_cover_every_seed_once() {
+    for (twin, slices, seeds) in [
+        (STEP_SEEDS_SEEDED, &SEEDED_SLICES[..], SEEDED_SEEDS),
+        (STEP_SEEDS_PLAIN, &PLAIN_SLICES[..], PLAIN_SEEDS),
+    ] {
+        let twin = seeds.start..seeds.start + twin;
+        let mut next = seeds.start;
+        for range in std::iter::once(&twin).chain(slices) {
+            assert_eq!(range.start, next, "{range:?} starts away from {next}");
+            assert!(range.end > range.start, "{range:?} is empty");
+            next = range.end;
+        }
+        assert_eq!(
+            next, seeds.end,
+            "the slices end at {next}, the sweep at {}",
+            seeds.end
         );
     }
 }

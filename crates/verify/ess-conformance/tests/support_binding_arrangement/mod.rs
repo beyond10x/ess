@@ -67,12 +67,17 @@ pub fn without_kicked_starts() -> String {
     rewrite(FIXTURE, KICKED_STARTS, "")
 }
 
-/// The fixture whose `kicked-starts` retries what it should drop.
+/// The fixture whose `kicked-starts` retries what it should drop, once: two attempts where the
+/// drop makes one, the smallest retry a drop control has to see.
+///
+/// Bounded on purpose. An unbounded `on_failure: retry` against a refusing port runs the
+/// interpreter's whole attempt budget (65,536 attempts) for each refused occurrence, about 10 s of
+/// every run, and a dispatcher that retried once more than it should would be caught no better.
 pub fn kicked_retries() -> String {
     rewrite(
         FIXTURE,
         KICKED_STARTS,
-        &KICKED_STARTS.replace("on_failure: drop", "on_failure: retry"),
+        &KICKED_STARTS.replace("on_failure: drop", "on_failure: {retry: {attempts: 2}}"),
     )
 }
 

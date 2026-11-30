@@ -140,11 +140,13 @@ Each test seen over 60 s in 14 CI runs of 2026-11-26 and 2026-11-27 (13 successf
 46063361909, the first under these limits, red on one test killed at its override) has an override
 in `.config/nextest.toml` at 1.2 times its longest time there, and so has each test whose longest
 time there was 50 to 60 s (1.2 times it, at most 72 s), since tests that close cross 60 s on some
-runs: 174 under `ci` (the longest `adversary_u22_pass3`'s wide-inputs case, 366 s, 33 of them the
-tests of 50 to 60 s) and 15 under `slow` (`adv_e_u6_byte_identity_probe`, 337 s; 2 of them the
-tests of 50 to 60 s, from the slow job's 12 runs). `ci_lanes.rs` pins both lists (`CI_EXCEPTIONS`,
-`SLOW_EXCEPTIONS`), so an override may only be dropped or lowered, and refuses any spelling of
-`.config/nextest.toml` but the one its reader understands: the workspace has no TOML parser.
+runs: 174 under `ci` (33 of them the tests of 50 to 60 s) and 15 under `slow` (2 of them the tests
+of 50 to 60 s, from the slow job's 12 runs) on 2026-11-27. Each test that was made fast left its
+list: none remains under `ci`, and 2 remain under `slow` (`adversary_244b_window_free_bytes`'s
+115 s and `adversary_u22_pass1`'s step-bound test, 99 s, both the cost of one synthesis) as of
+2026-11-29. `ci_lanes.rs` pins both lists (`CI_EXCEPTIONS`, `SLOW_EXCEPTIONS`), so an override
+may only be dropped or lowered, and refuses any spelling of `.config/nextest.toml` but the one its
+reader understands: the workspace has no TOML parser.
 
 The steps' limits: `test-xtask` and `fuzz-check` 120 s, `test-doc` and `test-feature-off-doc` 60 s.
 Three steps are known to be over 120 s and have a ceiling of 1.2 times the longest time seen in
@@ -294,6 +296,14 @@ run, a `queue/**` head, a merge group and the release gate always run it, so a r
 never counts for a release. The full release gate and a reused qualifying run include the whole
 lane; the targeted gate of a patch tag (§ Hotfix, step 5) runs the slow-lane tests of the crates it
 tests.
+The u22 synthesis sweeps, marked `#[ignore = "slow lane: synthesis sweep: <reason>"]`, cost the
+product's own synthesis over many seeded chains (573-822 s of summed test time, 2026-11-29), more
+than a 120 s step at CI's width holds. A pull request runs them only when its
+`synthesis-sources.digest` stamp differs from the base's or a file that holds a sweep changed: the
+`diff` job's `synthesis` step decides, the `slow` job passes `SYNTHESIS_SWEEPS`, and `task
+test-slow` with `SYNTHESIS_SWEEPS=false` lists the lane with `cargo xtask slow-list
+--without-synthesis`. The runs that never skip the lane, and an error in the step, run them.
+Without them the lane's ess-conformance run took 92.8 s on 2026-11-29 (4 CPUs, 4 test threads).
 `test-browser-product` builds its wasm host once into one shared target and took 1120 s for 30 tests on 2026-10-22 at debuginfo 0 (about 6.8 h before, when each test built its own host on one core). To reproduce the whole gate locally, mind that `task test` alone builds about 45 GiB into
 the tree's `target/` (44.8 GiB measured on 2026-10-07 at 0.56.0), so start it only with that much
 free disk beyond what other work on the machine needs, and watch free space during the step rather
@@ -308,6 +318,21 @@ binaries `task schema-contract-native-crates` builds once per serde_json number 
 `ESS_SCHEMA_CONTRACT_NATIVE_CRATES`, one directory per digest of a generated crate's sources,
 which the test binaries write; a change to the generator, a fixture or a case of those tests needs
 it run again, and a test names the task when its crate is missing.
+The WebAssembly tests (the `*wasm*` tests of `ess-conformance`'s `adversary_287_pass1` and
+`aggregate_group_selection`, and `ess-synth`'s `nested_response_wasm` and `one_time_wasm`) drive
+the modules `task conformance-wasm-hosts` builds once, through `ESS_CONFORMANCE_WASM_HOSTS`, one
+file per digest of a host crate's sources, `Cargo.lock` and the sources of the workspace crates it
+builds against, which the test binaries write. A change to any of them needs the task run again,
+and a test names the task when its module is missing.
+`ess-cli`'s `generate_ui_tui` reads the desk crate `task ui-tui-desk` builds once, through
+`ESS_UI_TUI_DESK`. `ess-cli`'s concurrent-explorer tests (`explore_concurrent*`) run the Go and
+TypeScript packages `task explore-lanes` compiles once, through `ESS_EXPLORE_LANES`, one directory
+per digest of the files `ess` emits for a package plus the files the test places beside them; each
+test emits its packages again (about 0.1 s each) and fails naming the task when that digest's
+package is missing, so a change to the emitter, a fixture or a driver needs the task run again. The slow-lane walks of `ess-conformance` that read every repository model's
+synthesis read the corpus `task synthesized-corpus` writes once into `target/synthesized-corpus`
+(`test-slow` runs it before the package); a change to the sources of synthesis needs it run again.
+Go tests share Go's own build cache, warmed by `task go-build-cache` before each test step.
 `ess-synth`'s `integer_spellings` runs a Rust harness built once by `task integer-spellings-harness`
 (no test builds with cargo, `no_test_builds.rs`); `task test` and the CI shards set
 `ESS_INTEGER_SPELLINGS_HARNESS` to it, and a bare `cargo test -p ess-synth` needs that task run and

@@ -12,7 +12,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::sync::OnceLock;
 
 use ess_compiler::ir::EssIr;
 use ess_compiler::source::SourceMap;
@@ -34,6 +33,7 @@ enum Expect {
     Either,
 }
 
+#[derive(Clone, Copy)]
 struct Shape {
     command: &'static str,
     input: &'static [(&'static str, &'static str)],
@@ -547,17 +547,26 @@ fn compiled(text: &str) -> EssIr {
     mutate::compile(files, &texts).unwrap_or_else(|error| panic!("{error:?}\n{text}"))
 }
 
-fn report() -> &'static MutationReport {
-    static REPORT: OnceLock<MutationReport> = OnceLock::new();
-    REPORT.get_or_init(|| {
-        let text = fixture(SHAPES, None);
-        let (files, texts) = parsed(&text);
-        let ir = compiled(&text);
-        mutate::audit(&files, &texts, &[MutantClass::PrecedenceSwap], || {
-            Interpreted::for_model(ir.clone())
-        })
-        .unwrap_or_else(|refusal| panic!("{refusal}"))
+/// The `precedence-swap` audit of the fixture over the shapes named in `commands` only. The
+/// fixture declares no entity, so a command's scenarios and the swap of its branches read that
+/// command alone; the audit synthesizes the whole fixture once per mutant, so auditing every
+/// shape for each case costs the square of the shapes for the few a case reads (26 s against
+/// under 1 s on the build node). Every entry of these audits, but the suite-wide scenario and
+/// refusal counts, was checked equal to the whole fixture's on 2026-11-29.
+fn report(commands: &[&str]) -> MutationReport {
+    let shapes: Vec<Shape> = SHAPES
+        .iter()
+        .filter(|shape| commands.contains(&shape.command))
+        .copied()
+        .collect();
+    assert_eq!(shapes.len(), commands.len(), "every command names a shape");
+    let text = fixture(&shapes, None);
+    let (files, texts) = parsed(&text);
+    let ir = compiled(&text);
+    mutate::audit(&files, &texts, &[MutantClass::PrecedenceSwap], || {
+        Interpreted::for_model(ir.clone())
     })
+    .unwrap_or_else(|refusal| panic!("{refusal}"))
 }
 
 /// Every value an input of declared type `kind` takes in the grid; `None` is its absence.
@@ -663,8 +672,7 @@ fn observed_on(shape: &Shape) -> Option<String> {
 }
 
 /// Every way the shapes named in `commands` disagree with their expectation.
-fn disagreements(commands: &[&str]) -> Vec<String> {
-    let report = report();
+fn disagreements(report: &MutationReport, commands: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     for shape in SHAPES.iter().filter(|it| commands.contains(&it.command)) {
         let id = format!("precedence-swap/demo.adv.{}/first/second", shape.command);
@@ -701,12 +709,13 @@ fn disagreements(commands: &[&str]) -> Vec<String> {
 }
 
 fn assert_agree(commands: &[&str]) {
-    let found = disagreements(commands);
+    let report = report(commands);
+    let found = disagreements(&report, commands);
     assert!(
         found.is_empty(),
         "{}\n\n{}",
         found.join("\n"),
-        report().render_text()
+        report.render_text()
     );
 }
 
@@ -835,9 +844,9 @@ fn declared_values_reading_keeps_the_unnamed_variants() {
 /// The soundness property over every shape at once: no swap scored `equivalent` is observable.
 #[test]
 fn no_equivalent_swap_is_observable() {
-    let report = report();
     let mut found = Vec::new();
     for shape in SHAPES {
+        let report = report(&[shape.command]);
         let id = format!("precedence-swap/demo.adv.{}/first/second", shape.command);
         let Some(entry) = report.mutants.iter().find(|it| it.id == id) else {
             continue;

@@ -9,6 +9,7 @@
 //! reader that admits only through `/47` refuses a `/48` suite by version before any callback.
 
 mod support_go;
+mod support_ts;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -896,32 +897,11 @@ catch (error) { console.error(String(error)); process.exitCode = /^Error: \d+ re
 writeFileSync(divergenceFile, divergences.join('\n'));
 ";
 
-/// The TypeScript runtime package for `suite`, compiled.
+/// The TypeScript runtime package for `suite`, compiled once per test run
+/// (`support_ts::compiled_package`).
 fn typescript_package(label: &str, suite: &ConformanceSuite) -> PathBuf {
     let directory = scratch(&format!("ts-{label}"));
-    for artifact in ess_conformance::ts::emit(suite).unwrap_or_else(|error| panic!("{error}")) {
-        let path = directory.join(artifact.path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, artifact.contents).unwrap();
-    }
-    let package = directory.join("essconform");
-    let mut compile = Command::new("tsc");
-    if let Some(modules) = std::env::var_os("ESS_TYPES_NODE") {
-        compile
-            .arg("--typeRoots")
-            .arg(Path::new(&modules).join("@types"));
-    }
-    let output = compile
-        .args(["--project", "tsconfig.json", "--noCheck"])
-        .current_dir(&package)
-        .output()
-        .expect("the TypeScript compiler runs");
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let package = support_ts::compiled_package(&directory, suite);
     std::fs::write(package.join("transcript.mjs"), DRIVER).unwrap();
     package
 }
