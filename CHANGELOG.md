@@ -6,6 +6,11 @@
 
 - Format `ess/40`: a guard reads one part of a text cut at a separator, `split_part(<text>, "<separator>", <position>)`, counted from `1` at the front and `-1` at the back, wherever a function of a fact is read and under `{expr: …}`: `split_part(input.unit_id, ":", 1) != input.plan_id` refuses a unit whose identity names another plan before its first colon. The first and last part are a `String`, any other an `Optional<String>` absent past the parts. Below `ess/40` the call is refused as `unsupported_format_version` naming `ess/40`.
 - Format `ess/40`: a `when_related:` predicate refuses a bare word that spells the related row's identity or an input field as `type_mismatch`, naming `input.<field>` to write; it was read as the text it spells. Below `ess/40` the word keeps that reading.
+- Synthesis witnesses a guard over one part of a text with a text composed around the value it is compared with, and a decoy holding that value at another part; in a `when_related:` predicate the related row is created under the part the identity holds, and the row the command acts on under an identity holding the separator, so a target reading the whole text or another part fails.
+
+### Fixed
+
+- Synthesis decides a `when_related:` predicate that reads the input naming the related row, or the input naming the row the command acts on, on the identities the send carries: an accepting scenario was asserted on an input whose `plan_id` equalled its `unit_id` and then sent naming a plan created under another identity, which the model refuses.
 
 ## [0.99.25] — 2026-11-30
 

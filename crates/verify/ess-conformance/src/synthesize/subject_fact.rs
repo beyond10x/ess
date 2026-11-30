@@ -1790,6 +1790,85 @@ fn held_in_body(
     }
 }
 
+/// [`grounded_on_input`] for a comparison over the row that reads `input.<field>`, `field` the
+/// input the row is sent through: that input is the identity the row is created under, so it is
+/// read as the row's identity, and every other input it reads is held at the value `fixed` gives
+/// it, a function of one such input evaluated there. With `unit_id` fixed at `a:b`,
+/// `split_part(input.unit_id, ":", 1) != input.plan_id` becomes `"a" != <identity>`: handed to
+/// the row search as a hint, it steers the row's creator onto the identity `a` and beside it, so
+/// the predicate is decided both ways on a row the send names (`docs/design/text-split-part.md`).
+/// A comparison reading an input nothing holds, or neither side of it the identity, grounds
+/// nothing.
+pub(super) fn grounded_on_identity(
+    ir: &EssIr,
+    entity: &EntityHandle,
+    fixed: &BTreeMap<String, Node>,
+    predicates: &[Predicate],
+    field: &str,
+) -> Vec<Predicate> {
+    let identity = FactPath::from_segments(vec![ir.entity(entity).identity.name.clone()]);
+    let mut found = Vec::new();
+    for predicate in predicates {
+        leaves(predicate, &mut found);
+    }
+    let names_row = |path: &FactPath| {
+        input_path(path).is_some_and(|rest| rest.segments() == [field.to_owned()])
+    };
+    let held = |path: &FactPath| -> Option<ess_primitives::facts::FactValue> {
+        let path = input_path(path)?;
+        let (root, rest) = path.segments().split_first()?;
+        let mut node = fixed.get(root.as_str())?;
+        for segment in rest {
+            let Node::Map(entries) = node else {
+                return None;
+            };
+            node = entries.get(segment)?;
+        }
+        super::fact_value(node)
+    };
+    let side = |operand: &Operand| -> Option<Operand> {
+        match operand {
+            Operand::Fact(path) if names_row(path) => Some(Operand::Fact(identity.clone())),
+            Operand::Fact(path) if input_path(path).is_some() => held(path).map(Operand::Literal),
+            Operand::Derived(derived) if names_row(derived.parent()) => {
+                Some(Operand::Derived(derived.with_parent(identity.clone())))
+            }
+            Operand::Derived(derived) if input_path(derived.parent()).is_some() => {
+                derived.value_with(&held).map(Operand::Literal)
+            }
+            Operand::Offset(offset) if input_path(&offset.base).is_some() => None,
+            other => Some(other.clone()),
+        }
+    };
+    found
+        .iter()
+        .filter_map(|leaf| {
+            let Predicate::Compare {
+                left,
+                op,
+                right,
+                kind,
+            } = leaf
+            else {
+                return None;
+            };
+            let reads_row = [left, right]
+                .into_iter()
+                .filter_map(Operand::fact_path)
+                .any(names_row);
+            if !reads_row || !reads_input(ir, entity, leaf) {
+                return None;
+            }
+            Some(Predicate::Compare {
+                left: side(left)?,
+                op: *op,
+                right: side(right)?,
+                kind: *kind,
+            })
+        })
+        .collect()
+}
+
 /// What [`grounded`] leaves out and a quantifier over the command's input grounds: its body's
 /// comparisons with the row, the stored side replaced by the value the row holds and the element
 /// left the input element it reads (beyond10x/ess#516). `not (exists audience in input.aud:
