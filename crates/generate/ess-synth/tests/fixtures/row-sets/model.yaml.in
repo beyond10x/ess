@@ -1,0 +1,115 @@
+format: ess/39
+system: rows
+version: v1
+summary: Commands taken by the rows a selector selects.
+domain: rows.shelf
+types:
+  - {name: rows.shelf.ItemId, kind: newtype, of: Uuid}
+entities:
+  - name: rows.shelf.Item
+    identity: {name: item_id, type: rows.shelf.ItemId}
+    fields:
+      - {name: owner, type: String}
+      - {name: account_id, type: String}
+      - {name: size, type: Integer}
+      - {name: label, type: Optional<String>}
+    lifecycle: {initial: Kept, states: [Kept], terminal: [Kept], transitions: []}
+actors:
+  - name: rows.shelf.User
+    attributes:
+      - {name: account_id, type: String}
+    may: [rows.shelf.Shelve, rows.shelf.Claim, rows.shelf.Crowd, rows.shelf.Fit, rows.shelf.Unlabelled]
+errors:
+  - {name: rows.shelf.Claimed, summary: The caller's account holds an item of the owner., fields: []}
+  - {name: rows.shelf.Crowded, summary: The owner holds more than one item., fields: []}
+  - {name: rows.shelf.TooBig, summary: An item of the owner is larger than the limit., fields: []}
+  - {name: rows.shelf.Labelled, summary: An item carries the label., fields: []}
+events:
+  - name: rows.shelf.Shelved
+    fields:
+      - {name: item_id, type: rows.shelf.ItemId}
+  - name: rows.shelf.Checked
+    fields:
+      - {name: owner, type: String}
+commands:
+  - name: rows.shelf.Shelve
+    input:
+      - {name: owner, type: String}
+      - {name: account_id, type: String}
+      - {name: size, type: Integer}
+      - {name: label, type: Optional<String>}
+    outcomes:
+      - name: shelved
+        creates: rows.shelf.Item
+        instance: item_id
+        sets: {owner: input.owner, account_id: input.account_id, size: input.size, label: input.label}
+        emits: [rows.shelf.Shelved]
+        payload:
+          rows.shelf.Shelved: {item_id: {generated: true}}
+  - name: rows.shelf.Claim
+    input:
+      - {name: owner, type: String}
+    outcomes:
+      - name: claimed
+        when_related:
+          entity: rows.shelf.Item
+          where: {all: [owner == input.owner, account_id == caller.account_id]}
+          exists: true
+        error: rows.shelf.Claimed
+      - name: free
+        emits: [rows.shelf.Checked]
+        payload:
+          rows.shelf.Checked: {owner: input.owner}
+  - name: rows.shelf.Crowd
+    input:
+      - {name: owner, type: String}
+    outcomes:
+      - name: crowded
+        when_related:
+          entity: rows.shelf.Item
+          where: owner == input.owner
+          count: {gt: 1}
+        error: rows.shelf.Crowded
+      - name: roomy
+        emits: [rows.shelf.Checked]
+        payload:
+          rows.shelf.Checked: {owner: input.owner}
+  - name: rows.shelf.Fit
+    input:
+      - {name: owner, type: String}
+      - {name: limit, type: Integer}
+    outcomes:
+      - name: fits
+        when_related:
+          entity: rows.shelf.Item
+          where: owner == input.owner
+          forall: size <= input.limit
+        emits: [rows.shelf.Checked]
+        payload:
+          rows.shelf.Checked: {owner: input.owner}
+      - name: too-big
+        error: rows.shelf.TooBig
+  - name: rows.shelf.Unlabelled
+    input:
+      - {name: label, type: String}
+    outcomes:
+      - name: unlabelled
+        when_related:
+          entity: rows.shelf.Item
+          where: {all: [defined(label), label == input.label]}
+          exists: false
+        emits: [rows.shelf.Checked]
+        payload:
+          rows.shelf.Checked: {owner: input.label}
+      - name: labelled
+        error: rows.shelf.Labelled
+components:
+  - component: shelf-service
+    summary: Holds the items and answers every check over them.
+    owns:
+      domains: [rows.shelf]
+    accepts:
+      commands: [rows.shelf.Shelve, rows.shelf.Claim, rows.shelf.Crowd, rows.shelf.Fit, rows.shelf.Unlabelled]
+    publishes:
+      events: [rows.shelf.Shelved, rows.shelf.Checked]
+    reached_by: network

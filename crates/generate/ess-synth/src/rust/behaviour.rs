@@ -49,9 +49,10 @@ use ess_compiler::ir::{
     EntityHandle, EssIr, PrecedencePlan, ResolvedBody, ResolvedCommand, ResolvedCondition,
     ResolvedEffect, ResolvedEntity, ResolvedFallback, ResolvedInstance, ResolvedOutcome,
     ResolvedPayloadField, ResolvedPayloadValue, ResolvedRelatedTest, ResolvedRelatedVia,
-    ResolvedTypeRef,
+    ResolvedRowSetTest, ResolvedTypeRef,
 };
 use ess_domain::command::precedence::Phase;
+use ess_domain::command::row_set::CountOp;
 use ess_domain::name::QualifiedName;
 use ess_domain::types::Primitive;
 use ess_gen::{Artifact, Provenance};
@@ -588,6 +589,12 @@ fn helpers(out: &mut String, uses: &Uses) {
              right?)\n}\n",
         );
     }
+    if uses.helpers.contains("rows_counted") {
+        out.push_str(ROWS_COUNTED);
+    }
+    if uses.helpers.contains("rows_all") {
+        out.push_str(ROWS_ALL);
+    }
     let parts = [
         "compare_numbers",
         "number_key",
@@ -626,6 +633,38 @@ fn helpers(out: &mut String, uses: &Uses) {
         }
     }
 }
+
+/// A row set's `exists:` or `count:` test over its members.
+const ROWS_COUNTED: &str = "
+/// A count test over a row set's members, each `Some(true)` where the selector selects the row,
+/// `None` where that is unknown: decided only where every count from the certain members to the
+/// possible ones gives the same answer.
+fn rows_counted(members: &[Option<bool>], test: impl Fn(usize) -> bool) -> Option<bool> {
+    let certain = members.iter().filter(|member| **member == Some(true)).count();
+    let possible = members.iter().filter(|member| **member != Some(false)).count();
+    let first = test(certain);
+    (certain..=possible).all(|rows| test(rows) == first).then_some(first)
+}
+";
+
+/// A row set's `forall:` test over its members.
+const ROWS_ALL: &str = "
+/// A `forall:` test over a row set's members, each whether the selector selects the row and whether
+/// the row satisfies the predicate: false where a certain member fails it, true where every
+/// possible member satisfies it, and Unknown otherwise.
+fn rows_all(members: &[(Option<bool>, Option<bool>)]) -> Option<bool> {
+    if members.contains(&(Some(true), Some(false))) {
+        Some(false)
+    } else if members
+        .iter()
+        .all(|(selected, satisfies)| *selected == Some(false) || *satisfies == Some(true))
+    {
+        Some(true)
+    } else {
+        None
+    }
+}
+";
 
 // Exact comparison of two decimal renderings — an `Integer` is rendered the same way — without a
 // float, which would round the values a `Decimal` exists not to round. The two halves are one text
@@ -1562,6 +1601,7 @@ impl<'a> Writer<'a> {
                         }
                     )
             })
+            || branches.iter().any(|outcome| self.row_set_refusal(outcome))
         {
             out.push_str(&self.precheck(true));
         }
@@ -1599,8 +1639,20 @@ impl<'a> Writer<'a> {
                         outcome.name
                     );
                 }
-                ResolvedCondition::RelatedSet { .. } => {
+                ResolvedCondition::RelatedSet { .. }
+                    if determined::collision_answer(self.ir, command, outcome) =>
+                {
                     out.push_str(&self.collision_lookup(outcome));
+                }
+                ResolvedCondition::RelatedSet { .. } => {
+                    let (members, guard) = self.row_set_guard(outcome, "        ");
+                    let taken = self.take(outcome, Held::None);
+                    let _ = writeln!(
+                        out,
+                        "        // `{}`: a row set's refusal, before every accepting branch.\n\
+                         {members}        if {guard} {{\n{taken}        }}",
+                        outcome.name
+                    );
                 }
                 ResolvedCondition::UnknownInstance => {}
                 _ => unreachable!(
@@ -1687,6 +1739,16 @@ impl<'a> Writer<'a> {
                     "        // `{}`: selected by the present related row, in declaration \
                      order.\n        if let Some(related) = &related {{\n        if {guard} \
                      {{\n{taken}        }}\n        }}",
+                    outcome.name
+                );
+            }
+            ResolvedCondition::RelatedSet { .. } => {
+                let (members, guard) = self.row_set_guard(outcome, "        ");
+                let taken = self.take(outcome, held);
+                let _ = writeln!(
+                    out,
+                    "        // `{}`: selected by a row set, in declaration order.\n{members}        \
+                     if {guard} {{\n{taken}        }}",
                     outcome.name
                 );
             }
@@ -1907,6 +1969,87 @@ impl<'a> Writer<'a> {
         self.decided(&truth)
     }
 
+    /// Whether `outcome` is a row set's refusal, which step 5 answers before every accepting
+    /// branch; a re-key's collision refusal is answered by its own lookup.
+    fn row_set_refusal(&self, outcome: &ResolvedOutcome) -> bool {
+        outcome.error.is_some()
+            && matches!(outcome.condition, ResolvedCondition::RelatedSet { .. })
+            && !determined::collision_answer(self.ir, self.command, outcome)
+    }
+
+    /// The guard of a row-set branch (ess/22, beyond10x/ess#228, #299), as `decided(…)?`, and the
+    /// statements before it, indented by `indent`: every row of the selector's entity, listed
+    /// through its storage port, read into `members` as whether the selector selects it — `None`
+    /// where that is unknown, a possible member — and, for `forall:`, whether it satisfies the
+    /// predicate. The test is decided over them as the interpreted target decides it.
+    fn row_set_guard(&mut self, outcome: &ResolvedOutcome, indent: &str) -> (String, String) {
+        let command = self.command;
+        let ResolvedCondition::RelatedSet {
+            selection,
+            test,
+            input,
+        } = &outcome.condition
+        else {
+            unreachable!("only a row-set branch reads a row set")
+        };
+        let entity = self.ir.entity(&selection.entity);
+        let storage = self.storage(&entity.name);
+        self.uses.listed.insert(entity.name.clone());
+        let env = Env::Subject(command, entity);
+        let selected = self.guards_on("listed").predicate(&env, &selection.filter);
+        let (member, tested) = match test {
+            ResolvedRowSetTest::Forall(predicate) => {
+                let satisfies = self.guards_on("listed").predicate(&env, predicate);
+                self.uses.helpers.insert("rows_all");
+                (
+                    format!("({selected}, {satisfies})"),
+                    "rows_all(&members)".to_owned(),
+                )
+            }
+            ResolvedRowSetTest::Exists(exists) => {
+                self.uses.helpers.insert("rows_counted");
+                let compared = if *exists { "> 0" } else { "== 0" };
+                (
+                    selected,
+                    format!("rows_counted(&members, |rows| rows {compared})"),
+                )
+            }
+            ResolvedRowSetTest::Count { op, bound } => {
+                self.uses.helpers.insert("rows_counted");
+                let operator = match op {
+                    CountOp::Eq => "==",
+                    CountOp::Ne => "!=",
+                    CountOp::Lt => "<",
+                    CountOp::Lte => "<=",
+                    CountOp::Gt => ">",
+                    CountOp::Gte => ">=",
+                };
+                (
+                    selected,
+                    format!("rows_counted(&members, |rows| rows {operator} {bound})"),
+                )
+            }
+        };
+        let truth = match input {
+            Some(input) => {
+                self.uses.helpers.insert("all");
+                format!(
+                    "all(&[{tested}, {}])",
+                    self.guards().predicate(&Env::Input(command), input)
+                )
+            }
+            None => tested,
+        };
+        let members = format!(
+            "{indent}// Every `{}` row, through its storage port: a member where the selector \
+             holds,\n{indent}// a possible member where it is unknown.\n{indent}let mut members = \
+             Vec::new();\n{indent}for listed in {storage}::list(&self.ports) {{\n{indent}    \
+             members.push({member});\n{indent}}}\n",
+            entity.name
+        );
+        (members, self.decided(&truth))
+    }
+
     /// The addressed-row existence and held-state answers of the branch the request selects with
     /// no present-related refusal read, before the related refusals (beyond10x/ess#282, #304), as
     /// the interpreter orders them. `with_related` reads the present row's accepting branches, as
@@ -1940,6 +2083,16 @@ impl<'a> Writer<'a> {
                         arms,
                         "            if let Some(related) = &related {{\n            if {guard} \
                          {{\n{check}                break 'precheck;\n            }}\n            }}"
+                    );
+                }
+                ResolvedCondition::RelatedSet { .. } if outcome.error.is_none() => {
+                    let (members, guard) = self.row_set_guard(outcome, "            ");
+                    let check = self.check_subject(outcome);
+                    breaks = true;
+                    let _ = writeln!(
+                        arms,
+                        "{members}            if {guard} {{\n{check}                break \
+                         'precheck;\n            }}"
                     );
                 }
                 // Taken where no branch before it is.

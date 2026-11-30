@@ -1776,6 +1776,12 @@ addressed row's existence and held state, before every accepting branch. A row-s
 accepts is taken in declaration order among the accepting branches, and the default only where every
 guard before it is decidedly false.
 
+Generated Rust and Go behaviour decides a row-set guard over every row the entity's storage port
+lists, a row of unknown membership kept as a possible member, and refuses a request the test leaves
+undecided as undeclared. A command that also addresses an existing row through its input, asks an
+`external:` branch, reads a row no component accepting it stores, or reads a selector construct the
+generated code does not decide stays a hand-written obligation, named.
+
 A row-set guard beside a `when_subject*` guard is refused as
 `unsupported_construct`. From `ess/32` one may sit beside rows the input names
 ([below](#a-row-set-beside-rows-the-input-names)), and below `ess/32` that pair is refused as
@@ -1853,8 +1859,7 @@ structs and is refused as `ESS-COMMAND-002`.
 
 Without such an equality, and on a command reading
 two selectors, synthesis reports
-`ESS-SYNTH-001` naming the branch. Generated Rust and Go keep such a command a hand-written
-obligation, naming the row set. Entity Runtime refuses it as `RowSetUnsupported`.
+`ESS-SYNTH-001` naming the branch. Entity Runtime refuses it as `RowSetUnsupported`.
 
 ### A row set beside rows the input names
 
@@ -1895,7 +1900,8 @@ The named rows' predicates must still be
 answered for every row without the row set: a row-set branch is credited with none of their cases,
 so without a default the command is refused as `non_exhaustive_branches` as before. Below
 `ess/32` the pair is refused as `unsupported_construct`, its message unchanged and its hint naming
-`ess/32`. Generated Rust and Go keep the command a hand-written obligation, named.
+`ess/32`. Generated Rust and Go keep a command reading several named rows, as this one does, a
+hand-written obligation, named; one named row beside a row set is generated.
 
 ### From `ess/27`: a test over each candidate's related rows
 
@@ -1999,9 +2005,8 @@ literal. Any other call, a `forall:` body and a set effect's filter keep their
 refusal naming `ess/29`.
 
 Synthesis arranges candidates with the field absent and written: a target that reads an absent
-value as false, or ignores the conjunct, answers a scenario differently. Generated Rust and Go keep
-such a command a hand-written obligation, naming its selector. Entity Runtime refuses it as
-`RowSetUnsupported`, as every row set.
+value as false, or ignores the conjunct, answers a scenario differently. Entity Runtime refuses it
+as `RowSetUnsupported`, as every row set.
 
 ## What synthesis can witness
 

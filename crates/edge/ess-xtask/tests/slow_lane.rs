@@ -42,6 +42,10 @@ const MARKED: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "crates/generate/ess-synth/tests/row_sets_generated.rs",
+        &["the_generated_go_row_set_guards_answer_as_the_interpreted_target"],
+    ),
+    (
         "crates/verify/ess-conformance/tests/adversary_244b_window_free_bytes.rs",
         &["adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a"],
     ),

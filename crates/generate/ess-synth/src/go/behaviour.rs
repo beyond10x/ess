@@ -42,9 +42,10 @@ use ess_compiler::ir::{
     EntityHandle, EssIr, PrecedencePlan, ResolvedBody, ResolvedCommand, ResolvedCondition,
     ResolvedEffect, ResolvedEntity, ResolvedFallback, ResolvedInstance, ResolvedOutcome,
     ResolvedPayloadField, ResolvedPayloadValue, ResolvedRelatedTest, ResolvedRelatedVia,
-    ResolvedTypeRef,
+    ResolvedRowSetTest, ResolvedTypeRef,
 };
 use ess_domain::command::precedence::Phase;
+use ess_domain::command::row_set::CountOp;
 use ess_domain::name::QualifiedName;
 use ess_domain::types::Primitive;
 use ess_gen::{Artifact, Provenance};
@@ -353,6 +354,8 @@ const HELPER_NAMES: &[&str] = &[
     "not",
     "allOf",
     "anyOf",
+    "rowsCounted",
+    "rowsAll",
     "equal",
     "textMatch",
     "textMatchOperand",
@@ -925,6 +928,8 @@ fn helpers(out: &mut String, emit: &Emit<'_>, uses: &Uses) {
         ("not", &["truth"]),
         ("allOf", &["truth"]),
         ("anyOf", &["truth"]),
+        ("rowsCounted", &["truth", "known"]),
+        ("rowsAll", &["truth"]),
         ("truthOf", &["truth", "known"]),
         ("textMatch", &["truth", "known"]),
         ("textMatchOperand", &["textMatch", "unknown"]),
@@ -1059,6 +1064,46 @@ func anyOf(readings ...truth) truth {
 			return verity
 		}
 		if reading == unknown {
+			result = unknown
+		}
+	}
+	return result
+}
+"),
+    ("rowsCounted", &[], "
+// rowsCounted is a count test over a row set's members, each verity where the selector selects
+// the row and unknown where that is unknown: decided only where every count from the certain
+// members to the possible ones gives the same answer.
+func rowsCounted(members []truth, test func(int) bool) truth {
+	certain, possible := 0, 0
+	for _, member := range members {
+		if member == verity {
+			certain++
+		}
+		if member != falsity {
+			possible++
+		}
+	}
+	first := test(certain)
+	for rows := certain + 1; rows <= possible; rows++ {
+		if test(rows) != first {
+			return unknown
+		}
+	}
+	return known(first)
+}
+"),
+    ("rowsAll", &[], "
+// rowsAll is a `forall:` test over a row set's members, each whether the selector selects the
+// row and whether the row satisfies the predicate: false where a certain member fails it, true
+// where every possible member satisfies it, and unknown otherwise.
+func rowsAll(members [][2]truth) truth {
+	result := verity
+	for _, member := range members {
+		if member[0] == verity && member[1] == falsity {
+			return falsity
+		}
+		if member[0] != falsity && member[1] != verity {
 			result = unknown
 		}
 	}
@@ -2198,6 +2243,9 @@ impl<'a> Writer<'a> {
                         }
                     )
             })
+            || branches
+                .iter()
+                .any(|outcome| Self::row_set_refusal(outcome))
         {
             self.precheck(true);
         }
@@ -2234,13 +2282,17 @@ impl<'a> Writer<'a> {
                     self.decided(&truth, |writer| writer.take(outcome, stored_row(outcome)));
                     self.lines.close("}");
                 }
-                // A re-key's collision refusal (ess/23, beyond10x/ess#429): the Go target refuses
-                // every re-key by name before it writes a method (`set_effects::refuse`,
-                // `MissingRepresentation` at the identity write), so none reaches this writer.
-                ResolvedCondition::RelatedSet { .. } => unreachable!(
-                    "the Go target refuses the re-key `{}` answers by name before writing it",
-                    outcome.name
-                ),
+                // A re-key's collision refusal (ess/23, beyond10x/ess#429) never reaches this
+                // writer: the Go target refuses every re-key by name before it writes a method
+                // (`set_effects::refuse`, `MissingRepresentation` at the identity write).
+                ResolvedCondition::RelatedSet { .. } => {
+                    self.lines.push(&format!(
+                        "// `{}`: a row set's refusal, before every accepting branch.",
+                        outcome.name
+                    ));
+                    let truth = self.row_set_guard(outcome);
+                    self.decided(&truth, |writer| writer.take(outcome, Held::None));
+                }
                 ResolvedCondition::UnknownInstance => {}
                 _ => unreachable!(
                     "the plan holds no `{}` at step 5 of a command the plan generates",
@@ -2330,6 +2382,14 @@ impl<'a> Writer<'a> {
                 let truth = self.related_guard(outcome);
                 self.decided(&truth, |writer| writer.take(outcome, held));
                 self.lines.close("}");
+            }
+            ResolvedCondition::RelatedSet { .. } => {
+                self.lines.push(&format!(
+                    "// `{}`: selected by a row set, in declaration order.",
+                    outcome.name
+                ));
+                let truth = self.row_set_guard(outcome);
+                self.decided(&truth, |writer| writer.take(outcome, held));
             }
             ResolvedCondition::External { .. } => {
                 self.lines.push(&format!(
@@ -2736,6 +2796,93 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// Whether `outcome` is a row set's refusal, which step 5 answers before every accepting
+    /// branch.
+    fn row_set_refusal(outcome: &ResolvedOutcome) -> bool {
+        outcome.error.is_some() && matches!(outcome.condition, ResolvedCondition::RelatedSet { .. })
+    }
+
+    /// The reading of a row-set branch's guard (ess/22, beyond10x/ess#228, #299), with its input
+    /// guard: every row of the selector's entity, listed through its storage port, read into a
+    /// slice of members as whether the selector selects it — unknown where that is unknown, a
+    /// possible member — and, for `forall:`, whether it satisfies the predicate. The test is
+    /// decided over them as the interpreted target decides it.
+    fn row_set_guard(&mut self, outcome: &ResolvedOutcome) -> String {
+        let command = self.command;
+        let ResolvedCondition::RelatedSet {
+            selection,
+            test,
+            input,
+        } = &outcome.condition
+        else {
+            unreachable!("only a row-set branch reads a row set")
+        };
+        let entity = self.ir.entity(&selection.entity);
+        let storage = self.storage(&entity.name);
+        self.uses.listed.insert(entity.name.clone());
+        self.uses.helpers.insert("truth");
+        let env = Env::Subject(command, entity);
+        let (members, listed) = (self.temp("members"), self.temp("listed"));
+        let receiver = self.receiver;
+        let member_type = if matches!(test, ResolvedRowSetTest::Forall(_)) {
+            "[2]truth"
+        } else {
+            "truth"
+        };
+        self.lines.push(&format!(
+            "// Every `{}` row, through its storage port: a member where the selector holds,",
+            entity.name
+        ));
+        self.lines.push("// a possible member where it is unknown.");
+        self.lines.push(&format!("var {members} []{member_type}"));
+        self.lines.open(&format!(
+            "for _, {listed} := range {receiver}.ports.{storage}.List() {{"
+        ));
+        let selected = self.predicate(&env, &selection.filter, &listed);
+        let tested = match test {
+            ResolvedRowSetTest::Forall(predicate) => {
+                let satisfies = self.predicate(&env, predicate, &listed);
+                self.lines.push(&format!(
+                    "{members} = append({members}, [2]truth{{{selected}, {satisfies}}})"
+                ));
+                self.uses.helpers.insert("rowsAll");
+                format!("rowsAll({members})")
+            }
+            ResolvedRowSetTest::Exists(exists) => {
+                self.lines
+                    .push(&format!("{members} = append({members}, {selected})"));
+                self.uses.helpers.insert("rowsCounted");
+                let compared = if *exists { "> 0" } else { "== 0" };
+                format!("rowsCounted({members}, func(rows int) bool {{ return rows {compared} }})")
+            }
+            ResolvedRowSetTest::Count { op, bound } => {
+                self.lines
+                    .push(&format!("{members} = append({members}, {selected})"));
+                self.uses.helpers.insert("rowsCounted");
+                let operator = match op {
+                    CountOp::Eq => "==",
+                    CountOp::Ne => "!=",
+                    CountOp::Lt => "<",
+                    CountOp::Lte => "<=",
+                    CountOp::Gt => ">",
+                    CountOp::Gte => ">=",
+                };
+                format!(
+                    "rowsCounted({members}, func(rows int) bool {{ return rows {operator} {bound} }})"
+                )
+            }
+        };
+        self.lines.close("}");
+        match input {
+            Some(input) => {
+                self.uses.helpers.insert("allOf");
+                let input = self.predicate(&Env::Input(command), input, "");
+                format!("allOf({tested}, {input})")
+            }
+            None => tested,
+        }
+    }
+
     /// The addressed-row existence and held-state answers of the branch the request selects with
     /// no present-related refusal read, before the related refusals (beyond10x/ess#282, #304), as
     /// the interpreter orders them. `with_related` reads the present row's accepting branches, as
@@ -2770,6 +2917,13 @@ impl<'a> Writer<'a> {
                         writer.lines.push("break");
                     });
                     self.lines.close("}");
+                }
+                ResolvedCondition::RelatedSet { .. } if outcome.error.is_none() => {
+                    let truth = self.row_set_guard(outcome);
+                    self.decided(&truth, |writer| {
+                        writer.check_subject(outcome);
+                        writer.lines.push("break");
+                    });
                 }
                 // Taken where no branch before it is.
                 ResolvedCondition::Otherwise => self.check_subject(outcome),
