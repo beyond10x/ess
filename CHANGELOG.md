@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `ess verify conform synthesize` writes the scenarios of a command whose row-set guard sits beside a related row the input names and compares with the input (`when_related: {via: input.guild_id, predicate: {not: {exists: {in: kinds, as: k, that: k.name == input.name}}}}`), choosing the input on the values the arranged row holds, and decides a row-set selector testing `defined(subject.<field>)` on an `Optional` field no step wrote as absent; before, every branch of such a command was refused.
+- `ess verify conform synthesize` writes the scenario of a row-set refusal whose selector picks the row the input names by its identity and compares it with a field of the addressed subject that only the command itself writes (`where: {all: [plan_id == input.plan_id, defined(subject.step), exists: {in: steps, as: s, that: {all: [s.name == subject.step, s.terminal == true]}}]}`): the subject is first moved into a step by an earlier send, and the named row is arranged holding that step as the selector requires; before, the refusal had no scenario.
+
 ## [0.99.25] — 2026-11-30
 
 ### Added

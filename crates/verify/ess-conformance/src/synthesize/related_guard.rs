@@ -1813,14 +1813,25 @@ fn beside<'c>(
 /// Where bit `index` of `later` is set, the `index`th row is first sought among those on which a
 /// refusal over it the precedence order answers after `outcome` holds ([`later_row`]), so a target
 /// answering that refusal first fails the scenario.
+///
+/// A row is sought that serves whatever the input. Where a branch over it compares its stored
+/// fields with the input, no such row may exist: one is then taken on which nothing that serves is
+/// known to fail without the input, and its input field is listed in [`NamedRows::steered`], for
+/// the input sent to be chosen on the values it holds (`row_set::input_beside`), as the
+/// input of a scenario arranged around one row is.
+///
+/// Where `selected` names an input field, the row it names is the one `outcome`'s own row set
+/// selects by its identity, and is sought holding the rest of that selector, the predicate beside
+/// the field, as a refusal's row holds its predicate ([`refused_over`]).
 pub(super) fn named_rows<'c>(
     ir: &EssIr,
     command: &'c ResolvedCommand,
     outcome: &ResolvedOutcome,
     actors: &BTreeMap<QualifiedName, ActorRef>,
-    later: u8,
-) -> Result<Vec<(&'c str, Arrangement)>, RefusalCause> {
+    (later, selected): (u8, Option<(&str, &Predicate)>),
+) -> Result<NamedRows<'c>, RefusalCause> {
     let mut named: Vec<(&'c str, Arrangement)> = Vec::new();
+    let mut steered: Vec<&'c str> = Vec::new();
     let mut read: Vec<&EntityHandle> = Vec::new();
     let own = equated(outcome);
     let before: BTreeSet<&ess_domain::command::OutcomeName> =
@@ -1855,27 +1866,7 @@ pub(super) fn named_rows<'c>(
                 ..
             } if own.field() == via.field() && also.is_empty() && outcome.error.is_some() => {
                 let _open = opening(ir, command, via.field()).ok_or_else(unarranged)?;
-                let truth = |node: &Arrangement| {
-                    subject_fact::guard_truth_with(
-                        ir,
-                        entity,
-                        &node.settled,
-                        &node.unwritten,
-                        Some(&node.state),
-                        predicate,
-                        None,
-                    ) == Truth::True
-                        && leaves_to(ir, (command, outcome), (via.field(), entity, node), None)
-                            .is_ok_and(|leaves| leaves == Truth::True)
-                };
-                search_rows(
-                    ir,
-                    entity,
-                    actors,
-                    (at, None),
-                    &predicates_over(command, via.field()),
-                    |node| Ok(truth(node)),
-                )
+                refused_over(ir, (command, outcome, predicate), (via, entity), actors, at)
             }
             // The missing row is named by an identity no row carries ([`missing_named`]).
             ResolvedCondition::Related {
@@ -1887,32 +1878,189 @@ pub(super) fn named_rows<'c>(
             ResolvedCondition::Related { via: own, .. } if own.field() == via.field() => {
                 return Err(unarranged());
             }
+            // The row `outcome`'s own row set selects by the identity this field names.
+            _ if selected.is_some_and(|(field, _)| field == via.field()) => {
+                let (_, selects) = selected.ok_or_else(unarranged)?;
+                refused_over(ir, (command, outcome, selects), (via, entity), actors, at)
+            }
             // A row a refusal answered after `outcome` holds on, where `later` asks for one.
-            _ if later & (1 << index) != 0 => Some(
+            _ if later & (1 << index) != 0 => Some((
                 later_row(ir, (command, outcome), (via, entity), actors, at)
                     .ok_or_else(unarranged)?,
-            ),
-            // A row every branch over it passes, where one leaves `outcome` to answer, so the
-            // command creating the row set's rows can be sent naming it too; else one on which
-            // nothing over it answers before `outcome`.
-            _ => command
-                .outcomes
-                .iter()
-                .filter(|accepting| accepting.error.is_none())
-                .find_map(|accepting| {
-                    beside_row(ir, (command, accepting), (via, entity), actors, (at, true))
-                })
-                .filter(|row| {
-                    leaves_to(ir, (command, outcome), (via.field(), entity, row), None)
-                        .is_ok_and(|leaves| leaves == Truth::True)
-                })
-                .or_else(|| beside_row(ir, (command, outcome), (via, entity), actors, (at, true))),
+                false,
+            )),
+            _ => serving_beside(ir, (command, outcome), (via, entity), actors, at),
         };
-        let row = row.ok_or_else(|| beside_refused((command, outcome), (via, entity)))?;
+        let (row, left_to_input) =
+            row.ok_or_else(|| beside_refused((command, outcome), (via, entity)))?;
+        if left_to_input {
+            steered.push(via.field());
+        }
         named.push((via.field(), row));
         read.push(entity);
     }
-    Ok(named)
+    Ok(NamedRows { named, steered })
+}
+
+/// Whether a branch of `command` over the row `field` names compares its stored fields with the
+/// input, so the row that leaves a branch to answer depends on the input sent.
+fn reads_input_over(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    (field, entity): (&str, &EntityHandle),
+) -> bool {
+    predicates_over(command, field)
+        .iter()
+        .any(|predicate| subject_fact::reads_input(ir, entity, predicate))
+}
+
+/// The row [`named_rows`] names through `via` for `outcome`, which refuses with `predicate` over
+/// that row's stored fields, or whose own row set selects that row on `predicate`: one on which the
+/// predicate holds and no branch over the row answering before `outcome` does, whatever the input;
+/// else, where a branch over it reads the input, one on which neither is known to fail without it,
+/// `true` beside it, for the input to decide. The search is steered toward the predicate too.
+fn refused_over(
+    ir: &EssIr,
+    (command, outcome, predicate): (&ResolvedCommand, &ResolvedOutcome, &Predicate),
+    (via, entity): (&ResolvedRelatedVia, &EntityHandle),
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+    at: usize,
+) -> Option<(Arrangement, bool)> {
+    let truth = |node: &Arrangement| {
+        subject_fact::guard_truth_with(
+            ir,
+            entity,
+            &node.settled,
+            &node.unwritten,
+            Some(&node.state),
+            predicate,
+            None,
+        )
+        .and(
+            leaves_to(ir, (command, outcome), (via.field(), entity, node), None)
+                .unwrap_or(Truth::False),
+        )
+    };
+    let mut predicates = predicates_over(command, via.field());
+    if !predicates.contains(predicate) {
+        predicates.push(predicate.clone());
+    }
+    let search = |takes: &dyn Fn(Truth) -> bool| {
+        search_rows(ir, entity, actors, (at, None), &predicates, |node| {
+            Ok(takes(truth(node)))
+        })
+    };
+    search(&|truth| truth == Truth::True)
+        .map(|row| (row, false))
+        .or_else(|| {
+            reads_input_over(ir, command, (via.field(), entity))
+                .then(|| search(&|truth| truth != Truth::False))
+                .flatten()
+                .map(|row| (row, true))
+        })
+}
+
+/// The row [`named_rows`] names through `via` for `outcome` where no branch over it decides the
+/// scenario: one every branch over it passes, where it leaves `outcome` to answer, so the command
+/// creating the row set's rows can be sent naming it too; else one on which nothing over it
+/// answers before `outcome`. Each whatever the input; else, where a branch over the row reads the
+/// input, each on which nothing is known to fail without it, `true` beside it, for the input to
+/// decide.
+fn serving_beside(
+    ir: &EssIr,
+    (command, outcome): (&ResolvedCommand, &ResolvedOutcome),
+    (via, entity): (&ResolvedRelatedVia, &EntityHandle),
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+    at: usize,
+) -> Option<(Arrangement, bool)> {
+    let serving = |strict: bool| {
+        command
+            .outcomes
+            .iter()
+            .filter(|accepting| accepting.error.is_none())
+            .find_map(|accepting| {
+                beside_row(
+                    ir,
+                    (command, accepting),
+                    (via, entity),
+                    actors,
+                    (at, strict),
+                )
+            })
+            .filter(|row| {
+                leaves_to(ir, (command, outcome), (via.field(), entity, row), None)
+                    .is_ok_and(|leaves| leaves == Truth::True || !strict && leaves != Truth::False)
+            })
+            .or_else(|| beside_row(ir, (command, outcome), (via, entity), actors, (at, strict)))
+    };
+    serving(true).map(|row| (row, false)).or_else(|| {
+        reads_input_over(ir, command, (via.field(), entity))
+            .then(|| serving(false))
+            .flatten()
+            .map(|row| (row, true))
+    })
+}
+
+/// The rows [`named_rows`] arranged for a scenario beside a row set.
+pub(super) struct NamedRows<'c> {
+    /// Each row by the input field naming it.
+    pub(super) named: Vec<(&'c str, Arrangement)>,
+    /// The input fields naming a row that leaves the branch to answer only for some inputs: the
+    /// input sent is chosen on the values those rows hold (`row_set::input_beside`).
+    pub(super) steered: Vec<&'c str>,
+}
+
+/// Whether, sent with `input`, the row `row` that `field` of `command` names leaves `outcome` to
+/// answer ([`leaves_to`]), and, where `outcome` refuses over that row's stored fields, its
+/// predicate holds there: the input [`named_rows`] leaves to be chosen on such a row.
+pub(super) fn serves_input(
+    ir: &EssIr,
+    (command, outcome): (&ResolvedCommand, &ResolvedOutcome),
+    (field, row): (&str, &Arrangement),
+    input: &BTreeMap<String, Node>,
+) -> bool {
+    let Some((_, entity)) = rows(command)
+        .into_iter()
+        .find(|(via, _)| via.field() == field)
+    else {
+        return false;
+    };
+    let own = match &outcome.condition {
+        ResolvedCondition::Related {
+            via,
+            test: ResolvedRelatedTest::Holds { predicate },
+            ..
+        } if via.field() == field => subject_fact::guard_truth_with(
+            ir,
+            entity,
+            &row.settled,
+            &row.unwritten,
+            Some(&row.state),
+            predicate,
+            Some((command, input)),
+        ),
+        _ => Truth::True,
+    };
+    own == Truth::True
+        && leaves_to(ir, (command, outcome), (field, entity, row), Some(input))
+            .is_ok_and(|leaves| leaves == Truth::True)
+}
+
+/// Every comparison a branch over the row `field` of `command` names makes with the input,
+/// grounded on the values `row` holds ([`subject_fact::grounded`]): literals the input search
+/// tries, as [`Around::hints`] are for a row arranged beside another.
+pub(super) fn grounded_on(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    (field, row): (&str, &Arrangement),
+) -> Vec<Predicate> {
+    rows(command)
+        .into_iter()
+        .find(|(via, _)| via.field() == field)
+        .map(|(_, entity)| {
+            subject_fact::grounded(ir, entity, &row.settled, &predicates_over(command, field))
+        })
+        .unwrap_or_default()
 }
 
 /// The inputs a `when:` equates ([`named_again`]): the refusal's own pairs, each later refusal's
