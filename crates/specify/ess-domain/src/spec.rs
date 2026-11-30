@@ -498,13 +498,16 @@ impl Specification {
 
     /// Replaces every authored predicate an `ess/22` source wrote with what its bare words name
     /// there (`docs/design/expression-family-source22.md`, A1). Nothing moves below `ess/22`. What it
-    /// refuses is an enum attribute read that names no value of the attribute (ess/23).
+    /// refuses is an enum attribute read that names no value of the attribute (ess/23), a String
+    /// compared with an unquoted operator between facts, and at every format an unquoted call that
+    /// is no function of one fact.
     fn resolve_written(
         &mut self,
         written: &crate::expression::lexical::Written,
     ) -> ValidationErrors {
         let registry = self.types_with_lifecycles(&mut ValidationErrors::new());
-        let mut refusals = ValidationErrors::new();
+        // At every format: an unquoted call is never the text it spells.
+        let mut refusals = crate::expression::lexical::unread_calls(self.system().format, written);
         let resolved =
             crate::expression::lexical::resolutions(self, &registry, written, &mut refusals);
         for (site, predicate) in resolved {

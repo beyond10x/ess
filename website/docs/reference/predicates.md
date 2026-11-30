@@ -485,7 +485,14 @@ takes. A function anywhere but a command guard is refused as
 `unsupported_construct`: an invariant, a view filter and a selector all refuse it.
 
 Quoted, `"base64url(…)"` is the text it spells in every format.
-Unquoted below `ess/27` it is refused naming `ess/27`. The canonical form is the operand `{expr:
+Unquoted below `ess/27` it is refused naming `ess/27`.
+
+Unquoted, a call is never text, in every format. A name that is no function, such as `hex(…)`,
+is refused as `undeclared_reference` naming the functions. Any other call that is no function of
+exactly one fact is refused as `type_mismatch`: `sha256(ascii(route), ascii(input.body))` takes
+two arguments, and `sha256(ascii(route + input.body))` reads two facts. No format reads an
+expression of several facts in a comparison. From `ess/22` the same holds for a String compared
+with an operator between facts, `digest != route + input.body`. The canonical form is the operand `{expr:
 "base64url(sha256(ascii(input.verifier)))"}`. The same functions compute a value under `{expr: …}`.
 
 Synthesis issues the stored value the input it sends computes for the accepting branch, and sends
