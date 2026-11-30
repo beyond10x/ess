@@ -81,13 +81,13 @@ fn ess_38_keeps_its_row_released_in_0_99_18_and_ess_37_keeps_its_released_row() 
     );
 }
 
-/// `ess/39` is open, unreleased and the newest, and its row says what it admits: the caller in every
+/// `ess/39` is the newest, released in 0.99.25, and its row says what it admits: the caller in every
 /// guard that reads rows (beyond10x/ess#636).
 #[test]
-fn ess_39_is_the_newest_and_unreleased_and_admits_the_caller_in_row_reading_guards() {
+fn ess_39_is_the_newest_and_released_in_0_99_25_and_admits_the_caller_in_row_reading_guards() {
     assert_eq!(SUPPORTED_FORMATS.last(), Some(&39));
     let last = FORMAT_HISTORY.last().unwrap();
-    assert_eq!((last.major, last.release), (39, None));
+    assert_eq!((last.major, last.release), (39, Some("0.99.25")));
     assert!(last.stricter.is_empty());
     let [added] = last.added else {
         panic!("ess/39 adds one construct: {:?}", last.added);
