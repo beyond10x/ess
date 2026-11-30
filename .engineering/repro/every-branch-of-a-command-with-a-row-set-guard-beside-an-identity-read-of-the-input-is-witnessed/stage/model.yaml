@@ -1,0 +1,112 @@
+format: ess/38
+system: repro
+version: v1
+domain: repro.stage
+summary: A unit enters a step of a plan the plan declares as data; a terminal step is not left.
+types:
+  - {name: repro.stage.PlanId, kind: newtype, of: String}
+  - {name: repro.stage.UnitId, kind: newtype, of: String}
+  - name: repro.stage.Step
+    kind: struct
+    fields:
+      - {name: name, type: String}
+      - {name: terminal, type: Boolean}
+entities:
+  - name: repro.stage.Plan
+    identity: {name: plan_id, type: repro.stage.PlanId}
+    fields:
+      - {name: steps, type: List<repro.stage.Step>}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open]}
+  - name: repro.stage.Unit
+    identity: {name: unit_id, type: repro.stage.UnitId}
+    fields:
+      - {name: label, type: String}
+      - {name: step, type: Optional<String>}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open]}
+errors:
+  - {name: repro.stage.PlanTaken, summary: A plan holds the identity., fields: []}
+  - {name: repro.stage.UnitTaken, summary: A unit holds the identity., fields: []}
+  - {name: repro.stage.NoPlan, summary: No plan holds the identity., fields: []}
+  - {name: repro.stage.UndeclaredStep, summary: The plan declares no step of the name., fields: []}
+  - {name: repro.stage.InTerminalStep, summary: The unit is in a terminal step of the plan., fields: []}
+events:
+  - name: repro.stage.PlanAdded
+    fields: [{name: plan_id, type: repro.stage.PlanId}]
+  - name: repro.stage.UnitAdded
+    fields: [{name: unit_id, type: repro.stage.UnitId}]
+  - name: repro.stage.StepEntered
+    fields: [{name: unit_id, type: repro.stage.UnitId}, {name: step, type: String}]
+actors:
+  - name: repro.stage.Clerk
+    may: [repro.stage.AddPlan, repro.stage.AddUnit, repro.stage.EnterStep, repro.stage.Plans, repro.stage.Units]
+commands:
+  - name: repro.stage.AddPlan
+    input:
+      - {name: plan_id, type: repro.stage.PlanId}
+      - {name: steps, type: List<repro.stage.Step>}
+    outcomes:
+      - {name: taken, existing_instance: true, error: repro.stage.PlanTaken}
+      - name: added
+        creates: repro.stage.Plan
+        instance: plan_id
+        sets: {steps: input.steps}
+        emits: [repro.stage.PlanAdded]
+        payload: {repro.stage.PlanAdded: {plan_id: input.plan_id}}
+  - name: repro.stage.AddUnit
+    input:
+      - {name: unit_id, type: repro.stage.UnitId}
+      - {name: label, type: String}
+    outcomes:
+      - {name: taken, existing_instance: true, error: repro.stage.UnitTaken}
+      - name: added
+        creates: repro.stage.Unit
+        instance: unit_id
+        sets: {label: input.label}
+        emits: [repro.stage.UnitAdded]
+        payload: {repro.stage.UnitAdded: {unit_id: input.unit_id}}
+  - name: repro.stage.EnterStep
+    input:
+      - {name: plan_id, type: repro.stage.PlanId}
+      - {name: unit_id, type: repro.stage.UnitId}
+      - {name: step, type: String}
+    outcomes:
+      - name: no-plan
+        when_related: {via: input.plan_id, exists: false}
+        error: repro.stage.NoPlan
+      - name: undeclared-step
+        when_related:
+          via: input.plan_id
+          predicate:
+            not:
+              exists: {in: steps, as: s, that: s.name == input.step}
+        error: repro.stage.UndeclaredStep
+      - name: in-terminal-step
+        when_related:
+          entity: repro.stage.Plan
+          where:
+            all:
+              - plan_id == input.plan_id
+              - defined(subject.step)
+              - exists: {in: steps, as: s, that: {all: [s.name == subject.step, s.terminal == true]}}
+          exists: true
+        error: repro.stage.InTerminalStep
+      - name: entered
+        updates: repro.stage.Unit
+        instance: unit_id
+        sets: {step: input.step}
+        emits: [repro.stage.StepEntered]
+        payload: {repro.stage.StepEntered: {unit_id: input.unit_id, step: input.step}}
+views:
+  - name: repro.stage.Plans
+    source: repro.stage.Plan
+    consistency: read_your_writes
+    fields:
+      - {name: plan_id, type: repro.stage.PlanId}
+      - {name: steps, type: List<repro.stage.Step>}
+  - name: repro.stage.Units
+    source: repro.stage.Unit
+    consistency: read_your_writes
+    fields:
+      - {name: unit_id, type: repro.stage.UnitId}
+      - {name: label, type: String}
+      - {name: step, type: Optional<String>}

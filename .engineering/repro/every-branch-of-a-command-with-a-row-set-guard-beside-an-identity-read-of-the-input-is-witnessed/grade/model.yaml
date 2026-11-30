@@ -1,0 +1,148 @@
+format: ess/38
+system: repro
+version: v1
+domain: repro.grade
+summary: A member is graded on a kind its guild declares, with a declared level, at most once per kind.
+types:
+  - {name: repro.grade.GuildId, kind: newtype, of: String}
+  - {name: repro.grade.MemberId, kind: newtype, of: String}
+  - {name: repro.grade.GradeId, kind: newtype, of: String}
+  - name: repro.grade.Kind
+    kind: struct
+    fields:
+      - {name: name, type: String}
+      - {name: levels, type: List<String>}
+entities:
+  - name: repro.grade.Guild
+    identity: {name: guild_id, type: repro.grade.GuildId}
+    fields:
+      - {name: kinds, type: List<repro.grade.Kind>}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open]}
+  - name: repro.grade.Member
+    identity: {name: member_id, type: repro.grade.MemberId}
+    fields:
+      - {name: label, type: String}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open]}
+  - name: repro.grade.Grade
+    identity: {name: grade_id, type: repro.grade.GradeId}
+    fields:
+      - {name: member_id, type: repro.grade.MemberId}
+      - {name: name, type: String}
+      - {name: level, type: String}
+    relations:
+      - {name: member, kind: references, target: repro.grade.Member, cardinality: one, via: member_id}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open]}
+errors:
+  - {name: repro.grade.GuildTaken, summary: A guild holds the identity., fields: []}
+  - {name: repro.grade.MemberTaken, summary: A member holds the identity., fields: []}
+  - {name: repro.grade.GradeTaken, summary: A grade holds the identity., fields: []}
+  - {name: repro.grade.NoGuild, summary: No guild holds the identity., fields: []}
+  - {name: repro.grade.NoMember, summary: No member holds the identity., fields: []}
+  - {name: repro.grade.UndeclaredKind, summary: The guild declares no kind of the name., fields: []}
+  - {name: repro.grade.UndeclaredLevel, summary: The guild declares the kind but not the level., fields: []}
+  - {name: repro.grade.KindTaken, summary: The member holds a grade of the kind already., fields: []}
+events:
+  - name: repro.grade.GuildAdded
+    fields: [{name: guild_id, type: repro.grade.GuildId}]
+  - name: repro.grade.MemberAdded
+    fields: [{name: member_id, type: repro.grade.MemberId}]
+  - name: repro.grade.Graded
+    fields: [{name: grade_id, type: repro.grade.GradeId}]
+actors:
+  - name: repro.grade.Clerk
+    may: [repro.grade.AddGuild, repro.grade.AddMember, repro.grade.GradeMember, repro.grade.Grades]
+commands:
+  - name: repro.grade.AddGuild
+    input:
+      - {name: guild_id, type: repro.grade.GuildId}
+      - {name: kinds, type: List<repro.grade.Kind>}
+    outcomes:
+      - {name: taken, existing_instance: true, error: repro.grade.GuildTaken}
+      - name: added
+        creates: repro.grade.Guild
+        instance: guild_id
+        sets: {kinds: input.kinds}
+        emits: [repro.grade.GuildAdded]
+        payload: {repro.grade.GuildAdded: {guild_id: input.guild_id}}
+  - name: repro.grade.AddMember
+    input:
+      - {name: member_id, type: repro.grade.MemberId}
+      - {name: label, type: String}
+    outcomes:
+      - {name: taken, existing_instance: true, error: repro.grade.MemberTaken}
+      - name: added
+        creates: repro.grade.Member
+        instance: member_id
+        sets: {label: input.label}
+        emits: [repro.grade.MemberAdded]
+        payload: {repro.grade.MemberAdded: {member_id: input.member_id}}
+  - name: repro.grade.GradeMember
+    input:
+      - {name: grade_id, type: repro.grade.GradeId}
+      - {name: guild_id, type: repro.grade.GuildId}
+      - {name: member_id, type: repro.grade.MemberId}
+      - {name: name, type: String}
+      - {name: level, type: String}
+    outcomes:
+      - {name: taken, existing_instance: true, error: repro.grade.GradeTaken}
+      - name: no-guild
+        when_related: {via: input.guild_id, exists: false}
+        error: repro.grade.NoGuild
+      - name: no-member
+        when_related: {via: input.member_id, exists: false}
+        error: repro.grade.NoMember
+      - name: undeclared-kind
+        when_related:
+          via: input.guild_id
+          predicate:
+            not:
+              exists: {in: kinds, as: k, that: k.name == input.name}
+        error: repro.grade.UndeclaredKind
+      - name: undeclared-level
+        when_related:
+          via: input.guild_id
+          predicate:
+            all:
+              - exists: {in: kinds, as: k, that: k.name == input.name}
+              - not:
+                  exists:
+                    in: kinds
+                    as: k
+                    that:
+                      all:
+                        - k.name == input.name
+                        - exists: {in: k.levels, as: l, that: l == input.level}
+        error: repro.grade.UndeclaredLevel
+      - name: kind-taken
+        when_related:
+          entity: repro.grade.Grade
+          where: {all: [member_id == input.member_id, name == input.name]}
+          exists: true
+        error: repro.grade.KindTaken
+      - name: graded
+        creates: repro.grade.Grade
+        instance: grade_id
+        sets: {member_id: input.member_id, name: input.name, level: input.level}
+        emits: [repro.grade.Graded]
+        payload: {repro.grade.Graded: {grade_id: input.grade_id}}
+views:
+  - name: repro.grade.Guilds
+    source: repro.grade.Guild
+    consistency: read_your_writes
+    fields:
+      - {name: guild_id, type: repro.grade.GuildId}
+      - {name: kinds, type: List<repro.grade.Kind>}
+  - name: repro.grade.Members
+    source: repro.grade.Member
+    consistency: read_your_writes
+    fields:
+      - {name: member_id, type: repro.grade.MemberId}
+      - {name: label, type: String}
+  - name: repro.grade.Grades
+    source: repro.grade.Grade
+    consistency: read_your_writes
+    fields:
+      - {name: grade_id, type: repro.grade.GradeId}
+      - {name: member_id, type: repro.grade.MemberId}
+      - {name: name, type: String}
+      - {name: level, type: String}

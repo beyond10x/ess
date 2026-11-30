@@ -708,3 +708,135 @@ fn absent_run(
         ]),
     ))
 }
+
+// A row set beside a row the input names whose predicate reads the input
+// (story:every-branch-of-a-command-with-a-row-set-guard-beside-an-identity-read-of-the-input-is-witnessed).
+
+/// `GradeMember` refuses a grade whose kind or level the guild the input names does not declare,
+/// comparing the guild's stored kinds with `input.name` and `input.level`, beside a row set over
+/// the member's grades. Before, the guild was sought before the input, for every input at once, so
+/// none was found and no branch of the command had a scenario.
+const GRADE: &str = include_str!(
+    "../../../../.engineering/repro/every-branch-of-a-command-with-a-row-set-guard-beside-an-identity-read-of-the-input-is-witnessed/grade/model.yaml"
+);
+
+/// `EnterStep` refuses, beside the plan the input names, a unit resting in a step its plan
+/// declares terminal: a row set over plans whose selector reads `defined(subject.step)` and
+/// `subject.step`, an `Optional` field only `EnterStep` writes. Before, every branch was refused
+/// as reading a subject field the steps leave undetermined.
+const STAGE: &str = include_str!(
+    "../../../../.engineering/repro/every-branch-of-a-command-with-a-row-set-guard-beside-an-identity-read-of-the-input-is-witnessed/stage/model.yaml"
+);
+
+/// What the refusal of a row the strict search found no row for said.
+const BESIDE_REFUSED: &str = "beside the row the scenario is arranged around";
+
+/// `text` with `before`, which it holds once, replaced by `after`.
+fn replaced(text: &str, before: &str, after: &str) -> String {
+    assert_eq!(text.matches(before).count(), 1, "written once: {before}");
+    text.replacen(before, after, 1)
+}
+
+/// `wanted` is synthesized and passes on the interpreted target.
+fn assert_passes(synthesized: &Synthesized, wanted: &str) {
+    let result = synthesized.results.get(wanted).unwrap_or_else(|| {
+        panic!(
+            "{wanted} is synthesized: {:#?}",
+            synthesized.results.keys().collect::<Vec<_>>()
+        )
+    });
+    assert_eq!(
+        result.status,
+        Status::Passed,
+        "{wanted} passes on the interpreted target: {:#?}",
+        result.diagnostics().collect::<Vec<_>>()
+    );
+}
+
+/// The status of `wanted` in `synthesized`'s suite run on the interpreter of `mutant`.
+fn status_on(synthesized: &Synthesized, mutant: &str, wanted: &str) -> Option<Status> {
+    let admitted = AdmittedSuite::from_suite(&synthesized.synthesis.suite)
+        .unwrap_or_else(|error| panic!("{error}"));
+    Runner::for_suite(admitted.suite())
+        .run_admitted(
+            &admitted,
+            &Interpreted::for_model(support_row_sets::model(mutant)),
+        )
+        .into_report()
+        .scenarios
+        .into_iter()
+        .find(|result| result.scenario.to_string() == wanted)
+        .map(|result| result.status)
+}
+
+/// No refusal of `synthesized` is the strict search for a row beside finding none.
+fn assert_no_beside_refusal(synthesized: &Synthesized) {
+    let beside: Vec<String> = synthesized
+        .synthesis
+        .refusals
+        .iter()
+        .map(|refusal| format!("{:?} {}", refusal.scenario, refusal.cause))
+        .filter(|refusal| refusal.contains(BESIDE_REFUSED))
+        .collect();
+    assert_eq!(beside, Vec::<String>::new(), "refused beside a row set");
+}
+
+/// The guild beside the row set is arranged first, and the input sent is chosen on the kinds it
+/// holds: the accepting branch and both refusals over the guild get a scenario that passes on the
+/// interpreter, and the one refusing an undeclared kind fails an interpreter that ignores
+/// `input.name` there.
+#[test]
+fn a_row_read_by_identity_whose_predicate_reads_the_input_is_named_beside_a_row_set() {
+    let synthesized = synthesized(GRADE);
+    assert_no_beside_refusal(&synthesized);
+    for branch in ["graded", "undeclared-kind"] {
+        assert_witnessed(
+            &synthesized,
+            &format!("repro.grade.GradeMember/outcome/{branch}"),
+        );
+    }
+    assert_passes(
+        &synthesized,
+        "repro.grade.GradeMember/outcome/undeclared-level",
+    );
+    let blind = replaced(
+        GRADE,
+        "            not:\n              exists: {in: kinds, as: k, that: k.name == input.name}\n",
+        "            not:\n              exists: {in: kinds, as: k, that: k.name != \"\"}\n",
+    );
+    assert_ne!(
+        status_on(
+            &synthesized,
+            &blind,
+            "repro.grade.GradeMember/outcome/undeclared-kind"
+        ),
+        Some(Status::Passed),
+        "an interpreter ignoring `input.name` passes `undeclared-kind`"
+    );
+}
+
+/// A selector reading `defined(subject.step)` beside `subject.step` selects no row while the unit
+/// holds no step: every branch decided on such a unit gets a scenario that passes on the
+/// interpreter, and `entered` fails an interpreter whose selector compares the absent step without
+/// testing it first.
+#[test]
+fn a_row_set_selector_over_an_absent_subject_field_selects_no_row() {
+    let synthesized = synthesized(STAGE);
+    assert_no_beside_refusal(&synthesized);
+    for branch in ["no-plan", "undeclared-step", "entered"] {
+        assert_witnessed(
+            &synthesized,
+            &format!("repro.stage.EnterStep/outcome/{branch}"),
+        );
+    }
+    let untested = replaced(STAGE, "              - defined(subject.step)\n", "");
+    assert_ne!(
+        status_on(
+            &synthesized,
+            &untested,
+            "repro.stage.EnterStep/outcome/entered"
+        ),
+        Some(Status::Passed),
+        "an interpreter comparing the absent step passes `entered`"
+    );
+}
