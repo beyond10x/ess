@@ -1,4 +1,4 @@
-#	models=512	lines=701
+#	models=515	lines=704
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	components=1
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	definition=6994335e6a9e9266f5f0ce33a640350814ba12cce3c4ce7439fe61643a3a9cdb:5797
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker-service	tracker.ops.Sample	create	recorded
@@ -381,6 +381,7 @@ crates/verify/ess-conformance/tests/fixtures/related-guard-unknown-instance.yaml
 crates/verify/ess-conformance/tests/fixtures/related-list-names-a-guarded-row.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/related-owner/system.yaml	ASSEMBLE
 crates/verify/ess-conformance/tests/fixtures/related-refusal-shadowed.yaml	components=0
+crates/verify/ess-conformance/tests/fixtures/related-row-field-compared-with-input.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/related-rows-quantifier.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/related-values-chained.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/relation-via-identity/system.yaml	ASSEMBLE
@@ -389,6 +390,7 @@ crates/verify/ess-conformance/tests/fixtures/response-union.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/restart.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/retained-commit.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/retained-replay.yaml	components=0
+crates/verify/ess-conformance/tests/fixtures/row-set-beside-an-optional-named-row.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/row-set-creator-predicate-guard.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/row-set-literal-and-input-list.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/row-set-refusal-beside-a-named-related-row.yaml	components=0
@@ -424,6 +426,7 @@ crates/verify/ess-conformance/tests/fixtures/subject-fact-complete-refusal.yaml	
 crates/verify/ess-conformance/tests/fixtures/subject-guard-copied-field.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/subject-guard-input.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/subject-history.yaml	components=0
+crates/verify/ess-conformance/tests/fixtures/subject-refusal-steered-input-beside-a-caller-guard.yaml	components=0
 crates/verify/ess-conformance/tests/fixtures/subject-state-source.yaml	components=1
 crates/verify/ess-conformance/tests/fixtures/subject-state-source.yaml	docs-service	REFUSED	3a47e494bbe0dc6de6360fca89a26008758a6f567e5c1a2b1074310b7ec8b5e0:1072
 crates/verify/ess-conformance/tests/fixtures/subject-state.yaml	components=0
