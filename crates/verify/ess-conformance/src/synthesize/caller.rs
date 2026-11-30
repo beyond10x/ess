@@ -34,9 +34,9 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ess_compiler::ir::{
-    EssIr, ResolvedCommand, ResolvedCondition, ResolvedField, ResolvedInstance, ResolvedOutcome,
-    ResolvedPayloadField, ResolvedPayloadValue, ResolvedRelatedVia, ResolvedRowSetTest,
-    ResolvedSubject,
+    EntityHandle, EssIr, ResolvedCommand, ResolvedCondition, ResolvedField, ResolvedInstance,
+    ResolvedOutcome, ResolvedPayloadField, ResolvedPayloadValue, ResolvedRelatedTest,
+    ResolvedRelatedVia, ResolvedRowSetTest, ResolvedSubject,
 };
 use ess_domain::command::caller_value::CALLER_NAMESPACE;
 use ess_domain::command::subject_fact::INPUT_NAMESPACE;
@@ -1189,18 +1189,7 @@ fn written(
                 .unwrap_or_default()
         })
         .collect();
-    let input = command.input.clone();
-    let fact = |roots: &[ResolvedField]| {
-        let roots = roots.to_vec();
-        move |path: &FactPath| {
-            (path.namespace() == CALLER_NAMESPACE
-                && path.segments().len() == 2
-                && !roots.iter().any(|field| field.name == CALLER_NAMESPACE))
-            .then(|| values.get(&path.segments()[1]))
-            .flatten()
-            .and_then(caller_fact)
-        }
-    };
+    let on_input = caller_operand(values, &command.input);
     for (outcome, stored) in command.outcomes.iter_mut().zip(&stored_roots) {
         for field in outcome
             .payload
@@ -1211,8 +1200,8 @@ fn written(
         {
             write_value(field, values);
         }
-        let on_input = fact(&input);
-        let on_stored = fact(stored);
+        write_row_reads(ir, outcome, values);
+        let on_stored = caller_operand(values, stored);
         match &mut outcome.condition {
             ResolvedCondition::When { predicate }
             | ResolvedCondition::ExternalWhen { predicate, .. } => {
@@ -1234,7 +1223,7 @@ fn written(
                     *input = write_predicate(input, &on_input);
                 }
             }
-            // The related row is another entity's, which reads no caller; its input guard may.
+            // The related rows are written by `write_row_reads`; the input guard beside them here.
             ResolvedCondition::Related { input, .. }
             | ResolvedCondition::RelatedSet { input, .. } => {
                 if let Some(input) = input {
@@ -1250,6 +1239,58 @@ fn written(
         }
     }
     command
+}
+
+/// What a guard over `roots` reads as `caller.<attribute>`: the literal fact `values` hold for the
+/// attribute, and nothing for any other path, or where a root named `caller` is read instead.
+fn caller_operand<'v>(
+    values: &'v BTreeMap<String, Node>,
+    roots: &[ResolvedField],
+) -> impl Fn(&FactPath) -> Option<FactValue> + 'v {
+    let shadowed = roots.iter().any(|field| field.name == CALLER_NAMESPACE);
+    move |path: &FactPath| {
+        (!shadowed && path.namespace() == CALLER_NAMESPACE && path.segments().len() == 2)
+            .then(|| values.get(&path.segments()[1]))
+            .flatten()
+            .and_then(caller_fact)
+    }
+}
+
+/// `outcome` with every caller read over the rows it reads written as `values` hold, each over
+/// its own entity's fields (ess/39, beyond10x/ess#636): a `when_related:` predicate and each
+/// `all:` row, a row set's `where:` and `forall:`, and a set effect's `where:`.
+fn write_row_reads(ir: &EssIr, outcome: &mut ResolvedOutcome, values: &BTreeMap<String, Node>) {
+    let over = |entity: &EntityHandle| caller_operand(values, &ir.entity(entity).fields);
+    if let Some(set) = &mut outcome.instances {
+        set.filter = write_predicate(&set.filter, &over(&set.entity));
+    }
+    for affect in &mut outcome.affects {
+        if let Some(filter) = &mut affect.filter {
+            *filter = write_predicate(filter, &over(&affect.entity));
+        }
+    }
+    match &mut outcome.condition {
+        ResolvedCondition::Related {
+            entity, test, also, ..
+        } => {
+            if let ResolvedRelatedTest::Holds { predicate } = test {
+                *predicate = write_predicate(predicate, &over(entity));
+            }
+            for row in also {
+                row.predicate = write_predicate(&row.predicate, &over(&row.entity));
+            }
+        }
+        ResolvedCondition::RelatedSet {
+            selection, test, ..
+        } => {
+            let on_row = over(&selection.entity);
+            selection.filter = write_predicate(&selection.filter, &on_row);
+            if let ResolvedRowSetTest::Forall(predicate) = test {
+                *predicate = write_predicate(predicate, &on_row);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A caller's value as the fact a guard compares, at the attribute's own type: a `Boolean` is a

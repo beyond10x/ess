@@ -91,8 +91,10 @@ check (`caller_value::row_guard`), so an attribute an actor lacks is refused as 
 its hint naming the actor, and an ordering or a literal is `unobservable_fact`. A row whose entity
 declares a field named `caller` keeps reading it. Below `ess/39` each such read is refused as
 `unsupported_format_version` naming `ess/39`. A related or row-set refusal guarded so is
-`decided_by_caller`; a set effect's `where:` selects rows and decides no branch. A value's selector
-(`{related: {entity, where}}` in `sets:` or `payload:`) reads no caller.
+`decided_by_caller`; a set effect's `where:` selects rows and decides no branch. The interpreted
+target reads the caller the command is sent as in each of these positions, a row set and a set
+effect included. A value's selector (`{related: {entity, where}}` in `sets:` or `payload:`) reads
+no caller.
 
 ## Compilation
 
@@ -145,7 +147,11 @@ Nothing else in synthesis knows what a caller is, and nothing has to (`synthesiz
    IR is read with the assigned caller's values written in (`EssIr::with_commands_rewritten`): a
    `{caller: …}` becomes the literal, a guard's `caller.<attribute>` the literal fact at the
    attribute's own type (a `Boolean` is a Boolean fact and a number a number, so it compares equal
-   to a stored field or input of that type). That model is synthesized by the ordinary path.
+   to a stored field or input of that type). From `ess/39` the guards that read rows are written
+   the same way, each over its own rows: a `when_related:` predicate and each `all:` element, a
+   row set's `where:` and `forall:`, and a set effect's `where:`. That model is synthesized by the
+   ordinary path, so the related row another caller's account holds is arranged as `first` and the
+   command refused to `second`.
 3. Every command step of the result is marked with its assigned caller.
 
 The suite is the assignment that sends everything as `first`. A branch it cannot reach — the refusal

@@ -2,7 +2,9 @@
 //! beyond10x/ess#168, `docs/design/caller-values.md`): the suite says which caller sends every
 //! command (suite/26), requires the refusal for a caller who is not the note's agent, and asserts
 //! that a note records its creator's account — each with the two callers' roles swapped too, so an
-//! implementation that answers one caller by name fails.
+//! implementation that answers one caller by name fails. From `ess/39` the same holds of a caller
+//! read in a guard that reads rows (beyond10x/ess#636): the related row, a row set and a set
+//! effect's `where:`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -634,5 +636,303 @@ fn a_when_guard_comparing_the_caller_with_an_input_is_witnessed_on_both_sides() 
                 "{id}: {input:?} as {caller:?}"
             );
         }
+    }
+}
+
+// ---- a caller read in a guard that reads rows (ess/39, beyond10x/ess#636) ----------------------
+
+/// The repro of beyond10x/ess#636: `Bind` refuses a parent another caller's account holds.
+const ROW_GUARDS: &str = include_str!("fixtures/caller-row-guards.yaml");
+
+const ELSEWHERE: &str = "example.g.Bind/outcome/elsewhere";
+const BOUND: &str = "example.g.Bind/outcome/bound";
+
+/// [`ROW_GUARDS`] with `elsewhere` written as a row-set guard: no parent of that identity in the
+/// caller's account. `Open` takes the parent's identity from its input, because a selector naming
+/// a generated identity has no arrangement of rows, with or without a caller read.
+fn row_set_guards() -> String {
+    edited(
+        ROW_GUARDS,
+        &[
+            (
+                "  - name: example.g.Open\n    input: []\n",
+                "  - name: example.g.Open\n    input: [{name: parent_id, type: example.g.ParentId}]\n",
+            ),
+            (
+                "          example.g.Opened: {parent_id: {generated: true}}\n",
+                "          example.g.Opened: {parent_id: input.parent_id}\n",
+            ),
+            (
+                "      - name: missing
+        when_related: {via: input.parent_id, exists: false}
+        error: example.g.ParentNotFound
+      - name: elsewhere
+        when_related: {via: input.parent_id, predicate: account_id != caller.account_id}
+",
+                "      - name: elsewhere
+        when_related: {entity: example.g.Parent, where: {all: [parent_id == input.parent_id, account_id == caller.account_id]}, exists: false}
+",
+            ),
+        ],
+    )
+}
+
+/// [`ROW_GUARDS`] with a set effect reading the caller: `Rename` relabels the caller's own parents.
+fn set_effect_guards() -> String {
+    edited(
+        ROW_GUARDS,
+        &[
+        (
+            "      - {name: account_id, type: String}\n    lifecycle: {initial: Open",
+            "      - {name: account_id, type: String}\n      - {name: label, type: String}\n    lifecycle: {initial: Open",
+        ),
+        (
+            "  - name: example.g.Open\n    input: []\n",
+            "  - name: example.g.Open\n    input: [{name: label, type: String}]\n",
+        ),
+        (
+            "        sets: {account_id: {caller: account_id}}\n",
+            "        sets: {account_id: {caller: account_id}, label: input.label}\n",
+        ),
+        (
+            "    may: [example.g.Open, example.g.Bind]",
+            "    may: [example.g.Open, example.g.Bind, example.g.Rename]",
+        ),
+        (
+            "errors:\n",
+            "  - name: example.g.Rename
+    input: [{name: label, type: String}]
+    outcomes:
+      - name: renamed
+        updates: example.g.Parent
+        instances: {where: account_id == caller.account_id}
+        sets: {label: input.label}
+        emits: [example.g.Renamed]
+        payload:
+          example.g.Renamed: {label: input.label}
+errors:\n",
+        ),
+        (
+            "events:\n",
+            "events:\n  - name: example.g.Renamed\n    fields:\n      - {name: label, type: String}\n",
+        ),
+        (
+            "      - {name: account_id, type: String}\n  - name: example.g.GrantDetails",
+            "      - {name: account_id, type: String}\n      - {name: label, type: String}\n  - name: example.g.GrantDetails",
+        ),
+        (
+            "      commands: [example.g.Open, example.g.Bind]\n    publishes:\n      events: [example.g.Opened, example.g.Bound]",
+            "      commands: [example.g.Open, example.g.Bind, example.g.Rename]\n    publishes:\n      events: [example.g.Opened, example.g.Bound, example.g.Renamed]",
+        ),
+        ],
+    )
+}
+
+/// `text` with each `(from, to)` replaced, each `from` found exactly once.
+fn edited(text: &str, edits: &[(&str, &str)]) -> String {
+    edits.iter().fold(text.to_owned(), |text, (from, to)| {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        text.replacen(from, to, 1)
+    })
+}
+
+/// Every command `scenario` sends, in order, with the account it is sent as.
+fn sent_accounts(scenario: &ConformanceScenario) -> Vec<(String, Node)> {
+    sent(scenario)
+        .into_iter()
+        .map(|(command, caller)| (command, caller["account_id"].clone()))
+        .collect()
+}
+
+/// The errors `scenario` expects, in order.
+fn expected_errors(scenario: &ConformanceScenario) -> Vec<String> {
+    scenario
+        .steps
+        .iter()
+        .filter_map(|step| match step {
+            ScenarioStep::ExpectError { error, .. } => Some(error.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The sends of `scenario` cut after each `Bind`: the accounts that opened a parent before it, and
+/// the account that sent it.
+fn binds(scenario: &ConformanceScenario) -> Vec<(Vec<Node>, Node)> {
+    let mut runs = Vec::new();
+    let mut opened = Vec::new();
+    for (command, account) in sent_accounts(scenario) {
+        match command.as_str() {
+            "example.g.Open" => opened.push(account),
+            "example.g.Bind" => runs.push((std::mem::take(&mut opened), account)),
+            other => panic!("unexpected command {other}"),
+        }
+    }
+    assert!(opened.is_empty(), "every run ends with its Bind");
+    runs
+}
+
+/// `refused` is sent by one caller on the parents another opened, and then with the roles swapped;
+/// `bound` by the caller that opened them, once as each caller.
+fn witnessed_by_two_callers(suite: &ConformanceSuite) {
+    let refused = binds(scenario(suite, ELSEWHERE));
+    assert_eq!(refused.len(), 2, "{refused:#?}");
+    for (opened, binder) in &refused {
+        assert!(!opened.is_empty(), "{refused:#?}");
+        assert!(opened.iter().all(|opener| opener != binder), "{refused:#?}");
+    }
+    assert_ne!(refused[0].1, refused[1].1, "the roles swap: {refused:#?}");
+    assert_eq!(
+        expected_errors(scenario(suite, ELSEWHERE)),
+        ["example.g.ParentNotFound", "example.g.ParentNotFound"]
+    );
+
+    let bound = binds(scenario(suite, BOUND));
+    assert_eq!(bound.len(), 2, "{bound:#?}");
+    for (opened, binder) in &bound {
+        assert!(!opened.is_empty(), "{bound:#?}");
+        assert!(opened.iter().all(|opener| opener == binder), "{bound:#?}");
+    }
+    assert_ne!(bound[0].1, bound[1].1, "each caller binds once: {bound:#?}");
+}
+
+#[test]
+fn issue_636_elsewhere_is_sent_by_a_second_caller_on_the_first_callers_parent() {
+    witnessed_by_two_callers(&suite(ROW_GUARDS));
+}
+
+#[test]
+fn issue_636_a_row_set_guard_reading_the_caller_is_witnessed_by_two_callers() {
+    witnessed_by_two_callers(&suite(&row_set_guards()));
+}
+
+#[test]
+fn issue_636_a_set_effect_reading_the_caller_changes_only_the_senders_rows() {
+    let suite = suite(&set_effect_guards());
+    let renamed = scenario(&suite, "example.g.Rename/outcome/renamed");
+    let sent = sent_accounts(renamed);
+    let opened: BTreeSet<&Node> = sent
+        .iter()
+        .filter(|(command, _)| command == "example.g.Open")
+        .map(|(_, account)| account)
+        .collect();
+    assert_eq!(opened.len(), 2, "one row per caller: {sent:#?}");
+}
+
+/// The interpreted target passes every scenario of `source`.
+fn passes_interpreted(source: &str) {
+    let suite = suite(source);
+    let admitted = AdmittedSuite::from_suite(&suite).unwrap();
+    let target = ess_conformance::interpret::Interpreted::for_model(ir(source));
+    let report = Runner::for_suite(admitted.suite())
+        .run_admitted(&admitted, &target)
+        .into_report();
+    let failed: Vec<_> = report
+        .scenarios
+        .iter()
+        .filter(|result| result.status != Status::Passed)
+        .collect();
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+fn issue_636_the_interpreted_target_passes_every_row_guard_model() {
+    passes_interpreted(ROW_GUARDS);
+    passes_interpreted(&row_set_guards());
+    passes_interpreted(&set_effect_guards());
+}
+
+/// The interpreted target, with every command of a scenario sent as the first caller of that
+/// scenario: a mutant that reads the caller of a guard as one fixed caller.
+struct FirstCallerFixed {
+    inner: ess_conformance::interpret::Interpreted,
+    first: RefCell<Option<BTreeMap<String, Node>>>,
+}
+
+impl FirstCallerFixed {
+    fn fixed(&self, mut request: SemanticCommandRequest) -> SemanticCommandRequest {
+        if let Some(caller) = &request.caller {
+            let first = self
+                .first
+                .borrow_mut()
+                .get_or_insert_with(|| caller.clone())
+                .clone();
+            request.caller = Some(first);
+        }
+        request
+    }
+}
+
+impl ConformanceTarget for FirstCallerFixed {
+    fn establish_entity(&self, request: EntitySetupRequest) -> Result<(), TargetError> {
+        self.inner.establish_entity(request)
+    }
+    fn identity(&self) -> Result<ImplementationIdentity, TargetError> {
+        self.inner.identity()
+    }
+    fn begin_scenario(&self, scenario: &ScenarioContext) -> Result<(), TargetError> {
+        *self.first.borrow_mut() = None;
+        self.inner.begin_scenario(scenario)
+    }
+    fn execute_command(
+        &self,
+        request: SemanticCommandRequest,
+    ) -> Result<SemanticCommandResult, TargetError> {
+        self.inner.execute_command(self.fixed(request))
+    }
+    fn execute_command_recorded(
+        &self,
+        request: SemanticCommandRequest,
+    ) -> RecordedCommandCompletion {
+        self.inner.execute_command_recorded(self.fixed(request))
+    }
+    fn query_view(&self, request: SemanticViewRequest) -> Result<SemanticViewResult, TargetError> {
+        self.inner.query_view(request)
+    }
+    fn observe_events(
+        &self,
+        request: EventObservationRequest,
+    ) -> Result<Vec<ObservedEvent>, TargetError> {
+        self.inner.observe_events(request)
+    }
+    fn configure_external_outcome(
+        &self,
+        request: ExternalOutcomeControl,
+    ) -> Result<(), TargetError> {
+        self.inner.configure_external_outcome(request)
+    }
+    fn redeliver_event(&self, request: RedeliveryRequest) -> Result<(), TargetError> {
+        self.inner.redeliver_event(request)
+    }
+    fn end_scenario(&self, scenario: &ScenarioContext) -> Result<(), TargetError> {
+        self.inner.end_scenario(scenario)
+    }
+}
+
+#[test]
+fn issue_636_a_target_reading_one_fixed_caller_fails_every_row_guard() {
+    for (source, witness) in [
+        (ROW_GUARDS.to_owned(), ELSEWHERE),
+        (row_set_guards(), ELSEWHERE),
+        (set_effect_guards(), "example.g.Rename/outcome/renamed"),
+    ] {
+        let suite = suite(&source);
+        let admitted = AdmittedSuite::from_suite(&suite).unwrap();
+        let mutant = FirstCallerFixed {
+            inner: ess_conformance::interpret::Interpreted::for_model(ir(&source)),
+            first: RefCell::default(),
+        };
+        let failed: Vec<String> = Runner::for_suite(admitted.suite())
+            .run_admitted(&admitted, &mutant)
+            .into_report()
+            .scenarios
+            .into_iter()
+            .filter(|result| result.status != Status::Passed)
+            .map(|result| result.scenario.to_string())
+            .collect();
+        assert!(
+            failed.iter().any(|id| id == witness),
+            "{witness}: {failed:#?}"
+        );
     }
 }

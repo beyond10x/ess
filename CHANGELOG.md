@@ -5,6 +5,7 @@
 ### Added
 
 - Format `ess/39`: every guard that reads rows reads the caller as `when_subject:` does. A `when_related:` predicate and each element of its `all:`, a row set's `where:` and `forall:`, and the `where:` of an `instances:` or `affects:` set effect compare `caller.<attribute>` with `==` or `!=` against a field, `when_related: {via: input.parent_id, predicate: account_id != caller.account_id}`. An attribute that an actor able to invoke the command does not declare is refused as `conflicting_declaration` or `undeclared_reference`, the hint naming the actor. A refusal guarded so is decided by the caller and answered `403`. Below `ess/39` each such read is refused as `unsupported_format_version` naming `ess/39`; a model without one keeps its IR bytes (beyond10x/ess#636).
+- Synthesis witnesses a caller read in a guard that reads rows with two callers: one opens the row, the other is refused on it, then the roles swap, and a set effect reading the caller changes only the sender's rows. The interpreted target reads the caller in a row set and a set effect (beyond10x/ess#636).
 
 ## [0.99.22] — 2026-11-29
 
