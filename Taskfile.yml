@@ -1132,9 +1132,22 @@ tasks:
         cargo run --quiet --locked --bin ess -- infra infra diagnose
         --path examples/k3d-dev-cluster/observation.json
 
+  release-cut:
+    desc: Release being cut — an untagged workspace version is verified as `release.yml` and `package.yml` verify the tag, FORMAT_HISTORY rows included.
+    cmds:
+      - |
+        version=$(cargo metadata --locked --no-deps --format-version 1 \
+          | jq -r '.packages[] | select(.name == "ess-cli") | .version')
+        if git rev-parse --quiet --verify "refs/tags/$version" > /dev/null; then
+          echo "$version is tagged already"
+          exit 0
+        fi
+        cargo xtask release verify "$version"
+
   release-check:
     cmds:
       - cargo xtask release verify
+      - task: release-cut
       - cargo xtask release notes --check
       - cargo test --package ess-conformance --locked --test synthesis_suite_bytes_table --no-run
       - cargo test --package ess-conformance --locked --test expression_a1 --test expression_a2 --test expression_a4 --test expression_arithmetic_and_time --test expression_distinct --test expression_format_suite40 --test expression_identity --test expression_roots --test expression_timestamp --test expression_utf8_bytes --no-run
