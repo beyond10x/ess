@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `ess specify validate` refuses unquoted text on the right of a comparison that is a call but no function of exactly one fact (`digest != hex(sha256(tuple(route, input.body)))`), in every format, and from `ess/22` a String compared with an operator between facts (`digest != route + input.body`), where each was kept as the text it spells: a name that is no function as `undeclared_reference` naming the functions, anything else as `type_mismatch`; quoted, the text is the literal it spells.
+
 ## [0.99.22] — 2026-11-29
 
 ### Fixed

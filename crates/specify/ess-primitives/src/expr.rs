@@ -215,6 +215,16 @@ impl Function {
             .find(|function| function.name() == name)
     }
 
+    /// Every name the language calls, `round` first and then [`Self::ALL`], each in backticks:
+    /// what a refusal of a name that is no function lists.
+    pub fn listed() -> String {
+        std::iter::once("round")
+            .chain(Self::ALL.iter().map(|function| function.name()))
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// Whether it is one of the digest and encoding functions (beyond10x/ess#584).
     pub fn is_digest(self) -> bool {
         matches!(self, Self::Sha256 | Self::Base64Url | Self::Ascii)
@@ -341,6 +351,20 @@ impl serde::Serialize for Expr {
 }
 
 impl Expr {
+    /// The first name `text` calls, in the order written, that is no function of the language
+    /// (`round` or one of [`Function::ALL`]); `None` where every call names one, or `text` does
+    /// not lex.
+    pub fn unknown_function(text: &str) -> Option<String> {
+        lex(text).ok()?.windows(2).find_map(|pair| match pair {
+            [Token::Word(name), Token::Open]
+                if name != "round" && Function::named(name).is_none() =>
+            {
+                Some(name.clone())
+            }
+            _ => None,
+        })
+    }
+
     /// Reads the compact text form.
     pub fn parse(text: &str) -> Result<Self, ExprError> {
         let tokens = lex(text)?;
@@ -1628,12 +1652,8 @@ impl Parser<'_> {
         }
         let Some(function) = Function::named(name) else {
             return Err(ExprError::new(format!(
-                "`{name}` is no function of the expression language; the functions are `round`, {}",
-                Function::ALL
-                    .iter()
-                    .map(|function| format!("`{}`", function.name()))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                "`{name}` is no function of the expression language; the functions are {}",
+                Function::listed()
             )));
         };
         let arguments = self.arguments(name)?;
