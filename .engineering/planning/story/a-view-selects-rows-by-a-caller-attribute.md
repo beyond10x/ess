@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:a-view-selects-rows-by-a-caller-attribute
 kind: story
-status: draft
+status: active
 title: A view may select rows by an attribute of the caller
 summary: caller.<attribute> in a view filter is ESS-VIEW-003 on 0.93.0 (adopter report)
 tags:
@@ -12,7 +12,10 @@ tags:
 relations:
 - serves: vision:O2
 - decomposes: epic:adopter-gaps-domain-language
-revision: 6
+revision: 10
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-30T01:31:18Z", actor: "human:timo", revision: 9}
+- {from: "proposed", to: "active", at: "2026-11-30T01:31:19Z", actor: "human:timo", revision: 10}
 ---
 ## Need
 
@@ -98,6 +101,14 @@ Decision of the fit review: defer. The need is real (a gap) and the design that 
 
 Recommended A. It is the model half of HC-D1 A and is not decided before it: whether the caller reaches a view at all is the owner's, security-marked.
 
+**HC-D1 = A, Timo 2026-11-30 ("all as you recommend", relayed by host-operator).** The owner's pick for how a selection that comes from the caller is stated (`decision-blocker:the-caller-reaches-a-view-or-a-route-only-through-declared-attributes`). Option A as the decision names it: through declared actor attributes only. A view filter reads `caller.<attribute>` (this story), a command reads `{caller: <attribute>}` and the guards that exist (released since 0.38.0), and the HTTP binding carries no source for it: the route has no parameter for the attribute, OpenAPI lists none and names the attribute under `x-ess-caller`. The attribute arrives through the authentication port. Cost: a retrofit models the account as an attribute and drops the parameter; a model that kept the parameter keeps a free input.
+
+What follows for this story: it is the model half of HC-D1 A and leaves draft. The caller stays a declared attribute, a view that reads it is read-granted only to actors that declare it, and the binding adds no source (options B and C of HC-D1 are not taken). Placement in a release is in `## Schedule`.
+
 ## Owed lines
 
 Owed to the requester of tenant isolation on a read (2026-11-29, a runtime answering what the interpreter answers): the id is owed to the requester, `story:a-view-selects-rows-by-a-caller-attribute` (draft, behind the owner's HC-D1), with the answer of the fit review: no caller-bound parameter and no caller in a view filter on 0.99.22 (ESS-VIEW-003), a view grant restricts the whole view by actor name and no rows, and a per-tenant view with its own actor gives per-tenant rows for a closed set of tenants. Not sent from the store.
+
+## Schedule
+
+Release **0.99.25** (2026-11-30, after HC-D1 = A, Timo, relayed by host-operator), with the three caller-attribute stories: `story:caller-attributes-are-readable-in-a-when-related-predicate`, `story:a-caller-read-in-a-row-reading-guard-is-witnessed-by-two-callers` and `story:generated-targets-answer-a-caller-read-in-a-row-reading-guard`. A view filter is one more row-reading position of the caller column of grid R (`docs/design/language-grids.md`), so this story is implemented after those three, on branch `feat/caller-row-guards`. A release number is a target, not a promise: if 0.99.25 ships without this story, this section is changed with the reason.
