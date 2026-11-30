@@ -395,7 +395,7 @@ pub fn workspace_bound(
         http_binding,
         &mut covered,
     ));
-    artifacts.extend(entry::artifacts(ir, plan, &layout, &seams));
+    artifacts.extend(entry::artifacts(ir, plan, &layout, &seams, &mut stubbed));
 
     assert_bijection(plan, &refusals, &seams, &covered, &stubbed);
 

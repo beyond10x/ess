@@ -5,9 +5,13 @@ use super::{
     layout::{Layout, Package},
     name, store, Emit,
 };
-use crate::{plan::SynthesisPlan, served::Reachable};
+use crate::{
+    plan::{Capability, SynthesisPlan},
+    served::Reachable,
+};
 use ess_compiler::ir::{EssIr, ResolvedComponent};
 use ess_gen::Artifact;
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 pub(super) fn artifacts(
@@ -15,6 +19,7 @@ pub(super) fn artifacts(
     plan: &SynthesisPlan,
     layout: &Layout,
     seams: &Seams,
+    stubbed: &mut BTreeSet<Capability>,
 ) -> Vec<Artifact> {
     let components = crate::rust::http::served(ir);
     if components.is_empty() {
@@ -45,7 +50,7 @@ pub(super) fn artifacts(
         STATIC,
     ));
     for component in components {
-        artifacts.push(binary(ir, plan, layout, seams, component));
+        artifacts.push(binary(ir, plan, layout, seams, component, stubbed));
     }
     artifacts
 }
@@ -56,14 +61,19 @@ fn binary(
     layout: &Layout,
     seams: &Seams,
     component: &ResolvedComponent,
+    stubbed: &mut BTreeSet<Capability>,
 ) -> Artifact {
     let collector = Emit::new(ir, layout, layout.behaviour(), None);
     let reachable = Reachable::of(ir, component);
+    let uses = behaviour::requirements(&collector, seams, Some(&reachable));
+    reachable.assert_planned(ir, plan, uses.assigned.values());
+    stubbed.extend(
+        reachable
+            .assigned(plan)
+            .map(|(capability, _)| capability.clone()),
+    );
     let mut unmet = reachable.obligations(plan);
-    unmet.extend(context::unmet(
-        ir,
-        &behaviour::requirements(&collector, seams, Some(&reachable)),
-    ));
+    unmet.extend(context::unmet(&uses));
     unmet.extend(
         seams
             .weakened

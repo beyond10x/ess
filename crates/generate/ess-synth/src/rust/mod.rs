@@ -250,7 +250,14 @@ fn emitted(
         &mut covered,
         &mut stubbed,
     ));
-    artifacts.extend(http::server_crate(ir, plan, &layout, http, &mut covered));
+    artifacts.extend(http::server_crate(
+        ir,
+        plan,
+        &layout,
+        http,
+        &mut covered,
+        &mut stubbed,
+    ));
 
     let planned: BTreeSet<Capability> = plan.generated().cloned().collect();
     assert_eq!(

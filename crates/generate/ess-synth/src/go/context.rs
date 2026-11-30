@@ -1,20 +1,18 @@
 //! Explicit generated context answers and named startup refusals.
 use super::{behaviour::Uses, Emit};
-use ess_compiler::ir::{EssIr, ResolvedBody, ResolvedTypeRef};
+use ess_compiler::ir::{ResolvedBody, ResolvedTypeRef};
 use ess_domain::types::Primitive;
 use std::{collections::BTreeSet, fmt::Write as _};
 
-pub(super) fn unmet(ir: &EssIr, uses: &Uses) -> BTreeSet<String> {
+/// The context answers a served entry still owes that the plan does not list: caller attributes
+/// and external branches. An assigned value the generated context cannot supply is a plan
+/// obligation, named by its place among the entry's planned obligations.
+pub(super) fn unmet(uses: &Uses) -> BTreeSet<String> {
     let mut unmet: BTreeSet<_> = uses
         .callers
         .values()
         .map(|(_, attribute)| format!("caller attribute: {attribute}"))
         .collect();
-    for reference in uses.assigned.values() {
-        if !crate::served::answered(ir, reference) {
-            unmet.insert(format!("assigned value: {reference}"));
-        }
-    }
     unmet.extend(
         uses.externals
             .iter()

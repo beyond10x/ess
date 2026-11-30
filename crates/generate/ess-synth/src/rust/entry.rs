@@ -1,11 +1,12 @@
 //! Generated executable wiring, with explicit caller policy and named startup refusals.
 use super::{behaviour, context, layout::Layout, name};
 use crate::{
-    plan::{SynthesisPlan, REGENERATE},
+    plan::{Capability, SynthesisPlan, REGENERATE},
     served::Reachable,
 };
 use ess_compiler::ir::{EssIr, ResolvedComponent};
 use ess_gen::Artifact;
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 pub(super) fn binary(
@@ -13,13 +14,18 @@ pub(super) fn binary(
     plan: &SynthesisPlan,
     layout: &Layout,
     component: &ResolvedComponent,
+    stubbed: &mut BTreeSet<Capability>,
 ) -> Artifact {
     let reachable = Reachable::of(ir, component);
+    let uses = behaviour::requirements(ir, plan, layout, Some(&reachable));
+    reachable.assert_planned(ir, plan, uses.assigned.values());
+    stubbed.extend(
+        reachable
+            .assigned(plan)
+            .map(|(capability, _)| capability.clone()),
+    );
     let mut unmet = reachable.obligations(plan);
-    unmet.extend(context::unmet(
-        ir,
-        &behaviour::requirements(ir, plan, layout, Some(&reachable)),
-    ));
+    unmet.extend(context::unmet(&uses));
     let server = Layout::crate_ident(layout.server_package());
     let types = Layout::crate_ident(layout.package());
     let system = Layout::crate_ident(layout.system_package());

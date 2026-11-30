@@ -616,7 +616,7 @@ fn fallible_context_names_do_not_collide_with_authored_types_or_commands() {
         refuses(
             &build(&text, target, "fallible-names"),
             &[
-                "assigned value: String",
+                "assigned value: notebook.notes.AddNote/added/payload[notebook.notes.NoteAdded].stamp",
                 "caller attribute: author",
                 "external branch answer",
             ],
@@ -665,6 +665,87 @@ func TestContextErrorsBeforeEffects(t *testing.T) {
 }
 "#;
 
+/// A value the specification leaves to the implementation and the generated context does not
+/// assign is an obligation of the plan, counted, listed in `PLAN.md` and named at startup by
+/// command, outcome and place: a required `String`, `Decimal` and enum, set or carried by an
+/// event, each written by `{generated: true}`. A UUID and an optional value are
+/// assigned by the generated context and owe nothing.
+#[test]
+fn a_value_the_generated_context_cannot_assign_is_a_counted_obligation_named_where_it_is_owed() {
+    let text = MODEL
+        .replace(
+            "  - {name: notebook.notes.NoteId, kind: newtype, of: Integer}",
+            "  - {name: notebook.notes.NoteId, kind: newtype, of: Integer}\n  - {name: notebook.notes.Reason, kind: enum, variants: [lost, moved]}",
+        )
+        .replace(
+            "      - {name: text, type: String}\n  - name: notebook.notes.NoteArchived",
+            "      - {name: text, type: String}\n      - {name: token, type: Uuid}\n      - {name: memo, type: Optional<String>}\n  - name: notebook.notes.NoteArchived",
+        )
+        .replace(
+            "      - {name: note_id, type: notebook.notes.NoteId}\nerrors:",
+            "      - {name: note_id, type: notebook.notes.NoteId}\n      - {name: weight, type: Decimal}\n      - {name: reason, type: notebook.notes.Reason}\nerrors:",
+        )
+        .replace(
+            "sets: {text: input.text}",
+            "sets: {text: {generated: true}}",
+        )
+        .replace(
+            "notebook.notes.NoteAdded: {note_id: input.note_id, text: input.text}",
+            "notebook.notes.NoteAdded: {note_id: input.note_id, text: {generated: true}, token: {generated: true}, memo: {generated: true}}",
+        )
+        .replace(
+            "notebook.notes.NoteArchived: {note_id: input.note_id}",
+            "notebook.notes.NoteArchived: {note_id: input.note_id, weight: {generated: true}, reason: {generated: true}}",
+        );
+    let owed = [
+        "notebook.notes.AddNote/added/payload[notebook.notes.NoteAdded].text",
+        "notebook.notes.AddNote/added/sets.text",
+        "notebook.notes.ArchiveNote/archived/payload[notebook.notes.NoteArchived].reason",
+        "notebook.notes.ArchiveNote/archived/payload[notebook.notes.NoteArchived].weight",
+    ];
+    for target in [Target::Rust, Target::Go] {
+        let synthesis = synthesize_for(&model(&text), target).unwrap();
+        let planned: Vec<_> = synthesis
+            .plan
+            .obligations()
+            .map(|(capability, _)| (capability.kind.describes(), capability.source.as_str()))
+            .collect();
+        assert_eq!(
+            planned,
+            owed.map(|source| ("assigned value", source)),
+            "{target:?}"
+        );
+        let markdown = synthesis.plan.to_markdown();
+        assert!(
+            markdown.contains("**4 obligations**"),
+            "{target:?}: {markdown}"
+        );
+        for source in owed {
+            assert!(
+                markdown.contains(&format!("| assigned value | `{source}` |")),
+                "{target:?}: {source} in {markdown}"
+            );
+        }
+        let entry = match target {
+            Target::Rust => "crates/notebook-server/src/bin/notes-server.rs",
+            _ => "cmd/notes-server/main.go",
+        };
+        let entry = &synthesis.artifacts[entry].contents;
+        for source in owed {
+            assert!(
+                entry.contains(&format!("assigned value: {source}")),
+                "{target:?}: {source} in {entry}"
+            );
+        }
+        for kind in ["String", "Decimal", "notebook.notes.Reason", "Uuid"] {
+            assert!(
+                !entry.contains(&format!("assigned value: {kind}")),
+                "{target:?}: a startup line names a type, not a place: {entry}"
+            );
+        }
+    }
+}
+
 #[test]
 fn other_assigned_values_and_external_answers_remain_named_obligations() {
     let assigned = MODEL
@@ -677,7 +758,10 @@ fn other_assigned_values_and_external_answers_remain_named_obligations() {
     for target in [Target::Rust, Target::Go] {
         refuses(
             &build(&assigned, target, "assigned"),
-            &["assigned value: String"],
+            &[
+                "assigned value: notebook.notes.AddNote/added/sets.text",
+                "assigned value: notebook.notes.AddNote/added/payload[notebook.notes.NoteAdded].text",
+            ],
         );
         refuses(
             &build(&external, target, "external"),
@@ -854,12 +938,12 @@ fn only_reachable_context_needs_prevent_a_component_from_starting() {
         );
         refuses(
             &build_at(&root, target, "notebook", "other", &[]),
-            &["assigned value: String"],
+            &["assigned value: notebook.other.Answer/answered/payload[notebook.other.Answered].answer"],
         );
         let root = emitted_ir(&linked, target, "reachable-context");
         refuses(
             &build_at(&root, target, "notebook", "notes", &[]),
-            &["assigned value: String"],
+            &["assigned value: notebook.other.Answer/answered/payload[notebook.other.Answered].answer"],
         );
     }
 }

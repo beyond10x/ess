@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `ess generate synthesize` counts a required value of a served command that the specification leaves to the implementation (`{generated: true}` over a `String`, `Decimal` or enum) as an `assigned value` obligation, lists it in `PLAN.md` and names it at the generated server's startup by command, outcome and place (`assigned value: notebook.notes.AddNote/added/sets.text`). The summary said `0 obligation(s)` while the server refused to start naming only the type (`assigned value: String`).
+
 ## [0.99.22] — 2026-11-29
 
 ### Fixed

@@ -130,6 +130,7 @@ pub(super) fn server_crate(
     layout: &Layout,
     binding: Option<&http::Binding>,
     covered: &mut BTreeSet<Capability>,
+    stubbed: &mut BTreeSet<Capability>,
 ) -> Vec<Artifact> {
     let components = served(ir);
     if components.is_empty() {
@@ -216,7 +217,7 @@ pub(super) fn server_crate(
             source: component.name.to_string(),
         });
         artifacts.push(surface_module(&server, component, &components));
-        artifacts.push(super::entry::binary(ir, plan, layout, component));
+        artifacts.push(super::entry::binary(ir, plan, layout, component, stubbed));
         artifacts.push(Artifact::new(
             format!("crates/{package}/src/{}.openapi.json", component.name),
             ess_gen::openapi::bound_json(ir, component, binding),

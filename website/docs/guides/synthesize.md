@@ -404,7 +404,10 @@ The memory context supplies random v4 UUIDs and timestamps from the system clock
 optional `{generated: true}` value absent. Before opening
 the listener, an entry refuses startup if its reachable commands, views or bindings still owe
 behavior, caller attributes, external decisions or assigned values of another type. Diagnostics
-name the missing answers. Unrelated components' context requirements do not prevent startup.
+name the missing answers. Each assigned value of another type is an `assigned value` obligation
+in the plan, counted in the summary, listed in `PLAN.md` and named at startup by command, outcome
+and place, for example `notebook.notes.AddNote/added/sets.text`.
+Unrelated components' context requirements do not prevent startup.
 To supply those answers, link a realization through the existing storage, context and `serve`
 callback ports. The generated executable is for ephemeral use: restarting it clears its stores.
 
