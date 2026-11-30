@@ -113,6 +113,7 @@ fn rows(target: &Interpreted) -> Vec<BTreeMap<String, Node>> {
     target
         .query_view(SemanticViewRequest {
             view: "demo.notes.Records".parse().unwrap(),
+            caller: None,
             params: BTreeMap::new(),
             consistency: ess_primitives::consistency::QueryConsistency::Current,
             correlation: CorrelationId::new("caller-test").unwrap(),

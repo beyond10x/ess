@@ -1,0 +1,52 @@
+format: ess/39
+system: example
+version: v1
+summary: A view answers the rows of the caller's own account.
+domain: example.v
+types:
+  - {name: example.v.NoteId, kind: newtype, of: Uuid}
+entities:
+  - name: example.v.Note
+    identity: {name: note_id, type: example.v.NoteId}
+    fields:
+      - {name: account_id, type: String}
+      - {name: text, type: String}
+    lifecycle: {initial: Kept, states: [Kept], terminal: [Kept], transitions: []}
+actors:
+  - name: example.v.User
+    attributes:
+      - {name: account_id, type: String}
+    may: [example.v.Write, example.v.MyNotes]
+commands:
+  - name: example.v.Write
+    input: [{name: text, type: String}]
+    outcomes:
+      - name: written
+        creates: example.v.Note
+        instance: note_id
+        sets: {account_id: {caller: account_id}, text: input.text}
+        emits: [example.v.Written]
+        payload:
+          example.v.Written: {note_id: {generated: true}}
+events:
+  - name: example.v.Written
+    fields:
+      - {name: note_id, type: example.v.NoteId}
+views:
+  - name: example.v.MyNotes
+    source: example.v.Note
+    consistency: read_your_writes
+    filter: account_id == caller.account_id
+    fields:
+      - {name: note_id, type: example.v.NoteId}
+      - {name: text, type: String}
+components:
+  - component: notes-service
+    summary: Holds every account's notes and answers each caller its own.
+    owns:
+      domains: [example.v]
+    accepts:
+      commands: [example.v.Write]
+    publishes:
+      events: [example.v.Written]
+    reached_by: network

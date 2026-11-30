@@ -565,6 +565,7 @@ fn dispatch(target: &impl ConformanceTarget, request: &Value) -> Result<Value, T
             };
             let result = target.query_view(SemanticViewRequest {
                 view: text("View").parse().unwrap(),
+                caller: None,
                 params: fields(&args["Params"]),
                 correlation,
                 deadline,

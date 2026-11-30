@@ -1077,6 +1077,7 @@ mod adversary_m5_pass1 {
             ess_conformance::interpret::Interpreted::for_model(model(&replaced(&text, ROW, "")))
                 .query_view(SemanticViewRequest {
                     view: "demo.status.FlagById".parse().unwrap(),
+                    caller: None,
                     params: BTreeMap::new(),
                     consistency: QueryConsistency::Current,
                     correlation: CorrelationId::new("absent-optional").unwrap(),
@@ -1145,6 +1146,7 @@ mod adversary_m5_pass1 {
         let target = ess_conformance::interpret::Interpreted::for_model(ir);
         let answer = target.query_view(SemanticViewRequest {
             view: "demo.status.FlagById".parse().unwrap(),
+            caller: None,
             params: BTreeMap::from([(
                 "id".into(),
                 Node::Text("00000000-0000-4000-8000-0000000005aa".into()),

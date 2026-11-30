@@ -26,18 +26,18 @@ disagree with the page today, and fails once it agrees, so the marker cannot out
 |---|---|---|
 | a command outcome's `when` | the command's input fields; from `ess/16` also `caller.<attribute>`, compared by `==` or `!=` with a field of the same type (see [read the caller's credential](../guides/specify/values-and-views.md#read-the-callers-credential)) | A branch without `when` is the default. |
 | a command outcome's `when_subject: {predicate: …}` (`ess/9`) | the declared stored fields of the entity the command addresses, read just before the command selects a branch; from `ess/15` also the command's input, as `input.<field>`; from `ess/16` also `caller.<attribute>`, compared by `==` or `!=` with a field of the same type (see [read the caller's credential](../guides/specify/values-and-views.md#read-the-callers-credential)) | `state` from `ess/18`, the held lifecycle state; not before. The input only through the `input.` prefix; see [comparing with the input](#comparing-a-stored-field-with-the-input). Conjunctive with `when`. A refusal may carry it without naming a subject; it reads the one its sibling branches name. |
-| a command outcome's `when_related: {via: input.<field>, predicate: …}` (`ess/18`) | the declared stored fields of the row of another entity whose identity `input.<field>` carries, read just before the command selects a branch, and the command's input as `input.<field>` | `state` from `ess/20`, the related row's held lifecycle state; not before. From `ess/22` `input.<field>` may be `Optional<…>`: checked only when present, and an absent reference selects no `when_related` branch; and `via` may be a bare stored field of the addressed subject, read as it was before the branch (see [a stored reference](#a-stored-reference)). From `ess/38` `input.<field>` may be `input.<path>` to a member of a struct input, a `List<…>` member included (see [a row named by a member of a struct input](#a-row-named-by-a-member-of-a-struct-input)). Keyed by that entity's identity only, one hop; from `ess/22` a lookup by any other field is the row-set form below. A missing row makes the predicate unknown, so it selects only the sibling `when_related: {via: …, exists: false}` branch, which the command must declare; from `ess/30` not over a stored reference the specification keeps present (see [a stored reference](#a-stored-reference)). Any branch may carry it, a `creates:` or a refusal naming no subject included; conjunctive with `when` except on the `exists: false` branch, which answers a missing row before any other below `ess/27`, and after the input refusals, the addressed record's existence and its held state from `ess/27` (the one precedence rule); from `ess/27` beside `unknown_instance:`, `when_subject:`, `when_subject_state:`, `when_state_changes:`, `input_absent:`, `wrong_state:` in any composition and an `external:` marked `before_row: true`, below it beside none of them. An `exists: false` over a row the input names answers before every present-row refusal over a different row, so declare it above them (or use `existing_instance:` for an identity the command creates); validation refuses the other order. See [a guard over another entity's row](#a-guard-over-another-entitys-row). |
-| a command outcome's `when_related: {entity, where, …}` (`ess/22`) | the rows of `entity` that `where` selects: each candidate row's declared fields, identity and held lifecycle state `state` bare, the command's input as `input.<field>`, the addressed subject as it was before the branch as `subject.<field>`, and `now` as the decision's one instant; `forall` reads the same over each selected row | The rows are the store just before the branch is selected; no row the outcome writes is one of them. `exists` is a Boolean, `count` one comparison (`eq`, `ne`, `lt`, `lte`, `gt`, `gte`) with a whole number, `forall` a second predicate, true of no rows. Conjunctive with `when`; never beside `via` or a `when_subject*` guard. See [a guard over the rows a selector selects](#a-guard-over-the-rows-a-selector-selects). |
-| a set effect's `instances: {where}` or `affects:` entry `where` (`ess/16`) | the candidate row's declared fields, the input as `input.<field>`; from `ess/27` its identity, from `ess/30` its held `state` | no `now`, window, `trimmed` or function |
+| a command outcome's `when_related: {via: input.<field>, predicate: …}` (`ess/18`) | the declared stored fields of the row of another entity whose identity `input.<field>` carries, read just before the command selects a branch, and the command's input as `input.<field>`; from `ess/39` also `caller.<attribute>`, compared by `==` or `!=` with a field of the same type (see [read the caller's credential](../guides/specify/values-and-views.md#read-the-callers-credential)) | `state` from `ess/20`, the related row's held lifecycle state; not before. From `ess/22` `input.<field>` may be `Optional<…>`: checked only when present, and an absent reference selects no `when_related` branch; and `via` may be a bare stored field of the addressed subject, read as it was before the branch (see [a stored reference](#a-stored-reference)). From `ess/38` `input.<field>` may be `input.<path>` to a member of a struct input, a `List<…>` member included (see [a row named by a member of a struct input](#a-row-named-by-a-member-of-a-struct-input)). Keyed by that entity's identity only, one hop; from `ess/22` a lookup by any other field is the row-set form below. A missing row makes the predicate unknown, so it selects only the sibling `when_related: {via: …, exists: false}` branch, which the command must declare; from `ess/30` not over a stored reference the specification keeps present (see [a stored reference](#a-stored-reference)). Any branch may carry it, a `creates:` or a refusal naming no subject included; conjunctive with `when` except on the `exists: false` branch, which answers a missing row before any other below `ess/27`, and after the input refusals, the addressed record's existence and its held state from `ess/27` (the one precedence rule); from `ess/27` beside `unknown_instance:`, `when_subject:`, `when_subject_state:`, `when_state_changes:`, `input_absent:`, `wrong_state:` in any composition and an `external:` marked `before_row: true`, below it beside none of them. An `exists: false` over a row the input names answers before every present-row refusal over a different row, so declare it above them (or use `existing_instance:` for an identity the command creates); validation refuses the other order. See [a guard over another entity's row](#a-guard-over-another-entitys-row). |
+| a command outcome's `when_related: {entity, where, …}` (`ess/22`) | the rows of `entity` that `where` selects: each candidate row's declared fields, identity and held lifecycle state `state` bare, the command's input as `input.<field>`, the addressed subject as it was before the branch as `subject.<field>`, and `now` as the decision's one instant; `forall` reads the same over each selected row; from `ess/39` also `caller.<attribute>`, compared by `==` or `!=` with a field of the same type (see [read the caller's credential](../guides/specify/values-and-views.md#read-the-callers-credential)) | The rows are the store just before the branch is selected; no row the outcome writes is one of them. `exists` is a Boolean, `count` one comparison (`eq`, `ne`, `lt`, `lte`, `gt`, `gte`) with a whole number, `forall` a second predicate, true of no rows. Conjunctive with `when`; never beside `via` or a `when_subject*` guard. See [a guard over the rows a selector selects](#a-guard-over-the-rows-a-selector-selects). |
+| a set effect's `instances: {where}` or `affects:` entry `where` (`ess/16`) | the candidate row's declared fields, the input as `input.<field>`; from `ess/27` its identity, from `ess/30` its held `state`; from `ess/39` also `caller.<attribute>`, compared by `==` or `!=` with a field of the same type (see [read the caller's credential](../guides/specify/values-and-views.md#read-the-callers-credential)) | no `now`, window, `trimmed` or function |
 | an aggregate's `where:` (`ess/22`) | the source row's fields | the rows of the group one measure reads |
 | an entity's `invariants` | the entity's own fields and its lifecycle `state` | Checked after every branch that creates or changes the entity. A required field an invariant reads must be set by every `creates:` branch, or declared `Optional<…>`; otherwise validate refuses it with `ESS-COMMAND-018`. |
 | a struct type's `invariants` | the struct's own fields | Same grammar, checked against the type. |
 | a newtype's `invariants` | the wrapped value, as `value` | For example `value != ""` on a newtype of `String`. |
-| a view's `filter` | the source entity's fields and its lifecycle `state`; from `ess/28` also a field, the identity or `state` of the row a reference of the source names, as `<reference>.<field>`, one hop | Selects the rows the view returns. A path through a reference is unknown where the reference is absent or names no row, and the row is then not shown; see [a view reads the row a reference names](../guides/specify/views.md#a-view-reads-the-row-a-reference-names). |
+| a view's `filter` | the source entity's fields and its lifecycle `state`; from `ess/28` also a field, the identity or `state` of the row a reference of the source names, as `<reference>.<field>`, one hop; from `ess/39` also `caller.<attribute>`, compared by `==` or `!=` with a field of the same type, the attribute declared by every actor whose `may` names the view | Selects the rows the view returns. A path through a reference is unknown where the reference is absent or names no row, and the row is then not shown; see [a view reads the row a reference names](../guides/specify/views.md#a-view-reads-the-row-a-reference-names). |
 | a binding cause's `where` (`ess/22`) | the triggering event's payload, as `event.<member>` | A bounded fragment: presence, `==`/`!=` of a String or enum leaf against a text literal and, from `ess/27`, of a Boolean leaf against `true` or `false`, and `all`/`any`/`not`. A bare Boolean path is no comparison. See [binding conditions](../guides/specify/binding-conditions.md). |
 | a binding selection's `where` | one list item's fields | A bounded fragment: presence, typed equality and inequality of a String or enum leaf and, from `ess/27`, of a Boolean leaf against `true` or `false`, `starts_with`/`ends_with`/`contains` of a non-empty text literal of at most 4096 bytes, and `all`/`any`/`not`. See [select ordered records in a binding](../guides/specify/binding-context.md#select-ordered-records-in-a-binding). |
 
-The `where` of a `{related: {entity, where, …}}` value reads as a row-set guard's does.
+The `where` of a `{related: {entity, where, …}}` value reads as a row-set guard's does, apart from the caller, which it does not read.
 
 Two outcome keys that look like guards are **not** predicates:
 
@@ -1783,6 +1783,12 @@ addressed row's existence and held state, before every accepting branch. A row-s
 accepts is taken in declaration order among the accepting branches, and the default only where every
 guard before it is decidedly false.
 
+Generated Rust and Go behaviour decides a row-set guard over every row the entity's storage port
+lists, a row of unknown membership kept as a possible member, and refuses a request the test leaves
+undecided as undeclared. A command that also addresses an existing row through its input, asks an
+`external:` branch, reads a row no component accepting it stores, or reads a selector construct the
+generated code does not decide stays a hand-written obligation, named.
+
 A row-set guard beside a `when_subject*` guard is refused as
 `unsupported_construct`. From `ess/32` one may sit beside rows the input names
 ([below](#a-row-set-beside-rows-the-input-names)), and below `ess/32` that pair is refused as
@@ -1860,8 +1866,7 @@ structs and is refused as `ESS-COMMAND-002`.
 
 Without such an equality, and on a command reading
 two selectors, synthesis reports
-`ESS-SYNTH-001` naming the branch. Generated Rust and Go keep such a command a hand-written
-obligation, naming the row set. Entity Runtime refuses it as `RowSetUnsupported`.
+`ESS-SYNTH-001` naming the branch. Entity Runtime refuses it as `RowSetUnsupported`.
 
 ### A row set beside rows the input names
 
@@ -1902,7 +1907,8 @@ The named rows' predicates must still be
 answered for every row without the row set: a row-set branch is credited with none of their cases,
 so without a default the command is refused as `non_exhaustive_branches` as before. Below
 `ess/32` the pair is refused as `unsupported_construct`, its message unchanged and its hint naming
-`ess/32`. Generated Rust and Go keep the command a hand-written obligation, named.
+`ess/32`. Generated Rust and Go keep a command reading several named rows, as this one does, a
+hand-written obligation, named; one named row beside a row set is generated.
 
 ### From `ess/27`: a test over each candidate's related rows
 
@@ -2006,9 +2012,8 @@ literal. Any other call, a `forall:` body and a set effect's filter keep their
 refusal naming `ess/29`.
 
 Synthesis arranges candidates with the field absent and written: a target that reads an absent
-value as false, or ignores the conjunct, answers a scenario differently. Generated Rust and Go keep
-such a command a hand-written obligation, naming its selector. Entity Runtime refuses it as
-`RowSetUnsupported`, as every row set.
+value as false, or ignores the conjunct, answers a scenario differently. Entity Runtime refuses it
+as `RowSetUnsupported`, as every row set.
 
 ## What synthesis can witness
 

@@ -20,6 +20,10 @@ const MARKED: &[(&str, &[&str])] = &[
         &["the_walkthrough_runs_the_npm_and_go_blocks_too"],
     ),
     (
+        "crates/generate/ess-synth/tests/adversary_selection_plan_w3_u2_pass1.rs",
+        &["adv_w3u2_p1_the_committed_witnesses_are_the_first_probe_models_each_swap_changes"],
+    ),
+    (
         "crates/generate/ess-synth/tests/declared_behaviour.rs",
         &[
             "narrowed_reads_and_mechanical_conversions_pass_their_suites_go",
@@ -33,12 +37,17 @@ const MARKED: &[(&str, &[&str])] = &[
             "adversary_rust_typed_parameters_and_orders_answer_as_the_interpreted_target",
             "conditional_measure_all_six_functions_execute_in_the_generated_go_queries",
             "conditional_measure_all_six_functions_execute_in_the_generated_rust_queries",
+            "the_generated_go_query_answers_each_caller_its_own_rows",
             "the_generated_queries_build_with_warnings_denied_and_pass_their_own_suite",
             "the_go_queries_build_and_pass_their_own_suite",
             "the_go_servers_of_the_workbench_views_answer_their_parameters_and_orders",
             "the_rust_servers_of_the_workbench_views_answer_their_parameters_and_orders",
             "the_single_crate_layout_passes_the_same_suite_with_its_server_feature",
         ],
+    ),
+    (
+        "crates/generate/ess-synth/tests/row_sets_generated.rs",
+        &["the_generated_go_row_set_guards_answer_as_the_interpreted_target"],
     ),
     (
         "crates/verify/ess-conformance/tests/adversary_244b_window_free_bytes.rs",

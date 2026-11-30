@@ -14,7 +14,9 @@ use std::sync::Arc;
 use ess_compiler::ir::EssIr;
 use ess_domain::name::QualifiedName;
 
-use super::{run, run_seeded, Assigned, InvocationModels, Who};
+use super::{
+    reader_values, run, run_seeded, send_reads_as_callers, Assigned, InvocationModels, Who,
+};
 use crate::synthesize::{Focus, Synthesis};
 
 /// One synthesis the merge reads.
@@ -152,7 +154,19 @@ pub(super) fn read(
                     seeds,
                 }
             };
-            crate::synthesize::synthesize_invocations(&models, Focus::About(command))
+            let mut synthesis =
+                crate::synthesize::synthesize_invocations(&models, Focus::About(command));
+            // The views are read from the arrangement's model, so every read is sent as its caller.
+            let arranging = if *reversed { Who::Second } else { Who::First };
+            for scenario in synthesis.suite.scenarios.values_mut() {
+                send_reads_as_callers(
+                    ir,
+                    &assigned.viewing,
+                    &|_, actor| reader_values(callers, arranging, actor),
+                    scenario,
+                );
+            }
+            synthesis
         }
     }
 }

@@ -82,6 +82,7 @@ fn rows(target: &Interpreted, view: &str) -> Vec<ViewRow> {
     target
         .query_view(SemanticViewRequest {
             view: view.parse().unwrap(),
+            caller: None,
             params: BTreeMap::new(),
             consistency: QueryConsistency::Current,
             correlation: context().correlation,

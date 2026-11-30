@@ -7072,6 +7072,50 @@ fn the_release_check_runs_the_synthesis_sources_stamp_test() {
     );
 }
 
+/// Pull request 867 (0.99.25) recorded no release for `ess/39` in `FORMAT_HISTORY` and passed
+/// `task release-check`, whose `cargo xtask release verify` names no version and so skips the format
+/// check; only the `Release being cut` step of CI, which named the workspace version, refused it.
+/// `release-check` runs `release-cut`, which verifies an untagged workspace version the way the
+/// tag's packaging does, and CI has no step of its own for it, so the local and the required gate
+/// are one command.
+#[test]
+fn the_release_check_verifies_a_release_being_cut_with_its_workspace_version() {
+    let taskfile = yaml("Taskfile.yml");
+    assert!(
+        direct_subtasks(&taskfile, "release-check")
+            .iter()
+            .any(|step| step == "release-cut"),
+        "`release-check` does not run `release-cut`"
+    );
+    let cut = shell_commands(&taskfile, "release-cut");
+    let [script] = cut.as_slice() else {
+        panic!("`release-cut` is not one script: {cut:?}");
+    };
+    assert!(
+        script.contains("select(.name == \"ess-cli\") | .version"),
+        "`release-cut` does not read the workspace version of ess-cli: {script}"
+    );
+    assert!(
+        script.contains("git rev-parse --quiet --verify \"refs/tags/$version\""),
+        "`release-cut` does not skip a tagged version: {script}"
+    );
+    assert!(
+        script.contains("cargo xtask release verify \"$version\""),
+        "`release-cut` does not verify the untagged version by name: {script}"
+    );
+    let ci = fs::read_to_string(workspace_root().join(".github/workflows/ci.yml")).expect("ci.yml");
+    assert!(
+        !ci.contains("cargo xtask release verify"),
+        "ci.yml verifies the release in a step of its own, apart from `task release-check`"
+    );
+    assert!(
+        direct_subtasks(&taskfile, "ci-lint")
+            .iter()
+            .any(|step| step == "release-check"),
+        "`ci-lint` does not run `release-check`"
+    );
+}
+
 /// The `--test` targets `command` names, in order.
 fn named_test_targets(command: &str) -> Vec<String> {
     let words: Vec<&str> = command.split_whitespace().collect();

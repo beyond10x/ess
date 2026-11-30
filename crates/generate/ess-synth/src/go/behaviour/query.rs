@@ -52,6 +52,18 @@ pub(super) fn method(
         .cloned()
         .zip(arguments.iter().map(|(ident, _)| ident.clone()))
         .collect();
+    // Each caller attribute the filter reads, bound before the rows to a local named apart from
+    // everything above (ess/39).
+    let callers: Vec<(String, String)> = view
+        .filter
+        .as_ref()
+        .map(|filter| view_query::caller_attributes(entity, filter))
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+        .map(|(position, attribute)| (attribute, fresh(&reserved, &format!("caller{position}"))))
+        .collect();
+    reserved.extend(callers.iter().map(|(_, local)| local.clone()));
     let mut query = Query {
         emit,
         view,
@@ -62,6 +74,7 @@ pub(super) fn method(
         receiver,
         next: 0,
         params,
+        callers,
     };
     query.body(&storages[&entity.name]);
     let method = emit.layout.declared(&view.name);
@@ -90,6 +103,9 @@ struct Query<'a, 'u> {
     next: usize,
     /// The view's parameters, each with the identifier its argument is bound to.
     params: Vec<(ResolvedField, String)>,
+    /// The caller attributes `filter:` reads, each with the local it is bound to before the rows
+    /// (ess/39).
+    callers: Vec<(String, String)>,
 }
 
 impl<'a> Query<'a, '_> {
@@ -98,6 +114,49 @@ impl<'a> Query<'a, '_> {
         let candidate = format!("{base}{}", self.next);
         self.next += 1;
         fresh(self.reserved, &candidate)
+    }
+
+    /// Each caller attribute `filter:` reads (ess/39), read once from the context port before the
+    /// rows into its bound local: a read sent as no caller that states one is refused, named by
+    /// the attribute and the view, as the interpreted target refuses it, never answered with the
+    /// rows of no one or of everyone.
+    fn callers(&mut self) {
+        for (attribute, local) in self.callers.clone() {
+            let path = ess_primitives::facts::FactPath::from_segments([
+                ess_domain::command::caller_value::CALLER_NAMESPACE,
+                attribute.as_str(),
+            ]);
+            let resolved = crate::determined::resolve(
+                self.emit.ir,
+                &Env::Row(self.entity, &self.view.params),
+                &path,
+            )
+            .expect("the plan admitted only caller attributes an actor declares");
+            let method =
+                super::caller_method(self.emit, self.uses, &attribute, &resolved.root_type);
+            let (found, error) = (self.temp("found"), self.temp("contextErr"));
+            self.lines.push(&format!(
+                "// `caller.{attribute}`, of the caller the read is sent as: read once, before the \
+                 rows."
+            ));
+            super::context_read(
+                &mut self.lines,
+                self.receiver,
+                &method,
+                "",
+                &[&local, &found],
+                &error,
+            );
+            self.lines.open(&format!("if !{found} {{"));
+            self.lines.push(&format!(
+                "return nil, UnmetContext({})",
+                go_string(&format!(
+                    "caller attribute: {attribute}, read by {}",
+                    self.view.name
+                ))
+            ));
+            self.lines.close("}");
+        }
     }
 
     /// A fixed local name, moved out of the way of every package name.
@@ -120,6 +179,7 @@ impl<'a> Query<'a, '_> {
             command: None,
             row_entity: Some(self.entity),
             params: self.params.clone(),
+            callers: self.callers.clone(),
         }
     }
 
@@ -136,6 +196,7 @@ impl<'a> Query<'a, '_> {
         let view = self.view;
         let listed = self.local("listed");
         let receiver = self.receiver;
+        self.callers();
         self.lines
             .push(&format!("{listed} := {receiver}.ports.{storage}.List()"));
         let kept = if let Some(filter) = &view.filter {

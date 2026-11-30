@@ -236,12 +236,8 @@ fn a_same_named_optional_stored_field_does_not_gate_an_event_payload() {
         write_tree(&scratch.0, &synthesis);
         match target {
             Target::Rust => {
-                let target_dir = scratch.0.join("target");
-                let (built, log) = cargo(
-                    &scratch.0,
-                    &target_dir,
-                    &["check", "--workspace", "--all-targets"],
-                );
+                let (built, log) =
+                    cargo(&scratch.0, &["check", "--workspace", "--all-targets"], None);
                 assert!(built, "the generated Rust payload behavior builds:\n{log}");
             }
             Target::Go => {
@@ -288,12 +284,8 @@ fn required_and_creation_struct_payloads_still_build_in_rust_and_go() {
             write_tree(&scratch.0, &synthesis);
             match target {
                 Target::Rust => {
-                    let target_dir = scratch.0.join("target");
-                    let (built, log) = cargo(
-                        &scratch.0,
-                        &target_dir,
-                        &["check", "--workspace", "--all-targets"],
-                    );
+                    let (built, log) =
+                        cargo(&scratch.0, &["check", "--workspace", "--all-targets"], None);
                     assert!(built, "the generated Rust {label} payload builds:\n{log}");
                 }
                 Target::Go => {
@@ -723,7 +715,8 @@ fn plan_contract_states_existing_instance_exception_for_related_commands() {
 }
 
 /// A command with an input refusal, a `before_row: true` external, `existing_instance:`, a missing
-/// related row and a present one, in source format `format`; its obligation contract. Below
+/// related row and a present one, in source format `format`; its obligation contract. The shelf's
+/// `aisle`, read from the one rack a selector selects, keeps the command owed in every format. Below
 /// `ess/27`, which refuses `before_row:` beside `when_related:` and a row set beside a named row,
 /// the external is answered in declaration order and the row-set refusal is left out.
 fn one_rule_contract(format: &str) -> String {
@@ -740,7 +733,7 @@ fn one_rule_contract(format: &str) -> String {
     let plan = SynthesisPlan::of(&compile_text(&text));
     match plan.disposition_of(CapabilityKind::CommandBehavior, "depot.racks.AddShelf") {
         Some(SynthesisDisposition::Obligation(obligation)) => obligation.contract.clone(),
-        other => panic!("an `external:` branch keeps the command owed: {other:?}"),
+        other => panic!("the value read from a selected row keeps the command owed: {other:?}"),
     }
 }
 
@@ -765,6 +758,7 @@ entities:
       - {{name: rack_id, type: depot.racks.RackId}}
       - {{name: slot, type: String}}
       - {{name: label, type: String}}
+      - {{name: aisle, type: String}}
     relations:
       - {{name: rack, kind: references, target: depot.racks.Rack, cardinality: one, via: rack_id}}
     lifecycle: {{initial: Stocked, states: [Stocked], terminal: [Stocked]}}
@@ -797,7 +791,11 @@ commands:
       - name: added
         creates: depot.racks.Shelf
         instance: shelf_id
-        sets: {{rack_id: input.rack_id, slot: input.slot, label: input.label}}
+        sets:
+          rack_id: input.rack_id
+          slot: input.slot
+          label: input.label
+          aisle: {{related: {{entity: depot.racks.Rack, where: rack_id == input.rack_id, field: aisle}}}}
         emits: [depot.racks.ShelfAdded]
         payload:
           depot.racks.ShelfAdded: {{shelf_id: input.shelf_id}}
@@ -1394,18 +1392,73 @@ fn write_tree(root: &Path, synthesis: &ess_synth::Synthesis) {
     }
 }
 
-/// Runs cargo offline in `directory`, with warnings denied, returning its combined output.
-fn cargo(directory: &Path, target: &Path, arguments: &[&str]) -> (bool, String) {
-    let output = Command::new(std::env::var_os("CARGO").expect("Cargo supplies its executable"))
+/// Runs cargo offline in `directory`, with warnings denied, in the target directory the generated
+/// Rust workspaces of this crate's tests share (`shared_target`), returning its combined output.
+/// When it succeeds and `binary` names one, the binary of that name is copied to its path before
+/// the directory is let go. The directory's own crates (the generated ones, and a harness) are
+/// cleaned first: another test's tree names its crates alike.
+fn cargo(directory: &Path, arguments: &[&str], binary: Option<(&str, &Path)>) -> (bool, String) {
+    let cargo = std::env::var_os("CARGO").expect("Cargo supplies its executable");
+    let locked = Command::new(&cargo)
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(directory)
+        .output()
+        .expect("cargo runs");
+    if !locked.status.success() {
+        return (false, String::from_utf8_lossy(&locked.stderr).into_owned());
+    }
+    let shared = related::shared_target::SharedTarget::acquire(
+        &std::fs::read_to_string(directory.join("Cargo.lock")).expect("the lock reads"),
+    );
+    if shared.has_builds() {
+        let metadata = Command::new(&cargo)
+            .args(["metadata", "--offline", "--format-version", "1"])
+            .current_dir(directory)
+            .output()
+            .expect("cargo metadata runs");
+        assert!(
+            metadata.status.success(),
+            "{}",
+            String::from_utf8_lossy(&metadata.stderr)
+        );
+        let metadata: serde_json::Value =
+            serde_json::from_slice(&metadata.stdout).expect("metadata JSON");
+        let mut clean = Command::new(&cargo);
+        clean
+            .args(["clean", "--offline", "--target-dir"])
+            .arg(shared.directory())
+            .current_dir(directory);
+        for package in metadata["packages"].as_array().expect("packages") {
+            if package["source"].is_null() {
+                clean
+                    .arg("--package")
+                    .arg(package["name"].as_str().expect("a name"));
+            }
+        }
+        let cleaned = clean.output().expect("cargo clean runs");
+        assert!(
+            cleaned.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cleaned.stderr)
+        );
+    }
+    let output = Command::new(&cargo)
         .args(arguments)
         .arg("--offline")
+        .arg("--target-dir")
+        .arg(shared.directory())
         .current_dir(directory)
-        .env("CARGO_TARGET_DIR", target)
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env("RUSTFLAGS", "-D warnings")
         .env("CARGO_INCREMENTAL", "0")
         .env_remove("RUSTC_WRAPPER")
         .output()
         .expect("cargo runs");
+    if let (true, Some((name, to))) = (output.status.success(), binary) {
+        std::fs::copy(shared.directory().join("debug").join(name), to)
+            .expect("the binary copies out");
+    }
     (
         output.status.success(),
         format!(
@@ -1514,20 +1567,19 @@ fn run_suite(
     )
     .expect("write");
     std::fs::write(harness.join("src/main.rs"), harness_source).expect("write the harness");
-    let target = scratch.0.join("target");
+    let binary = scratch.0.join("harness-binary");
 
-    let (built, log) = cargo(&tree, &target, check);
+    let (built, log) = cargo(&tree, check, None);
     assert!(
         built,
         "the generated {label} builds with -D warnings:\n{log}"
     );
-    let (built, log) = cargo(&harness, &target, &["build"]);
+    let (built, log) = cargo(&harness, &["build"], Some(("harness", &binary)));
     assert!(
         built,
         "the harness builds against the generated ports:\n{log}"
     );
 
-    let binary = target.join("debug/harness");
     let through_port = run_through(ir, &binary, &["port".to_owned()], "the component's port");
     assert_every_event_named_and_encoded(ir, &through_port);
     assert_absent_optional_increment_is_atomic(&through_port);
@@ -2754,11 +2806,11 @@ fn a_related_row_no_accepting_component_stores_stays_owed() {
 const IDENTITY_BESIDE_REPRO: &str =
     include_str!("../../../specify/ess-domain/tests/fixtures/identity-beside-row-set.yaml");
 
-/// From `ess/32` an identity-addressed `when_related:` beside a row set validates (beyond10x/ess#554),
-/// and generated Rust and Go still read no row set: the command stays an obligation, named, and
-/// `AddPort` beside it is generated. With one named row, the row set is what keeps it owed.
+/// From `ess/32` an identity-addressed `when_related:` beside a row set validates (beyond10x/ess#554).
+/// With two named rows the command stays an obligation, named by the rows; with one, the row set
+/// beside it is generated too, and so is `AddPort`.
 #[test]
-fn identity_and_row_set_guards_stay_an_obligation() {
+fn identity_and_row_set_guards_are_generated_beside_one_named_row() {
     let at_32 = IDENTITY_BESIDE_REPRO.to_owned();
     assert!(at_32.starts_with("format: ess/32\n"));
     let one_row = at_32
@@ -2779,22 +2831,19 @@ fn identity_and_row_set_guards_stay_an_obligation() {
             1,
         );
     assert!(!one_row.contains("input.to_port, "), "{one_row}");
-    for (model, names) in [
-        (&at_32, "`when_related:`"),
-        (
-            &one_row,
-            "a guard over the rows a selector selects (`when_related: {entity, where, exists | \
-             count | forall}`)",
-        ),
-    ] {
+    for (model, names) in [(&at_32, Some("`when_related:`")), (&one_row, None)] {
         let ir = compile_text(model);
         let plan = SynthesisPlan::of(&ir);
-        match plan.disposition_of(CapabilityKind::CommandBehavior, "wiring.board.Connect") {
-            Some(SynthesisDisposition::Obligation(obligation)) => {
+        match (
+            plan.disposition_of(CapabilityKind::CommandBehavior, "wiring.board.Connect"),
+            names,
+        ) {
+            (Some(SynthesisDisposition::Obligation(obligation)), Some(names)) => {
                 let why = obligation.reason.describes();
                 assert!(why.contains(names), "names `{names}`, not: {why}");
             }
-            other => panic!("`wiring.board.Connect` stays an obligation, not {other:?}"),
+            (Some(SynthesisDisposition::Generated), None) => {}
+            (other, _) => panic!("`wiring.board.Connect` is {other:?}, expected {names:?}"),
         }
         assert_eq!(
             plan.disposition_of(CapabilityKind::CommandBehavior, "wiring.board.AddPort"),
@@ -3145,4 +3194,81 @@ fn narrowed_reads_and_mechanical_conversions_pass_their_suites_go() {
         let statuses = served_suite(text, case, Target::Go);
         related::assert_passes(&format!("Go {case}"), &statuses, outcomes);
     }
+}
+
+// ---- a caller read in a guard that reads rows (ess/39, beyond10x/ess#636) ----------------------
+
+/// The repro of beyond10x/ess#636: `Bind` refuses a parent another caller's account holds.
+const ROW_GUARDS: &str =
+    include_str!("../../../verify/ess-conformance/tests/fixtures/caller-row-guards.yaml");
+
+/// The generated Rust and Go behaviour of `Bind` reads the caller's account through the context
+/// port and compares the related row's with it.
+#[test]
+fn a_related_row_predicate_reading_the_caller_is_generated_over_the_context_port() {
+    let ir = compile_text(ROW_GUARDS);
+    assert_eq!(
+        SynthesisPlan::of(&ir).disposition_of(CapabilityKind::CommandBehavior, "example.g.Bind"),
+        Some(&SynthesisDisposition::Generated)
+    );
+    let rust = synthesize_for(&ir, Target::Rust).expect("Rust");
+    let behaviour = &rust.artifacts["crates/example-types/src/behaviour.rs"].contents;
+    let bind = &behaviour[behaviour.find("fn bind(").expect("Bind's behaviour")..];
+    let elsewhere = &bind[bind.find("// `elsewhere`").expect("its branch")..];
+    let elsewhere = &elsewhere[..elsewhere.find("// `bound`").expect("the next branch")];
+    assert!(
+        elsewhere.contains("related.data.account_id")
+            && elsewhere.contains("try_caller_account_id"),
+        "{elsewhere}"
+    );
+    let go = synthesize_for(&ir, Target::Go).expect("Go");
+    let behaviour = &go.artifacts["types/behaviour/behaviour.go"].contents;
+    let bind = &behaviour[behaviour
+        .find("func (b *Generated) Bind(")
+        .expect("Bind's behaviour")..];
+    let elsewhere = &bind[bind.find("// `elsewhere`").expect("its branch")..];
+    let elsewhere = &elsewhere[..elsewhere.find("// `bound`").expect("the next branch")];
+    assert!(
+        elsewhere.contains("related.Data.AccountId") && elsewhere.contains("readCallerAccountId"),
+        "{elsewhere}"
+    );
+}
+
+/// A row-set guard reading the caller is generated too: its selector reads the caller's account
+/// through the context port for each listed row.
+#[test]
+fn a_row_set_guard_reading_the_caller_is_generated_over_the_context_port() {
+    let text = ROW_GUARDS.replacen(
+        "        when_related: {via: input.parent_id, predicate: account_id != caller.account_id}\n",
+        "        when_related: {entity: example.g.Parent, where: {all: [parent_id == input.parent_id, account_id == caller.account_id]}, exists: false}\n",
+        1,
+    );
+    assert_ne!(text, ROW_GUARDS);
+    let ir = compile_text(&text);
+    assert_eq!(
+        SynthesisPlan::of(&ir).disposition_of(CapabilityKind::CommandBehavior, "example.g.Bind"),
+        Some(&SynthesisDisposition::Generated)
+    );
+    let rust = synthesize_for(&ir, Target::Rust).expect("Rust");
+    let behaviour = &rust.artifacts["crates/example-types/src/behaviour.rs"].contents;
+    let bind = &behaviour[behaviour.find("fn bind(").expect("Bind's behaviour")..];
+    let elsewhere = &bind[bind.find("// `elsewhere`").expect("its branch")..];
+    let elsewhere = &elsewhere[..elsewhere.find("// `bound`").expect("the next branch")];
+    assert!(
+        elsewhere.contains("ParentStorage::list(&self.ports)")
+            && elsewhere.contains("listed.data.account_id")
+            && elsewhere.contains("try_caller_account_id"),
+        "{elsewhere}"
+    );
+    let go = synthesize_for(&ir, Target::Go).expect("Go");
+    let behaviour = &go.artifacts["types/behaviour/behaviour.go"].contents;
+    let bind = &behaviour[behaviour
+        .find("func (b *Generated) Bind(")
+        .expect("Bind's behaviour")..];
+    let elsewhere = &bind[bind.find("// `elsewhere`").expect("its branch")..];
+    let elsewhere = &elsewhere[..elsewhere.find("// `bound`").expect("the next branch")];
+    assert!(
+        elsewhere.contains(".ParentStorage.List()") && elsewhere.contains("readCallerAccountId"),
+        "{elsewhere}"
+    );
 }

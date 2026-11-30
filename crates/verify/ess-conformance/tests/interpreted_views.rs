@@ -101,6 +101,7 @@ fn timed_query(
     target
         .query_view(SemanticViewRequest {
             view: "timed.api.Entries".parse().unwrap(),
+            caller: None,
             params: before
                 .map(|value| BTreeMap::from([("before".into(), value)]))
                 .unwrap_or_default(),
@@ -170,6 +171,7 @@ fn required_group_key_is_not_invented_when_the_source_never_sets_it() {
         .unwrap();
     let answer = target.query_view(SemanticViewRequest {
         view: "timed.api.Entries".parse().unwrap(),
+        caller: None,
         params: BTreeMap::new(),
         consistency: QueryConsistency::Current,
         correlation,
@@ -225,6 +227,7 @@ fn interpreter_answers_the_declared_default_row_for_an_unstored_identity() {
         target
             .query_view(SemanticViewRequest {
                 view: "demo.status.FlagById".parse().unwrap(),
+                caller: None,
                 params: BTreeMap::from([("id".into(), id)]),
                 consistency: QueryConsistency::Current,
                 correlation: correlation.clone(),
@@ -341,6 +344,7 @@ fn a_consumer_orders_view_rows_as_the_interpreter_answers_them() {
     let answered = target
         .query_view(SemanticViewRequest {
             view: "ranked.api.Entries".parse().unwrap(),
+            caller: None,
             params: BTreeMap::new(),
             consistency: QueryConsistency::Current,
             correlation,

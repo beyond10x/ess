@@ -147,6 +147,7 @@ fn links(target: &Interpreted) -> Vec<ViewRow> {
     target
         .query_view(SemanticViewRequest {
             view: "demo.related.Links".parse().unwrap(),
+            caller: None,
             params: BTreeMap::new(),
             consistency: QueryConsistency::Current,
             correlation: correlation(),

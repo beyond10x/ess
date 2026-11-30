@@ -959,7 +959,7 @@ func scenarioMeaning(value any) any {
 		step := copyObject(value.(map[string]any))
 		defaults := map[string]string{
 			"execute_command": "input caller", "execute_command_without_input": "caller", "expect_error": "fields", "expect_event": "payload shape",
-			"query_view": "params", "eventually_view": "params", "eventually_event": "payload shape",
+			"read_as": "caller", "query_view": "params", "eventually_view": "params", "eventually_event": "payload shape",
 			"expect_invocation": "input", "expect_duration": "", "expect_halt": "params", "eventually_halt": "params",
 			"deliver_event": "payload", "expect_every_invocation": "input selecting",
 		}
@@ -1423,6 +1423,12 @@ type ViewRequest struct {
 	// actor. A target that ignores it serves the read and fails the scenario that requires the
 	// refusal.
 	Anonymous bool
+	// Caller is the attributes of the caller the read is sent as, where the last `read_as` step
+	// names any (suite/66); nil otherwise. A view whose filter selects its rows by a caller
+	// attribute (`account_id == caller.account_id`, ess/39) holds the rows of this caller, so the
+	// target sends the read authenticated as a caller carrying exactly these values, and returns
+	// ErrUnsupported where it cannot, never the rows of someone else.
+	Caller map[string]Node
 }
 
 // ViewResult is what a view holds.
@@ -2175,9 +2181,11 @@ type run struct {
 
 	// reader is the actor every read is sent as since the last `read_as` step, empty before one
 	// (beyond10x/ess#286). readRefusalExpected says the read about to be made is one the next step
-	// requires refused, and readAnswer keeps that read's answer for it.
+	// requires refused, and readAnswer keeps that read's answer for it. readerCaller is the caller the
+	// reader carries (suite/66), nil where it names none.
 	reader              string
 	readerSet           bool
+	readerCaller        map[string]Node
 	readRefusalExpected bool
 	readAnswer          *readAnswer
 
@@ -2453,6 +2461,7 @@ func (r *run) step(index int, step Step) bool {
 	case "read_as":
 		// Every later read is sent as this actor (beyond10x/ess#286).
 		r.reader, r.readerSet = step.Actor, true
+		r.readerCaller = sentAs(step.Caller)
 		return true
 	case "snapshot_subject", "expect_subject_unchanged":
 		return r.snapshotSubject(index, step)
@@ -2996,6 +3005,7 @@ func (r *run) queryView(index int, step Step) bool {
 		Deadline:    r.harness.Deadline(),
 		Actor:       r.reader,
 		Anonymous:   r.readerSet && r.reader == "",
+		Caller:      r.readerCaller,
 	})
 	if errors.Is(err, ErrUnsupported) {
 		r.skip("step %d: the target does not expose `%s`: %v", index, step.View, err)
@@ -3135,6 +3145,7 @@ func (r *run) expectView(index int, step Step, retry bool) bool {
 				Deadline:    Deadline{Attempts: attempts - attempt},
 				Actor:       r.reader,
 				Anonymous:   r.readerSet && r.reader == "",
+				Caller:      r.readerCaller,
 			})
 			if errors.Is(err, ErrUnsupported) {
 				r.skip("step %d: the target does not expose `%s`: %v", index, step.View, err)
@@ -5790,6 +5801,10 @@ func admitStep(value any, major int) error {
 			return fmt.Errorf("a read sent as an actor requires suite/34 or /35")
 		}
 		required += " actor"
+		if major >= 66 {
+			// The caller a view selecting its rows by a caller attribute is read as.
+			optional = "caller"
+		}
 	case "snapshot_complete_subject":
 		if major < 12 {
 			return fmt.Errorf("complete subject snapshots require suite/12 or /13")

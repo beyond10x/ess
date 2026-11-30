@@ -327,7 +327,8 @@ fn run(cli: Cli) -> Result<String, String> {
 /// release would ship a format that `ess specify formats` and the version history call
 /// unreleased. The argument-less form is `task release-check` on every tree, and between releases
 /// the workspace keeps the last release's version and dated section, so that form cannot tell a
-/// release commit from the work after it and does not apply the format check.
+/// release commit from the work after it and does not apply the format check; `task release-cut`,
+/// which `release-check` runs, names the workspace version when no tag has it yet.
 ///
 /// Both forms require the version's release body, `release-notes/<version>.md` (`notes`, `None`
 /// when the file is absent), to exist and validate from 0.79.0 on: it is written in the

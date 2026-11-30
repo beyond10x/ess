@@ -36,6 +36,11 @@ impl<'ir> Caller<'ir> {
         }))
     }
 
+    /// The caller's attributes as facts: what a view filter reads as `caller.<attribute>`.
+    pub(in crate::interpret) fn facts(&self) -> &TypedFacts<'ir> {
+        &self.facts
+    }
+
     pub(super) fn value(
         &self,
         ir: &EssIr,

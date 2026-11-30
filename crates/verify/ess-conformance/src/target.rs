@@ -1078,6 +1078,17 @@ pub struct SemanticViewRequest {
     /// different set of rows, and every assertion after it is about the wrong thing.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, Node>,
+    /// The attributes of the caller the read is sent as, where a
+    /// [`ReadAs`](crate::scenario::ScenarioStep::ReadAs) step names any (suite/66,
+    /// [`crate::view_caller`]); `None` otherwise.
+    ///
+    /// From `ess/39` a view's filter may select rows by a caller attribute
+    /// (`account_id == caller.account_id`), so which rows it holds depends on who reads it. The
+    /// target sends the read authenticated as a caller carrying exactly these values. A read of
+    /// such a view without them is answered [`TargetError::unsupported`] naming the view and the
+    /// attribute, never the rows of some other caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<BTreeMap<String, Node>>,
     /// How fresh the read has to be.
     ///
     /// `ess_primitives::consistency::QueryConsistency`, not a second pair of consistency types: §14

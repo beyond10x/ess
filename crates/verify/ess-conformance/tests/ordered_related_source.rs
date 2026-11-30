@@ -128,6 +128,7 @@ fn pairs(target: &dyn ConformanceTarget) -> Vec<BTreeMap<String, Node>> {
     target
         .query_view(SemanticViewRequest {
             view: "demo.ranked.Pairs".parse().unwrap(),
+            caller: None,
             params: BTreeMap::new(),
             consistency: ess_primitives::consistency::QueryConsistency::Current,
             correlation: correlation(),

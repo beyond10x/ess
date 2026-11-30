@@ -202,13 +202,13 @@ pub fn body_required_without(
 }
 
 /// The caller attributes a command reads (ess/16, beyond10x/ess#168), each once, in name order:
-/// every `{caller: <attribute>}` of its values and every `caller.<attribute>` of its guards.
+/// every `{caller: <attribute>}` of its values and every `caller.<attribute>` of its guards, the
+/// guards that read rows included (ess/39, beyond10x/ess#636).
 ///
 /// What a request has to be authenticated as for the command to mean what the specification says,
 /// which the input does not carry and a reader of the contract cannot otherwise see.
 pub fn caller_attributes(ir: &EssIr, command: &ess_compiler::ir::ResolvedCommand) -> Vec<String> {
     use ess_compiler::ir::{ResolvedOutcome, ResolvedPayloadValue};
-    use ess_domain::command::caller_value::CALLER_NAMESPACE;
 
     fn values(value: &ResolvedPayloadValue, found: &mut std::collections::BTreeSet<String>) {
         match value {
@@ -245,20 +245,10 @@ pub fn caller_attributes(ir: &EssIr, command: &ess_compiler::ir::ResolvedCommand
     }
     let mut found = std::collections::BTreeSet::new();
     for site in ess_compiler::expression::command_predicate_sites(ir, command) {
-        if site
-            .fields
-            .iter()
-            .any(|field| field.name == CALLER_NAMESPACE)
-        {
-            continue;
-        }
-        for path in site.predicate.fact_paths() {
-            if path.namespace() == CALLER_NAMESPACE && path.segments().len() > 1 {
-                found.insert(path.segments()[1].clone());
-            }
-        }
+        caller_reads(site.predicate, &site.fields, &mut found);
     }
     for outcome in &command.outcomes {
+        row_guard_reads(ir, outcome, &mut found);
         let ResolvedOutcome {
             name: _,
             condition: _,
@@ -294,6 +284,67 @@ pub fn caller_attributes(ir: &EssIr, command: &ess_compiler::ir::ResolvedCommand
         }
     }
     found.into_iter().collect()
+}
+
+/// The caller attributes a view's filter reads (ess/39), each once, in name order: the rows a read
+/// answers depend on who sends it, which no parameter of the route carries.
+pub fn view_caller_attributes(ir: &EssIr, view: &ess_compiler::ir::ResolvedView) -> Vec<String> {
+    let mut found = std::collections::BTreeSet::new();
+    if let Some(filter) = &view.filter {
+        caller_reads(filter, &ir.entity(&view.source).fields, &mut found);
+    }
+    found.into_iter().collect()
+}
+
+/// Every `caller.<attribute>` `predicate` reads into `found`, unless one of the `fields` it reads
+/// bare is itself named `caller`, which keeps being read as that field.
+fn caller_reads(
+    predicate: &ess_primitives::predicate::Predicate,
+    fields: &[ess_compiler::ir::ResolvedField],
+    found: &mut std::collections::BTreeSet<String>,
+) {
+    use ess_domain::command::caller_value::CALLER_NAMESPACE;
+    if fields.iter().any(|field| field.name == CALLER_NAMESPACE) {
+        return;
+    }
+    for path in predicate.fact_paths() {
+        if path.namespace() == CALLER_NAMESPACE && path.segments().len() > 1 {
+            found.insert(path.segments()[1].clone());
+        }
+    }
+}
+
+/// The caller attributes `outcome`'s guards over rows read beyond its predicate sites (ess/39,
+/// beyond10x/ess#636): a row set's selector and `forall`, and the `where:` of a set effect, each
+/// over its entity's fields. A `when_related:` predicate is a predicate site of its own.
+fn row_guard_reads(
+    ir: &EssIr,
+    outcome: &ess_compiler::ir::ResolvedOutcome,
+    found: &mut std::collections::BTreeSet<String>,
+) {
+    if let ResolvedCondition::RelatedSet {
+        selection, test, ..
+    } = &outcome.condition
+    {
+        let fields = &ir.entity(&selection.entity).fields;
+        caller_reads(&selection.filter, fields, found);
+        if let ess_compiler::ir::ResolvedRowSetTest::Forall(predicate) = test {
+            caller_reads(predicate, fields, found);
+        }
+    }
+    let filters = outcome
+        .instances
+        .iter()
+        .map(|set| (&set.entity, &set.filter))
+        .chain(
+            outcome
+                .affects
+                .iter()
+                .filter_map(|affect| Some((&affect.entity, affect.filter.as_ref()?))),
+        );
+    for (entity, filter) in filters {
+        caller_reads(filter, &ir.entity(entity).fields, found);
+    }
 }
 
 /// The methods a route is served on.
