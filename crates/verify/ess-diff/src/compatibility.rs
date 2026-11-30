@@ -41,6 +41,7 @@
 //! | display name, summary or example moved, a domain's included (`ess-diff/20`) and a lifecycle transition's (`ess-diff/22`, ess/33) | compatible everywhere: documentation |
 //! | a type widened (`expanded`) | breaking for readers of an output use; compatible for callers and history |
 //! | a type narrowed (`narrowed`) | breaking for callers of an input use and for stored history; compatible for readers |
+//! | a newtype rewrapped onto a chain that admits the same values (`ess-diff/25`) | compatible everywhere; one that admits fewer or more is `narrowed` or `expanded` above |
 //! | a union variant gains or loses a required payload (ess/22) | breaking for every use: neither revision reads what the other writes |
 //! | a unit variant gains, or loses, an `Optional<…>` payload (ess/22) | decided as `expanded`, or `narrowed`: the tag alone is a value of both |
 //! | a type added or removed | compatible: every use of it is its own change |
@@ -767,11 +768,13 @@ fn type_dimensions(
     if matches!(changed, TypeChange::Added | TypeChange::Removed) {
         return [C, C, C];
     }
-    let [input, output, stored] = unit_variant_dimensions(changed).unwrap_or(match relation {
-        SemanticRelation::Expanded => [C, B, C],
-        SemanticRelation::Narrowed => [B, C, B],
-        SemanticRelation::Changed => [U, U, U],
-    });
+    let [input, output, stored] = unit_variant_dimensions(changed)
+        .or_else(|| admits_the_same_values(changed).then_some([C, C, C]))
+        .unwrap_or(match relation {
+            SemanticRelation::Expanded => [C, B, C],
+            SemanticRelation::Narrowed => [B, C, B],
+            SemanticRelation::Changed => [U, U, U],
+        });
     let at = |used: TypeUse, answer: Compatibility| if uses.contains(&used) { answer } else { C };
     // A use the classifier cannot place is a question the model does not answer: never better
     // than unknown, in any dimension.
@@ -807,6 +810,18 @@ fn unit_variant_dimensions(changed: &TypeChange) -> Option<Dimensions> {
         (was, is) if unit(was) || unit(is) => Some([B, B, B]),
         _ => None,
     }
+}
+
+/// Whether `changed` is a newtype rewrapped onto a chain that admits exactly the values it admitted
+/// (`ess-diff/25`): written as the same type, it is sent, read and stored as before.
+fn admits_the_same_values(changed: &TypeChange) -> bool {
+    matches!(
+        changed,
+        TypeChange::RepresentationChanged {
+            admits: Some(admits),
+            ..
+        } if admits.order() == crate::admits::ValueOrder::Same
+    )
 }
 
 /// A change to a display name, a summary or an example, which no caller, reader or stored value

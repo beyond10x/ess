@@ -169,6 +169,7 @@ const FORMAT_RELEASES: &[(&str, u32, Option<&str>)] = &[
     ("ess-diff", 22, Some("0.78.0")),
     ("ess-diff", 23, Some("0.91.1")),
     ("ess-diff", 24, Some("0.93.0")),
+    ("ess-diff", 25, None),
     ("ess-diff-acknowledgements", 1, Some("0.53.0")),
     ("ess-suite-diff", 1, Some("0.63.0")),
     ("ess-conformance", 1, Some("0.1.0")),
