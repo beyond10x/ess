@@ -7316,7 +7316,6 @@ const CI_EXCEPTIONS: &str = "\
 
 /// The tests the nextest profile `slow` gives more than 60 s, in the form of [`CI_EXCEPTIONS`].
 const SLOW_EXCEPTIONS: &str = "\
-ess-conformance::adversary_244b_window_free_bytes adversary_244b_every_window_free_model_keeps_its_bytes_against_3b1684d1a 115
 ess-conformance::adversary_u22_pass1 a_refusal_the_step_bound_cut_short_names_the_bound 99
 ";
 
@@ -8022,4 +8021,72 @@ fn assert_the_archive_jobs_have_the_shards_compilers(ci: &Value) {
              shards install"
         );
     }
+}
+
+/// The generators of the synthesized corpus (`#[ignore = "generator: ..."]` in
+/// `ess-conformance`'s `tests/synthesized_corpus.rs`): one per job count the corpus holds.
+fn corpus_generators() -> Vec<String> {
+    let source = fs::read_to_string(
+        workspace_root().join("crates/verify/ess-conformance/tests/synthesized_corpus.rs"),
+    )
+    .expect("synthesized_corpus.rs");
+    source
+        .split("#[ignore = \"generator:")
+        .skip(1)
+        .map(|rest| {
+            rest.split_once("fn ")
+                .and_then(|(_, name)| name.split_once('('))
+                .map(|(name, _)| name.to_owned())
+                .expect("a generator is a function")
+        })
+        .collect()
+}
+
+/// Every generator of the synthesized corpus runs in `task synthesized-corpus`, the first one
+/// first, each in a test step of its own under the 60 s a test may take, and `test-slow` runs that
+/// task before the ess-conformance slow lane reads the corpus. A generator left out of the task
+/// leaves its job count unwritten, and every test reading it fails naming the task.
+#[test]
+fn every_generator_of_the_synthesized_corpus_runs_in_its_own_test_step() {
+    let generators = corpus_generators();
+    assert_eq!(
+        generators,
+        [
+            "write_the_synthesized_corpus",
+            "write_the_synthesized_corpus_at_two_jobs",
+            "write_the_synthesized_corpus_at_seven_jobs"
+        ],
+        "the corpus is written at one job first, then at two and at seven"
+    );
+    let taskfile = yaml("Taskfile.yml");
+    let commands = shell_commands(&taskfile, "synthesized-corpus");
+    let steps: Vec<&String> = commands
+        .iter()
+        .filter(|command| command.starts_with("{{.TEST_STEP}} "))
+        .collect();
+    assert_eq!(
+        steps.len(),
+        generators.len(),
+        "one test step per generator: {steps:#?}"
+    );
+    for (step, generator) in steps.iter().zip(&generators) {
+        let words: Vec<&str> = step.split_whitespace().collect();
+        assert_eq!(
+            words.get(2),
+            Some(&"60"),
+            "{generator} runs under 60 s: {step}"
+        );
+        assert!(
+            step.contains(&format!("-E 'test(={generator})'"))
+                && passes(step, "--profile", "ci")
+                && step.contains("--run-ignored only"),
+            "{generator} runs alone in its step, in that order: {step}"
+        );
+    }
+    assert!(
+        shell_commands(&taskfile, "test-slow")
+            .iter()
+            .any(|command| command.contains("|| task synthesized-corpus")),
+        "test-slow writes the corpus before the ess-conformance slow lane"
+    );
 }
