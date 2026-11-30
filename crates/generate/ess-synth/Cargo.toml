@@ -38,9 +38,13 @@ schema-contract.workspace = true
 clap = { workspace = true, features = ["derive"] }
 uuid = { version = "=1.26.1", features = ["v4"] }
 time = { version = "=0.3.45", features = ["formatting", "parsing"] }
-# Only `tests/nested_response_wasm.rs` and `tests/one_time_wasm.rs`: the digest a WebAssembly host is
-# found under, which they share with `ess-conformance`'s wasm tests.
+# `tests/nested_response_wasm.rs` and `tests/one_time_wasm.rs`: the digest a WebAssembly host is
+# found under, which they share with `ess-conformance`'s wasm tests; `tests/transport_free_entry.rs`
+# and `tests/support/built_once.rs`: the digest each harness binary is found under.
 sha2.workspace = true
+# `tests/transport_free_entry.rs` and `tests/support/built_once.rs`: the lock under which the first
+# test of a run builds each harness the others run.
+rustix = { version = "=1.1.4", features = ["fs"] }
 
 [lints]
 workspace = true

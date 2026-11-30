@@ -19,7 +19,7 @@ use ess_domain::spec::{RawSpecFile, Specification};
 use ess_domain::system::Source;
 use ess_synth::Target;
 
-mod shared_target;
+pub mod shared_target;
 
 /// One YAML document, compiled.
 pub fn model(text: &str) -> EssIr {

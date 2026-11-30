@@ -4,9 +4,10 @@
 //!
 //! The pair `/64` and `/65` is written since 0.95.0 by the coverage suite that holds a covered
 //! refusal, so a reader of that release would read new vocabulary there as a suite nobody wrote.
-//! This pair is open and empty: every reader admits it wherever it admits `/64` and `/65`,
-//! cumulative over every major below, and no synthesis writes it. The stories that fill it add
-//! their vocabulary here.
+//! Every reader admits it wherever it admits `/64` and `/65`, cumulative over every major below.
+//! The stories that fill it add their vocabulary here; the first is the caller a view is read as
+//! ([`crate::view_caller`], ess/39), and a suite that reads no view as a caller is not written at
+//! it.
 
 /// The ordinary suite major opened for the new vocabulary.
 pub const ORDINARY: u32 = 66;

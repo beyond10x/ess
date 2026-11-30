@@ -853,6 +853,7 @@ fn read_cells(
         if let Some(reader) = actor {
             scenario.steps.push(ScenarioStep::ReadAs {
                 actor: Some(reader.clone()),
+                caller: std::collections::BTreeMap::new(),
             });
             scenario.source.insert(reader.clone().into());
         }
@@ -902,6 +903,7 @@ fn read_rotation_as_granted(
                 in_force = ActorRef::new(granted.name.clone());
                 scenario.steps.push(ScenarioStep::ReadAs {
                     actor: Some(in_force.clone()),
+                    caller: std::collections::BTreeMap::new(),
                 });
                 scenario.source.insert(in_force.clone().into());
             }
@@ -911,6 +913,7 @@ fn read_rotation_as_granted(
     if &in_force != reader {
         scenario.steps.push(ScenarioStep::ReadAs {
             actor: Some(reader.clone()),
+            caller: std::collections::BTreeMap::new(),
         });
     }
 }

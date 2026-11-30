@@ -1,0 +1,6 @@
+related_row <-> input_refusal	crates/edge/ess-cli/tests/fixtures/parse-refusals/every-position.yaml
+input_refusal <-> existence	crates/specify/ess-compiler/tests/fixtures/precedence-rule-format-a.yaml
+input_refusal <-> present_related	crates/generate/ess-entity-runtime/tests/fixtures/held-state-after-disjoint-accepting.yaml
+present_related <-> accepting	crates/verify/ess-conformance/tests/fixtures/affects-past-predicate-guard.yaml
+existence <-> accepting	crates/generate/ess-entity-runtime/tests/fixtures/held-state-after-disjoint-accepting.yaml
+held_state <-> accepting	crates/generate/ess-entity-runtime/tests/fixtures/held-state-after-disjoint-accepting.yaml

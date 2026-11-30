@@ -34,7 +34,7 @@ use crate::entity::{EntityCatalogue, EntitySpec};
 use crate::name::{Naming, QualifiedName, Version};
 use crate::system::{Claim, FormatVersion, Source, SpecPart, SystemSpec};
 use crate::types::NamedType;
-use crate::view::ViewSpec;
+use crate::view::{EntityFields, ViewSpec};
 
 /// One source file, as parsed.
 ///
@@ -563,6 +563,44 @@ impl Specification {
         errors
     }
 
+    /// Checks every view against the types and entities in hand: its projection, its filter
+    /// with the references it navigates and the caller it reads (ess/39), and its `absent:`.
+    fn validate_views(&self, registry: &crate::types::TypeRegistry) -> ValidationErrors {
+        let mut errors = ValidationErrors::new();
+        let catalogue = EntityCatalogue::new(self.entities.values());
+        for view in self.views.values() {
+            // A filter navigates the source's references one hop (ess/28, beyond10x/ess#564).
+            let references = crate::view::navigation::references(self, view);
+            // From ess/39 the filter reads the caller the view is read as: the caller's rules
+            // here, where the actors that may read the view are in hand. Where they refuse, the
+            // filter's own check leaves its caller reads to that refusal.
+            let caller = match (view.filter.as_ref(), catalogue.entity_fields(&view.source)) {
+                (Some(filter), Some(roots)) => {
+                    crate::command::caller_value::view_filter(self, &view.name, filter, roots)
+                        .unwrap_or_else(|refused| {
+                            errors.extend(refused);
+                            Some(Vec::new())
+                        })
+                }
+                _ => None,
+            };
+            if let Err(view_errors) =
+                view.validate_navigating(registry, &catalogue, &references, caller.as_deref())
+            {
+                errors.extend(view_errors);
+            }
+            errors.extend(crate::view::navigation::validate(self, view));
+            // `absent:` (ess/25) reads the source entity's identity, which the catalogue does not carry.
+            errors.extend(crate::view::absent::validate(
+                view,
+                self.entities.get(&view.source),
+                registry,
+                &self.conversions,
+            ));
+        }
+        errors
+    }
+
     /// Checks every reference, treating the names `refused` holds as declared: their own
     /// conversion already said what is wrong with them, and a reference to one is not a second
     /// fault.
@@ -627,22 +665,7 @@ impl Specification {
         // anything — one owner per owned entity — is a statement about all of them at once.
         errors.extend(crate::entity::validate_relations(&self.entities));
 
-        let catalogue = EntityCatalogue::new(self.entities.values());
-        for view in self.views.values() {
-            // A filter navigates the source's references one hop (ess/28, beyond10x/ess#564).
-            let references = crate::view::navigation::references(self, view);
-            if let Err(view_errors) = view.validate_navigating(&registry, &catalogue, &references) {
-                errors.extend(view_errors);
-            }
-            errors.extend(crate::view::navigation::validate(self, view));
-            // `absent:` (ess/25) reads the source entity's identity, which the catalogue does not carry.
-            errors.extend(crate::view::absent::validate(
-                view,
-                self.entities.get(&view.source),
-                &registry,
-                &self.conversions,
-            ));
-        }
+        errors.extend(self.validate_views(&registry));
 
         let command_names: BTreeSet<QualifiedName> =
             Refused::with(&self.commands.keys().cloned().collect(), &refused.commands);

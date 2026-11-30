@@ -21,12 +21,12 @@ decided today.
 | position | input | subject field / state | related row (by reference) | row set | caller | `now` | view param | today's row is decided at |
 |---|---|---|---|---|---|---|---|---|
 | `when:` | yes | no (separate key) | no (separate key) | no (separate key) | part: `==`/`!=` against a field (`ess/16`) | yes (`ess/16`) | n/a | `dom/command.rs:3263-3265`; `dom/command/caller_value.rs:359-363, 422-428`; `dom/expression.rs:487-505` |
-| `when_subject:` | yes (`ess/15`) | yes; `state` from `ess/18` | no | no | yes (`ess/16`) | yes (`ess/22`) | n/a | `dom/command/subject_fact.rs:370-384, 403-405, 446-479` |
-| `when_related:` predicate | yes | no | yes, its own row; `state` from `ess/20`; each row a `List` of references names, `exists: false` only (`ess/28`) | no: one kind of related row per command | no (`ESS-COMMAND-003`); the input guard beside it reads it | yes (`ess/22`) | n/a | `dom/command/related_guard.rs:1440-1487`; `dom/command/row_set.rs:295-297` |
-| row-set `where:` / `forall:` | yes | yes (`subject.`) | candidate row only | the selection itself | no (`ESS-COMMAND-003`); the input guard beside it reads it | yes (`ess/22`) | n/a | `dom/command/row_set.rs:242-251, 269-284` |
-| `instances:` / `affects:` `where:` | yes | `affects:` only | candidate row only | the selection itself | no | no | n/a | `dom/command/set_effects.rs:1738-1757, 1766-1800` |
+| `when_subject:` | yes (`ess/15`) | yes; `state` from `ess/18` | no | no | yes: `==`/`!=` against a field (`ess/16`) | yes (`ess/22`) | n/a | `dom/command/subject_fact.rs:370-384, 403-405, 446-479` |
+| `when_related:` predicate | yes | no | yes, its own row; `state` from `ess/20`; each row a `List` of references names, `exists: false` only (`ess/28`) | no: one kind of related row per command | yes: `==`/`!=` against a field, each `all:` element too (`ess/39`) | yes (`ess/22`) | n/a | `dom/command/related_guard.rs:1440-1487`; `dom/command/row_set.rs:295-297`; `dom/command/caller_value.rs` `row_guard` |
+| row-set `where:` / `forall:` | yes | yes (`subject.`) | candidate row only | the selection itself | yes: `==`/`!=` against a field (`ess/39`) | yes (`ess/22`) | n/a | `dom/command/row_set.rs:242-251, 269-284`; `dom/command/caller_value.rs` `row_guard` |
+| `instances:` / `affects:` `where:` | yes | `affects:` only | candidate row only | the selection itself | yes: `==`/`!=` against a field (`ess/39`) | no | n/a | `dom/command/set_effects.rs:1738-1757, 1766-1800`; `dom/command/caller_value.rs` `row_guard` |
 | entity / type invariant | n/a | own fields and `state` | no | no | n/a | no | n/a | `dom/entity.rs:970-978, 1053-1057` |
-| view `filter:` | n/a | source row fields and `state` | part: one hop through a reference of the source, `<reference>.<field>` (`ess/28`) | no | no | no | yes | `dom/view.rs:1154-1157`; `dom/expression.rs:2268-2287` |
+| view `filter:` | n/a | source row fields and `state` | part: one hop through a reference of the source, `<reference>.<field>` (`ess/28`) | no | yes: `==`/`!=` against a field, alone or under `all:`/`any:`; every reader declares it (`ess/39`) | no | yes | `dom/view.rs:1154-1157`; `dom/expression.rs:2268-2287`; `dom/command/caller_value.rs` `view_filter` |
 | measure `where:` | n/a | source row fields | no | no | no | no | yes | `dom/view.rs:1194-1226` |
 | measure input | n/a | yes: one top-level field, or an expression of the source row and its enum fields' attributes (`ess/36`) | no | no | no | no | no | `dom/view.rs` `ViewSpec::measure_value`, `validate_measure_expr` |
 | view field | n/a | part: one source field, no computation | part: one hop, `field: {related: {via, field}}` (`ess/28`) | no | no | no | no | `dom/view.rs:1302`; `read-api-view-idioms.md:191-192` |
@@ -59,6 +59,13 @@ and a view field or filter reads the row a reference of its source names, one ho
 From `ess/38` the addressing positions (`via:`, `all:` elements, `instance:`, `each: {in:}`,
 `{missing:}`) read `input.<path>` as `sets:` does; this opens the input column in every position
 that names a row (`story:via-and-instance-may-name-a-member-of-a-struct-input`).
+
+From `ess/39` the guards that read rows read the caller as `when_subject:` does: a `when_related:`
+predicate and its `all:` elements, a row set's `where:` and `forall:`, and a set effect's `where:`
+(`story:caller-attributes-are-readable-in-a-when-related-predicate`, beyond10x/ess#636). The caller
+column is closed for every command guard; a value's selector (`{related: {entity, where}}`) still
+reads none. A view's `filter:` reads it the same way, the readers its `may` grants
+standing for the senders (`story:a-view-selects-rows-by-a-caller-attribute`).
 
 Rows, closed whole: the **binding cause `where:`** takes the full expression language over its
 `event` root (https://github.com/beyond10x/ess/issues/492, item 1); **measure input** and **view

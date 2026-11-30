@@ -521,6 +521,7 @@ fn command_request() -> SemanticCommandRequest {
 fn view_request() -> SemanticViewRequest {
     SemanticViewRequest {
         view: name("billing.invoice.InvoiceById"),
+        caller: None,
         params: values(),
         consistency: QueryConsistency::at_least(ConsistencyToken::new("1").unwrap()),
         correlation: correlation(),

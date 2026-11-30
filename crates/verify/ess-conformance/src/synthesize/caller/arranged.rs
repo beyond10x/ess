@@ -29,7 +29,7 @@ use ess_compiler::ir::{
 use ess_domain::name::{Naming, QualifiedName};
 use ess_primitives::node::Node;
 
-use super::{about, reads, under_test, written, Assignment, Callers};
+use super::{about, reads, under_test, views_read_as, written, Assignment, Callers};
 use crate::scenario::{ConformanceScenario, ScenarioId, ScenarioStep, ScenarioValue};
 use crate::synthesize::{Note, Synthesis};
 
@@ -69,7 +69,7 @@ pub(super) fn lifted_model(
         let values = callers.for_command(ir, who(&command.name), &command.name);
         written(ir, raised.get(&command.name).unwrap_or(command), &values)
     });
-    Some((model, lifted))
+    Some((views_read_as(ir, callers, who, model), lifted))
 }
 
 /// `command` with every value read of each caller attribute it compares in no guard made a read

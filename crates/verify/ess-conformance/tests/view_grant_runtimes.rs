@@ -13,6 +13,11 @@
 //! cell's view as the actor the cell names: the suite of `one-time-caller/with-view.yaml` passes
 //! the interpreter, and a target showing the issued value to `Viewer` alone fails exactly
 //! `Viewer`'s read cell, in Go and in TypeScript as in Rust.
+//!
+//! And a read of a view that selects its rows by a caller attribute (ess/39) is sent as the caller
+//! its `read_as` step carries (suite/66): the suite of `caller-view-rows.yaml` passes the
+//! interpreter in Go and in TypeScript, and each runtime sends every read with the caller the
+//! reference runner sent.
 
 mod support_go;
 
@@ -197,7 +202,7 @@ const divergences = [];
 const target = () => {
   let scenario = '';
   let used = new Map();
-  const next = (method, key, actor, anonymous = false) => {
+  const next = (method, key, actor, anonymous = false, caller = undefined) => {
     const matching = (transcript[scenario] ?? []).filter(e => e.method === method && e.key === key);
     const n = used.get(method + '\0' + key) ?? 0;
     used.set(method + '\0' + key, n + 1);
@@ -218,6 +223,11 @@ const target = () => {
       divergences.push(`${scenario}: ${method} \`${key}\` sent anonymous=${anonymous}, the reference runner did not`);
       throw new Error('transcript divergence');
     }
+    // A read sent as a caller (suite/66) carries the caller the reference runner sent.
+    if (method === 'query_view' && JSON.stringify(caller ?? null) !== JSON.stringify(entry.request?.caller ?? null)) {
+      divergences.push(`${scenario}: ${method} \`${key}\` sent as caller ${JSON.stringify(caller ?? null)}, the reference runner sent ${JSON.stringify(entry.request?.caller ?? null)}`);
+      throw new Error('transcript divergence');
+    }
     if (entry.error === 'unsupported') throw unsupported('recorded');
     if (entry.error !== null) throw new Error(entry.error);
     return entry.result;
@@ -236,7 +246,7 @@ const target = () => {
       };
     },
     queryView: async request => {
-      const r = next('query_view', request.view, request.actor, request.anonymous === true);
+      const r = next('query_view', request.view, request.actor, request.anonymous === true, request.caller);
       if (r.not_granted === true) return {notGranted: true, notGrantedActor: r.not_granted_actor ?? undefined};
       return {rows: r.rows ?? [], total: r.total ?? undefined};
     },
@@ -615,4 +625,49 @@ try { await admitSuite(readFileSync('input.json', 'utf8')); console.log('admitte
         String::from_utf8_lossy(&output.stderr)
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+// ---- a view read as a caller (ess/39, suite/66) ----------------------------------------------
+
+const VIEW_ROWS: &str = include_str!("fixtures/caller-view-rows.yaml");
+
+fn view_rows() -> EssIr {
+    let raw = RawSpecFile::parse(VIEW_ROWS).unwrap_or_else(|error| panic!("{error}"));
+    let spec = Specification::assemble([(Source::new("caller-view-rows.yaml"), raw)])
+        .unwrap_or_else(|errors| panic!("{errors}"));
+    compile(&spec, &SourceMap::new()).unwrap_or_else(|error| panic!("{error:?}"))
+}
+
+/// The suite/66 suite of `caller-view-rows.yaml`, whose reads of `MyNotes` are sent as callers.
+fn caller_reads() -> ConformanceSuite {
+    let suite = ess_conformance::synthesize(&view_rows()).suite;
+    assert_eq!(
+        suite.provenance.suite_version.to_string(),
+        "ess-conformance/66"
+    );
+    assert!(
+        ess_conformance::view_caller::used_by(&suite),
+        "the suite reads as a caller"
+    );
+    suite
+}
+
+#[test]
+fn go_sends_each_read_as_its_caller_and_gives_the_reference_verdicts() {
+    let verdicts = support_go::assert_parity(
+        "view-caller",
+        &caller_reads(),
+        Interpreted::for_model(view_rows()),
+    );
+    assert_eq!(not_passed(&verdicts), Vec::<&str>::new(), "{verdicts:?}");
+}
+
+#[test]
+fn typescript_sends_each_read_as_its_caller_and_gives_the_reference_verdicts() {
+    let verdicts = typescript_parity(
+        "view-caller",
+        &caller_reads(),
+        Interpreted::for_model(view_rows()),
+    );
+    assert_eq!(not_passed(&verdicts), Vec::<&str>::new(), "{verdicts:?}");
 }

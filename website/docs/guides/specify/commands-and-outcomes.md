@@ -347,9 +347,10 @@ implementation's to assign.
 Source `ess/4`, introduced in 0.23.0, requires every field of each emitted event to have a mapping.
 Use `invoice_id: {generated: true}` for an explicitly implementation-generated identity.
 
-A minted `Optional` value an invariant requires is declared `{generated: true, present: true}` (from
-`ess/27`), in `sets:` as in `payload:`. `{generated: true}` alone lets the implementation leave it
-absent. Events with no emitting outcome remain valid, and may have an external producer.
+A minted `Optional` value an invariant or a scenario's `defined(<field>)` requires is declared
+`{generated: true, present: true}` (from `ess/27`), in `sets:` as in `payload:`, on an `updates:`
+or `moves:` outcome as on a `creates:` one. `{generated: true}` alone lets the implementation leave
+it absent. Events with no emitting outcome remain valid, and may have an external producer.
 
 A command may declare a closed typed `response` record and map one of its fields with
 `item: {response: item}`. This reads the returned response; the string `response.item`

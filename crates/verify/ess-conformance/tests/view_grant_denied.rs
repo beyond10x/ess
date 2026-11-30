@@ -75,7 +75,7 @@ fn a_read_granted_view_owes_a_denied_read_and_an_admitted_read_per_granted_actor
         scenario.steps
     );
     assert!(
-        matches!(&scenario.steps[refused - 2], ScenarioStep::ReadAs { actor: Some(actor) }
+        matches!(&scenario.steps[refused - 2], ScenarioStep::ReadAs { actor: Some(actor), .. }
             if actor.to_string() == "desk.tickets.Watcher"),
         "read as the actor no grant admits: {:?}",
         scenario.steps
@@ -91,7 +91,7 @@ fn a_read_granted_view_owes_a_denied_read_and_an_admitted_read_per_granted_actor
         matches!(
             &scenario.steps[refused + 1..],
             [
-                ScenarioStep::ReadAs { actor: None },
+                ScenarioStep::ReadAs { actor: None, .. },
                 ScenarioStep::QueryView { view, .. },
                 ScenarioStep::ExpectNotGranted { actor: None, .. },
             ] if view.to_string() == "desk.tickets.Board"
@@ -116,7 +116,7 @@ fn a_view_every_actor_may_read_is_still_refused_to_no_actor() {
         matches!(
             scenario.steps.as_slice(),
             [
-                ScenarioStep::ReadAs { actor: None },
+                ScenarioStep::ReadAs { actor: None, .. },
                 ScenarioStep::QueryView { .. },
                 ScenarioStep::ExpectNotGranted { actor: None, .. },
             ]
@@ -132,7 +132,7 @@ fn readers_of(scenario: &ess_conformance::ConformanceScenario, view: &str) -> Ve
     let mut out = Vec::new();
     for step in &scenario.steps {
         match step {
-            ScenarioStep::ReadAs { actor } => reader = actor.as_ref().map(ToString::to_string),
+            ScenarioStep::ReadAs { actor, .. } => reader = actor.as_ref().map(ToString::to_string),
             ScenarioStep::QueryView { view: read, .. }
             | ScenarioStep::EventuallyView { view: read, .. }
                 if read.to_string() == view =>
@@ -437,10 +437,10 @@ fn the_denied_read_falls_back_to_the_lowest_named_actor() {
         matches!(
             scenario.steps.as_slice(),
             [
-                ScenarioStep::ReadAs { actor: Some(first) },
+                ScenarioStep::ReadAs { actor: Some(first), .. },
                 ScenarioStep::QueryView { .. },
                 ScenarioStep::ExpectNotGranted { actor: Some(refused), .. },
-                ScenarioStep::ReadAs { actor: None },
+                ScenarioStep::ReadAs { actor: None, .. },
                 ScenarioStep::QueryView { .. },
                 ScenarioStep::ExpectNotGranted { actor: None, .. },
             ] if first.to_string() == "demo.public.Client" && refused == first

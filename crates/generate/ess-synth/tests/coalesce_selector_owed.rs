@@ -1,7 +1,8 @@
 //! A selector comparing `coalesce(<field>, <literal>)` with a literal (`ess/30`,
-//! beyond10x/ess#627) stays owed by generated Rust and Go: generated storage enumerates no rows by
-//! a selector, so the command is an obligation whose reason names the selector it reads, as for
-//! any other `where:`. `Join`, which reads none, is still generated.
+//! beyond10x/ess#627): generated Rust and Go decide the row-set guard reading it, and leave the
+//! first row of an ordered selection reading it to the implementor, so `Pick` is an obligation
+//! whose reason names that read, as for any other `where:`. `Join`, which reads none, is still
+//! generated.
 
 use ess_compiler::{ir::EssIr, resolve::compile, source::SourceMap};
 use ess_domain::{spec::RawSpecFile, system::Source, Specification};
@@ -29,9 +30,9 @@ fn generated_behaviour_names_the_coalesced_selector_owed() {
             .disposition_of(CapabilityKind::CommandBehavior, "demo.picking.Pick");
         assert!(
             matches!(disposition, Some(SynthesisDisposition::Obligation(owed))
-                if owed.reason.describes().contains("rows a selector selects")
-                    && owed.reason.describes().contains("when_related: {entity, where")),
-            "{target:?}: the selector is left to the implementor, named: {disposition:?}"
+                if owed.reason.describes().contains("the first row of an ordered selection")
+                    && owed.reason.describes().contains("for `element_key`, in `picked`")),
+            "{target:?}: the ordered read is left to the implementor, named: {disposition:?}"
         );
         assert_eq!(
             synthesis

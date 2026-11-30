@@ -65,7 +65,7 @@ pub(super) fn apply(
                 before,
                 entity,
                 &set.filter,
-                &input,
+                (&input, supplied.caller),
                 None,
                 Eligibility {
                     excluded: None,
@@ -104,7 +104,7 @@ pub(super) fn apply(
                 before,
                 affected,
                 filter,
-                &input,
+                (&input, supplied.caller),
                 Some(&facts),
                 Eligibility {
                     excluded: (affected.name == entity.name).then_some(key),
@@ -488,7 +488,9 @@ fn select(
     store: &State,
     entity: &ResolvedEntity,
     filter: &Predicate,
-    input: &input::InputFacts<'_>,
+    // The input, and the caller the command is sent as, which a filter reads from ess/39
+    // (beyond10x/ess#636).
+    (input, caller): (&input::InputFacts<'_>, Option<&super::caller::Caller<'_>>),
     subject: Option<&super::history::Facts<'_>>,
     eligibility: Eligibility<'_>,
 ) -> Result<Vec<Node>, Undetermined> {
@@ -506,13 +508,14 @@ fn select(
         let held = row;
         let row = row_facts(ir, &fields, entity, key, row)?;
         match row.evaluate_with(|candidate| {
-            filter.evaluate(&Facts {
+            let read = Facts {
                 row: candidate,
                 input,
                 subject: subject.map(|facts| facts as &dyn FactSource),
                 published: None,
                 related: None,
-            })
+            };
+            filter.evaluate(&super::caller::Facts::new(&read, caller, &fields, None))
         }) {
             Truth::True => selected.push(key.clone()),
             Truth::False => {}

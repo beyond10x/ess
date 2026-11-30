@@ -161,7 +161,6 @@ fn tool(program: &str, directory: &Path, arguments: &[&str]) -> Output {
     let output = Command::new(program)
         .args(arguments)
         .current_dir(directory)
-        .env("GOCACHE", scratch("gocache"))
         .env("GOFLAGS", "-mod=mod")
         .env("GOPROXY", "off")
         .env("GOTOOLCHAIN", "local")

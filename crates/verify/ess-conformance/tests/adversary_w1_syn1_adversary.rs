@@ -425,7 +425,7 @@ fn readers(suite: &ConformanceSuite) -> Vec<Option<String>> {
     let mut out = Vec::new();
     for step in &scenario.steps {
         match step {
-            ScenarioStep::ReadAs { actor } => reader = actor.as_ref().map(ToString::to_string),
+            ScenarioStep::ReadAs { actor, .. } => reader = actor.as_ref().map(ToString::to_string),
             ScenarioStep::QueryView { view, .. } if view.to_string() == ALL_TASKS => {
                 out.push(reader.clone());
             }

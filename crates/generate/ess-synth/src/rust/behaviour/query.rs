@@ -33,6 +33,11 @@ pub(super) fn implementation(
     uses.listed.insert(entity.name.clone());
     let mut bounds = Bounds::default();
     bounds.storages.insert(entity.name.clone());
+    let callers = view
+        .filter
+        .as_ref()
+        .map(|filter| view_query::caller_attributes(entity, filter))
+        .unwrap_or_default();
     let mut query = Query {
         ir,
         layout,
@@ -40,8 +45,14 @@ pub(super) fn implementation(
         entity,
         uses,
         bounds: &mut bounds,
+        callers,
     };
     let body = query.body(&storages[&entity.name]);
+    let mut bounded: Vec<&str> = Vec::new();
+    if bounds.context {
+        bounded.push("TryContext");
+    }
+    bounded.push(&storages[&entity.name]);
     let type_name = layout.type_name(&view.name);
     let module = layout.module(layout.owner(&view.name)).to_owned();
     let method = super::name::value_ident(&type_name);
@@ -60,7 +71,9 @@ pub(super) fn implementation(
          `{}`s.\nimpl<P> crate::{module}::obligations::{type_name}Query for Generated<P>\nwhere\n    \
          P: {},\n{{\n    fn {method}(&self{params}) -> Result<Vec<crate::{module}::{type_name}>, \
          UnmetObligation> {{\n{body}    }}\n}}\n",
-        view.name, entity.name, storages[&entity.name]
+        view.name,
+        entity.name,
+        bounded.join(" + ")
     )
 }
 
@@ -72,6 +85,8 @@ struct Query<'a> {
     entity: &'a ResolvedEntity,
     uses: &'a mut Uses,
     bounds: &'a mut Bounds,
+    /// The caller attributes `filter:` reads, each bound before the rows (ess/39).
+    callers: Vec<String>,
 }
 
 impl Query<'_> {
@@ -84,7 +99,38 @@ impl Query<'_> {
             bounds: &mut *self.bounds,
             row,
             params: &self.view.params,
+            callers: &self.callers,
         }
+    }
+
+    /// Each caller attribute `filter:` reads (ess/39), read once from the context port before the
+    /// rows and bound by position: a read sent as no caller that states one is refused, named by
+    /// the attribute and the view, as the interpreted target refuses it, never answered with the
+    /// rows of no one or of everyone.
+    fn callers(&mut self) -> String {
+        let mut out = String::new();
+        for (position, attribute) in self.callers.clone().iter().enumerate() {
+            let path = ess_primitives::facts::FactPath::from_segments([
+                ess_domain::command::caller_value::CALLER_NAMESPACE,
+                attribute.as_str(),
+            ]);
+            let resolved = crate::determined::resolve(
+                self.ir,
+                &Env::Row(self.entity, &self.view.params),
+                &path,
+            )
+            .expect("the plan admitted only caller attributes an actor declares");
+            let read = self.guards("held").caller(attribute, &resolved.root_type);
+            let _ = writeln!(
+                out,
+                "        // `caller.{attribute}`, of the caller the read is sent as: read once, before \
+                 the rows.\n        let {} = {read}.ok_or_else(|| unmet_context(\"caller attribute: \
+                 {attribute}, read by {}\"))?;",
+                super::caller_binding(position),
+                self.view.name
+            );
+        }
+        out
     }
 
     /// The method body: list, filter, then project or aggregate.
@@ -100,7 +146,11 @@ impl Query<'_> {
         } else {
             ""
         };
-        let mut out = format!("        let {mutable}{listed} = {storage}::list(&self.ports);\n");
+        let mut out = self.callers();
+        let _ = writeln!(
+            out,
+            "        let {mutable}{listed} = {storage}::list(&self.ports);"
+        );
         if let Some(filter) = &view.filter {
             let entity = self.entity;
             let truth = self

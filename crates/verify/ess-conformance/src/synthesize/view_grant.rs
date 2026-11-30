@@ -72,7 +72,7 @@ fn served_views(ir: &EssIr) -> BTreeSet<QualifiedName> {
 }
 
 /// The view a step reads from the target, if it reads one.
-fn read_of(step: &ScenarioStep) -> Option<&ViewRef> {
+pub(super) fn read_of(step: &ScenarioStep) -> Option<&ViewRef> {
     match step {
         ScenarioStep::QueryView { view, .. }
         | ScenarioStep::EventuallyView { view, .. }
@@ -100,7 +100,7 @@ fn send_reads_as_granted(
     let mut steps = Vec::with_capacity(scenario.steps.len());
     let mut readers = BTreeSet::new();
     for step in std::mem::take(&mut scenario.steps) {
-        if let ScenarioStep::ReadAs { actor } = &step {
+        if let ScenarioStep::ReadAs { actor, .. } = &step {
             reader.clone_from(actor);
         }
         if let Some(view) = read_of(&step).filter(|view| granted.contains(view.name())) {
@@ -113,6 +113,7 @@ fn send_reads_as_granted(
                 if let Some(actor) = first_reader(ir, view.name()) {
                     steps.push(ScenarioStep::ReadAs {
                         actor: Some(actor.clone()),
+                        caller: std::collections::BTreeMap::new(),
                     });
                     readers.insert(actor.clone());
                     reader = Some(actor);
@@ -283,6 +284,7 @@ fn denied_reads(
     for actor in senders.iter().map(Some).chain([None]) {
         steps.push(ScenarioStep::ReadAs {
             actor: actor.cloned(),
+            caller: std::collections::BTreeMap::new(),
         });
         steps.push(arranged.read.clone());
         steps.push(ScenarioStep::ExpectNotGranted {
@@ -322,6 +324,7 @@ fn read_as(
     let mut steps = arranged.steps.clone();
     steps.push(ScenarioStep::ReadAs {
         actor: reader.cloned(),
+        caller: std::collections::BTreeMap::new(),
     });
     steps.push(arranged.read.clone());
     steps.push(then);

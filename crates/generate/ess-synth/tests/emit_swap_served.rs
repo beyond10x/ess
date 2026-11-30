@@ -35,6 +35,8 @@ use ess_domain::system::Source;
 use ess_primitives::node::Node;
 use ess_synth::{synthesize_for, Target};
 
+#[path = "support/built_once.rs"]
+mod built_once;
 #[path = "related_guard_served/shared_target.rs"]
 mod shared_target;
 
@@ -112,7 +114,8 @@ fn services_root() -> &'static Path {
 
 /// The harness built against the generated Rust server. Its third-party dependencies compile into
 /// the target directory the generated Rust workspaces of this crate's tests share
-/// (`shared_target`), held from cleaning this harness's crates to copying the binary out.
+/// (`shared_target`), held from cleaning this harness's crates to copying the binary out. The
+/// first test of a run that needs it builds it, under the digest of its sources (`built_once`).
 fn rust_service() -> &'static Path {
     static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     BUILT.get_or_init(|| {
@@ -166,32 +169,42 @@ fn rust_service() -> &'static Path {
             );
             output
         };
-        cargo(&["generate-lockfile"], None);
-        let shared = shared_target::SharedTarget::acquire(
-            &std::fs::read_to_string(harness.join("Cargo.lock")).unwrap(),
-        );
-        if shared.has_builds() {
-            // The harness and the generated crates it depends on: other tests' trees name theirs
-            // alike.
-            let metadata = cargo(&["metadata", "--format-version", "1"], None);
-            let metadata: serde_json::Value = serde_json::from_slice(&metadata.stdout).unwrap();
-            let mut clean = vec!["clean"];
-            for package in metadata["packages"].as_array().unwrap() {
-                if package["source"].is_null() {
-                    clean.push("--package");
-                    clean.push(package["name"].as_str().unwrap());
+        built_once::built_once(
+            "emit-swap-rust-service",
+            "emit-swap-rust-service/1: cargo build --offline in harness/ beside the generated demo/, \
+             in the shared target, CARGO_INCREMENTAL=0, RUSTFLAGS=-D warnings",
+            &[&root.join("demo"), &harness],
+            || {
+                cargo(&["generate-lockfile"], None);
+                let shared = shared_target::SharedTarget::acquire(
+                    &std::fs::read_to_string(harness.join("Cargo.lock")).unwrap(),
+                );
+                if shared.has_builds() {
+                    // The harness and the generated crates it depends on: other tests' trees name
+                    // theirs alike.
+                    let metadata = cargo(&["metadata", "--format-version", "1"], None);
+                    let metadata: serde_json::Value =
+                        serde_json::from_slice(&metadata.stdout).unwrap();
+                    let mut clean = vec!["clean"];
+                    for package in metadata["packages"].as_array().unwrap() {
+                        if package["source"].is_null() {
+                            clean.push("--package");
+                            clean.push(package["name"].as_str().unwrap());
+                        }
+                    }
+                    cargo(&clean, Some(shared.directory()));
                 }
-            }
-            cargo(&clean, Some(shared.directory()));
-        }
-        cargo(&["build", "--quiet"], Some(shared.directory()));
-        let binary = root.join("kept/rust");
-        std::fs::copy(shared.directory().join("debug/harness"), &binary).unwrap();
-        binary
+                cargo(&["build", "--quiet"], Some(shared.directory()));
+                let binary = root.join("kept/rust");
+                std::fs::copy(shared.directory().join("debug/harness"), &binary).unwrap();
+                binary
+            },
+        )
     })
 }
 
-/// The harness built against the generated Go server, where this machine has Go.
+/// The harness built against the generated Go server, where this machine has Go, once per run
+/// (`built_once`).
 fn go_service() -> Option<&'static Path> {
     static BUILT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     BUILT
@@ -216,18 +229,26 @@ fn go_service() -> Option<&'static Path> {
                     harness.join("main.go"),
                 )
                 .unwrap();
-                let binary = root.join("kept/go");
-                let output = go(
-                    &harness,
-                    &["build", "-o", binary.to_str().unwrap(), "."],
-                    &[],
-                );
-                assert!(
-                    output.status.success(),
-                    "the Go harness builds: {}",
-                    shown(&output)
-                );
-                binary
+                built_once::built_once(
+                    "emit-swap-go-service",
+                    "emit-swap-go-service/1: go build -o in go-harness/ beside the generated \
+                     go-demo/, GOFLAGS=-mod=mod GOPROXY=off GOWORK=off",
+                    &[&tree, &harness],
+                    || {
+                        let binary = root.join("kept/go");
+                        let output = go(
+                            &harness,
+                            &["build", "-o", binary.to_str().unwrap(), "."],
+                            &[],
+                        );
+                        assert!(
+                            output.status.success(),
+                            "the Go harness builds: {}",
+                            shown(&output)
+                        );
+                        binary
+                    },
+                )
             })
         })
         .as_deref()
