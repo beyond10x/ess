@@ -20,6 +20,10 @@ const MARKED: &[(&str, &[&str])] = &[
         &["the_walkthrough_runs_the_npm_and_go_blocks_too"],
     ),
     (
+        "crates/generate/ess-synth/tests/adversary_selection_plan_w3_u2_pass1.rs",
+        &["adv_w3u2_p1_the_committed_witnesses_are_the_first_probe_models_each_swap_changes"],
+    ),
+    (
         "crates/generate/ess-synth/tests/declared_behaviour.rs",
         &[
             "narrowed_reads_and_mechanical_conversions_pass_their_suites_go",
