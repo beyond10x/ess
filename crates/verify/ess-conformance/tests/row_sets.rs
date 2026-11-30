@@ -840,3 +840,26 @@ fn a_row_set_selector_over_an_absent_subject_field_selects_no_row() {
         "an interpreter comparing the absent step passes `entered`"
     );
 }
+
+/// The same selector selects the plan the input names where the unit holds a step that plan marks
+/// terminal: `in-terminal-step` is witnessed on a unit an earlier `EnterStep` moved into a step,
+/// beside a plan holding that step as terminal, passes on the interpreter, and fails an
+/// interpreter that refuses only a step not marked terminal.
+#[test]
+fn a_row_set_selector_over_a_subject_field_an_earlier_send_wrote_selects_the_named_row() {
+    let synthesized = synthesized(STAGE);
+    assert_witnessed(
+        &synthesized,
+        "repro.stage.EnterStep/outcome/in-terminal-step",
+    );
+    let flipped = replaced(STAGE, "s.terminal == true", "s.terminal == false");
+    assert_ne!(
+        status_on(
+            &synthesized,
+            &flipped,
+            "repro.stage.EnterStep/outcome/in-terminal-step"
+        ),
+        Some(Status::Passed),
+        "an interpreter refusing only a step not marked terminal passes `in-terminal-step`"
+    );
+}
