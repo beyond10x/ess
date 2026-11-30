@@ -1,27 +1,8 @@
 //! Explicit generated context answers and named startup refusals.
 use super::{behaviour::Uses, Emit};
-use ess_compiler::ir::{EssIr, ResolvedBody, ResolvedTypeRef};
+use ess_compiler::ir::{ResolvedBody, ResolvedTypeRef};
 use ess_domain::types::Primitive;
-use std::{collections::BTreeSet, fmt::Write as _};
-
-pub(super) fn unmet(ir: &EssIr, uses: &Uses) -> BTreeSet<String> {
-    let mut unmet: BTreeSet<_> = uses
-        .callers
-        .values()
-        .map(|(_, attribute)| format!("caller attribute: {attribute}"))
-        .collect();
-    for reference in uses.assigned.values() {
-        if !crate::served::answered(ir, reference) {
-            unmet.insert(format!("assigned value: {reference}"));
-        }
-    }
-    unmet.extend(
-        uses.externals
-            .iter()
-            .map(|branch| format!("external branch answer: {branch}")),
-    );
-    unmet
-}
+use std::fmt::Write as _;
 
 pub(super) fn implementation(emit: &Emit<'_>, uses: &Uses) -> String {
     let mut out = String::from("\n// MemoryContext supplies UUIDs and clock timestamps only.\ntype MemoryContext struct{}\n");
