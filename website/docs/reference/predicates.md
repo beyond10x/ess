@@ -546,6 +546,48 @@ the absence selects is witnessed on it, and the present values as for the fact i
 Rust and Go behaviours decide `coalesce(<fact>, <literal>)` over a Boolean, Integer, Decimal or
 String. Entity Runtime refuses the guard as `FunctionCallUnsupported`.
 
+### From `ess/40`: one part of a text
+
+From `ess/40` a guard may read one part of a text cut at a separator,
+`split_part(<text>, "<separator>", <position>)`, wherever a function of a fact is read: either side
+of a comparison in a command outcome's guards, and a value under `{expr: …}`. An identity written
+`<scope>:<name>` is refused where its scope is not the plan the input names:
+
+```text
+- name: other-plan
+  when_related:
+    via: input.plan_id
+    predicate: split_part(input.unit_id, ":", 1) != input.plan_id
+  error: demo.stage.OtherPlan
+- name: reserved
+  when: split_part(tag, ".", 1) == "sys"
+  error: demo.stage.Reserved
+```
+
+| Argument | Is |
+|---|---|
+| `<text>` | a `String`, or a newtype of one such as an identity |
+| `<separator>` | a quoted text of at least one character |
+| `<position>` | a whole number, never `0`: `1` is the first part, `2` the second, `-1` the last |
+
+The parts are the text cut at every occurrence of the separator, left to right, as Rust's
+`str::split` and Go's `strings.Split` cut it. Two separators side by side leave an empty part
+between them, and a text without the separator is one part, itself. The first and the last part
+are a `String`; any other part is an `Optional<String>`, absent past the parts the text has, and a
+comparison reading an absent part is unknown. A newtype of `String` on the other side compares
+with the part. An empty or computed separator, a position of `0` or one that is no literal, and a
+text of another type are refused as `type_mismatch`. A call outside a command outcome's guards and
+`{expr: …}` is refused as `unsupported_construct`. Below `ess/40` the call is refused as
+`unsupported_format_version` naming `ess/40`.
+
+Synthesis composes the text around the value it is compared with: a text holding that value at
+the position and another part beside it for the equal side, and the value at another position
+for the other side, so a target that reads the whole text or another part fails. In a
+`when_related:` predicate the related row is created under the part the unit's identity holds, or
+beside it, and the unit the command acts on under an identity holding the separator. The
+generated Rust and Go behaviours decide one `split_part` of a `String`; a part of a part stays an
+obligation named by the expression. Entity Runtime refuses the guard as `FunctionCallUnsupported`.
+
 ### Absence is not `null`
 
 An unquoted `null` on the right of `==` or `!=` is refused, with a hint that names `defined(x)` or
@@ -1737,6 +1779,23 @@ references with its `{missing: input.<path>}`:
 
 `instance:` on `updates:`, `moves:` and `deletes:`, and `each: {in:}` over a `List` member, take
 the same path.
+
+### From `ess/40`: a bare word that names the input
+
+A `when_related:` predicate reads the related row's stored fields bare and the input as
+`input.<field>`. The related row's identity is no stored field: the input naming the row carries
+it. Through `ess/39` a bare word the predicate could not read as a field was the text it spells,
+so `split_part(input.unit_id, ":", 1) != plan_id` compared every scope with the text `"plan_id"`.
+From `ess/40` a bare word that spells the related row's identity, or an input field that is no
+stored field of the row, is refused as `type_mismatch` naming the input to write:
+
+```text
+predicate: split_part(input.unit_id, ":", 1) != plan_id         # refused: write `input.plan_id`
+predicate: split_part(input.unit_id, ":", 1) != input.plan_id   # the plan the input names
+```
+
+The rule covers both sides of a comparison and the operand of a string operator. A quoted word is
+text in every format.
 
 ## A guard over the rows a selector selects
 

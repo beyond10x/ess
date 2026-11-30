@@ -550,13 +550,26 @@ fn check(
             errors.push(set_effect_expression(at));
         }
         PayloadSource::Expression { expr } => {
+            // The registry says which format the expression is read at: a function a later
+            // format introduced is refused naming it (`split_part` from ess/40).
+            let formatted;
+            let types = if context.resolved.types.format().is_some() {
+                context.resolved.types
+            } else {
+                formatted = context
+                    .resolved
+                    .types
+                    .clone()
+                    .with_format(context.spec.system().format);
+                &formatted
+            };
             let roots = super::expression_value::Roots {
                 command: context.command,
                 subject: context
                     .subject
                     .filter(|(_, existing)| *existing)
                     .map(|(entity, _)| entity),
-                types: context.resolved.types,
+                types,
             };
             if let Err(error) = super::expression_value::check(&roots, at, target, expr) {
                 errors.push(error);

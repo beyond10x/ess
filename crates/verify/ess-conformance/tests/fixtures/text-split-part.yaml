@@ -1,0 +1,105 @@
+format: ess/40
+system: scoped
+version: v1
+domain: scoped.stage
+summary: A unit's identity carries the plan it belongs to before its first colon; a unit enters a step of that plan only.
+types:
+  - {name: scoped.stage.PlanId, kind: newtype, of: String}
+  - {name: scoped.stage.UnitId, kind: newtype, of: String}
+entities:
+  - name: scoped.stage.Plan
+    identity: {name: plan_id, type: scoped.stage.PlanId}
+    fields:
+      - {name: title, type: String}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open]}
+  - name: scoped.stage.Unit
+    identity: {name: unit_id, type: scoped.stage.UnitId}
+    fields:
+      - {name: step, type: Optional<String>}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open]}
+errors:
+  - {name: scoped.stage.PlanTaken, summary: A plan holds the identity., fields: []}
+  - {name: scoped.stage.UnitTaken, summary: A unit holds the identity., fields: []}
+  - {name: scoped.stage.NoPlan, summary: No plan holds the identity., fields: []}
+  - {name: scoped.stage.NoUnit, summary: No unit holds the identity., fields: []}
+  - {name: scoped.stage.OtherPlan, summary: The unit belongs to another plan., fields: []}
+  - {name: scoped.stage.Reserved, summary: The tag is in the reserved namespace., fields: []}
+events:
+  - name: scoped.stage.PlanAdded
+    fields: [{name: plan_id, type: scoped.stage.PlanId}]
+  - name: scoped.stage.UnitAdded
+    fields: [{name: unit_id, type: scoped.stage.UnitId}]
+  - name: scoped.stage.StepEntered
+    fields: [{name: unit_id, type: scoped.stage.UnitId}, {name: step, type: String}]
+  - name: scoped.stage.Tagged
+    fields: [{name: tag, type: String}]
+actors:
+  - name: scoped.stage.Clerk
+    may: [scoped.stage.AddPlan, scoped.stage.AddUnit, scoped.stage.EnterStep, scoped.stage.Tag]
+commands:
+  - name: scoped.stage.AddPlan
+    input:
+      - {name: plan_id, type: scoped.stage.PlanId}
+      - {name: title, type: String}
+    outcomes:
+      - {name: taken, existing_instance: true, error: scoped.stage.PlanTaken}
+      - name: added
+        creates: scoped.stage.Plan
+        instance: plan_id
+        sets: {title: input.title}
+        emits: [scoped.stage.PlanAdded]
+        payload: {scoped.stage.PlanAdded: {plan_id: input.plan_id}}
+  - name: scoped.stage.AddUnit
+    input:
+      - {name: unit_id, type: scoped.stage.UnitId}
+    outcomes:
+      - {name: taken, existing_instance: true, error: scoped.stage.UnitTaken}
+      - name: added
+        creates: scoped.stage.Unit
+        instance: unit_id
+        emits: [scoped.stage.UnitAdded]
+        payload: {scoped.stage.UnitAdded: {unit_id: input.unit_id}}
+  - name: scoped.stage.EnterStep
+    input:
+      - {name: plan_id, type: scoped.stage.PlanId}
+      - {name: unit_id, type: scoped.stage.UnitId}
+      - {name: step, type: String}
+    outcomes:
+      - {name: no-unit, unknown_instance: true, error: scoped.stage.NoUnit}
+      - name: no-plan
+        when_related: {via: input.plan_id, exists: false}
+        error: scoped.stage.NoPlan
+      - name: other-plan
+        when_related:
+          via: input.plan_id
+          predicate: split_part(input.unit_id, ":", 1) != input.plan_id
+        error: scoped.stage.OtherPlan
+      - name: entered
+        updates: scoped.stage.Unit
+        instance: unit_id
+        sets: {step: input.step}
+        emits: [scoped.stage.StepEntered]
+        payload: {scoped.stage.StepEntered: {unit_id: input.unit_id, step: input.step}}
+  - name: scoped.stage.Tag
+    input:
+      - {name: tag, type: String}
+    outcomes:
+      - name: reserved
+        when: split_part(tag, ".", 1) == "sys"
+        error: scoped.stage.Reserved
+      - name: tagged
+        emits: [scoped.stage.Tagged]
+        payload: {scoped.stage.Tagged: {tag: input.tag}}
+views:
+  - name: scoped.stage.Plans
+    source: scoped.stage.Plan
+    consistency: read_your_writes
+    fields:
+      - {name: plan_id, type: scoped.stage.PlanId}
+      - {name: title, type: String}
+  - name: scoped.stage.Units
+    source: scoped.stage.Unit
+    consistency: read_your_writes
+    fields:
+      - {name: unit_id, type: scoped.stage.UnitId}
+      - {name: step, type: Optional<String>}

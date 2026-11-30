@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- Format `ess/40`: a guard reads one part of a text cut at a separator, `split_part(<text>, "<separator>", <position>)`, counted from `1` at the front and `-1` at the back, wherever a function of a fact is read and under `{expr: …}`: `split_part(input.unit_id, ":", 1) != input.plan_id` refuses a unit whose identity names another plan before its first colon. The first and last part are a `String`, any other an `Optional<String>` absent past the parts. Below `ess/40` the call is refused as `unsupported_format_version` naming `ess/40`.
+- Format `ess/40`: a `when_related:` predicate refuses a bare word that spells the related row's identity or an input field as `type_mismatch`, naming `input.<field>` to write; it was read as the text it spells. Below `ess/40` the word keeps that reading.
+
 ## [0.99.25] — 2026-11-30
 
 ### Added

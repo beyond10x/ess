@@ -276,6 +276,24 @@ pub trait TypeEnvironment {
     fn admits_left_calls(&self) -> bool {
         true
     }
+    /// The first function `expr` calls that a later format than this environment's introduced,
+    /// with that format: `split_part` from `ess/40` (`docs/design/text-split-part.md`).
+    ///
+    /// `None` by default, for the reason [`Self::admits_text_length`] is.
+    fn function_below(
+        &self,
+        _expr: &ess_primitives::expr::Expr,
+    ) -> Option<(ess_primitives::expr::Function, crate::system::FormatVersion)> {
+        None
+    }
+    /// What `word`, read here as the text it spells, names under another spelling, where it names
+    /// something: from `ess/40` a `when_related:` predicate's related identity and input fields
+    /// ([`Respelling`]). Such a word is refused wherever it stands as a text literal.
+    ///
+    /// `None` by default: a site that reads every name it knows as a root needs no repair.
+    fn respelled(&self, _word: &str) -> Option<&Respelling> {
+        None
+    }
     /// Whether this site admits a function of a fact as an operand: a command outcome's guards
     /// (`when:`, `when_subject:`, `when_related:`), which are decided while a request is handled
     /// and never carried into a suite.
@@ -533,6 +551,19 @@ impl<T> Checked<T> {
     }
 }
 
+/// A word a site reads as the text it spells that names something the site reads under another
+/// spelling: in a `when_related:` predicate, the related row's identity and an input field, which
+/// are no stored field of the row (`docs/design/text-split-part.md`, ess/40).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Respelling {
+    /// The word as written.
+    pub word: String,
+    /// What it names, as a refusal says it: ``the input field `step` ``.
+    pub names: String,
+    /// The spelling that reads it: `input.step`.
+    pub repair: String,
+}
+
 /// Declaration adapter with owner fields and an optional filter parameter namespace.
 pub struct DomainEnvironment<'a> {
     registry: &'a TypeRegistry,
@@ -542,6 +573,7 @@ pub struct DomainEnvironment<'a> {
     current_time: CurrentTimeSite,
     caller: Option<&'a [Field]>,
     references: &'a [crate::view::navigation::ViewReference],
+    respellings: &'a [Respelling],
 }
 
 /// Which predicate site a [`DomainEnvironment`] admits the current-time operand at.
@@ -571,7 +603,15 @@ impl<'a> DomainEnvironment<'a> {
             current_time: CurrentTimeSite::None,
             caller: None,
             references: &[],
+            respellings: &[],
         }
+    }
+    /// Refuse each of these words where the site reads it as text, naming the spelling that reads
+    /// what it names ([`TypeEnvironment::respelled`]).
+    #[must_use]
+    pub fn with_respellings(mut self, respellings: &'a [Respelling]) -> Self {
+        self.respellings = respellings;
+        self
     }
     /// Enable the `caller` namespace over the attributes every actor that may invoke the command
     /// declares (ess/16, beyond10x/ess#168).
@@ -677,6 +717,17 @@ impl TypeEnvironment for DomainEnvironment<'_> {
         self.registry
             .format()
             .is_none_or(|format| format.major() >= crate::system::FormatVersion::V29.major())
+    }
+    fn function_below(
+        &self,
+        expr: &ess_primitives::expr::Expr,
+    ) -> Option<(ess_primitives::expr::Function, crate::system::FormatVersion)> {
+        crate::system::FormatVersion::function_below(self.registry.format()?, expr)
+    }
+    fn respelled(&self, word: &str) -> Option<&Respelling> {
+        self.respellings
+            .iter()
+            .find(|respelling| respelling.word == word)
     }
     fn calls_here(&self) -> bool {
         matches!(
@@ -2346,6 +2397,42 @@ impl<E: TypeEnvironment> Checker<'_, E> {
         })
     }
 
+    /// Whether the declared format is below what `expr` needs, refused naming the format: any
+    /// function needs `ess/27`, and a function added later the format that added it (`split_part`,
+    /// `ess/40`).
+    fn call_below_format(&mut self, parent: &FactPath, expr: &ess_primitives::expr::Expr) -> bool {
+        let (message, since) = if !self.environment.admits_calls() {
+            (
+                format!(
+                    "`{expr}` reads `{parent}` through a function, which requires specification \
+                     format ess/27; below it, quote the text to compare with it"
+                ),
+                crate::system::FormatVersion::V27,
+            )
+        } else if let Some((function, since)) = self.environment.function_below(expr) {
+            (
+                format!(
+                    "`{expr}` calls `{}`, which requires specification format {since}",
+                    function.name()
+                ),
+                since,
+            )
+        } else {
+            return false;
+        };
+        self.checked.errors.push(
+            error(
+                self.owner,
+                ValidationCode::UnsupportedFormatVersion,
+                Some(parent),
+                None,
+                message,
+            )
+            .with_hint(since.declaration_hint()),
+        );
+        true
+    }
+
     /// A function of one fact (`ess/27`, beyond10x/ess#584): admitted in a command outcome's
     /// guards from `ess/27`, its one read typed as any fact is, and the expression typed over it by
     /// the shared rules ([`ess_primitives::expr::Expr::infer`]), each misuse refused naming the
@@ -2353,20 +2440,7 @@ impl<E: TypeEnvironment> Checker<'_, E> {
     fn call(&mut self, derived: &Derived, expr: &ess_primitives::expr::Expr) -> Option<ValueType> {
         use ess_primitives::expr::Kind;
         let parent = derived.parent();
-        if !self.environment.admits_calls() {
-            self.checked.errors.push(
-                error(
-                    self.owner,
-                    ValidationCode::UnsupportedFormatVersion,
-                    Some(parent),
-                    None,
-                    format!(
-                    "`{expr}` reads `{parent}` through a function, which requires specification \
-                     format ess/27; below it, quote the text to compare with it"
-                ),
-                )
-                .with_hint(crate::system::FormatVersion::V27.declaration_hint()),
-            );
+        if self.call_below_format(parent, expr) {
             return None;
         }
         // A selector's `where:` compares `coalesce(<field>, <literal>)` with a literal from
@@ -3258,6 +3332,18 @@ impl<E: TypeEnvironment> Checker<'_, E> {
             }
             _ => {}
         }
+        for (read, literal) in [(left, right), (right, left)] {
+            let path = match read {
+                Operand::Fact(path) => path,
+                Operand::Derived(derived) => derived.parent(),
+                Operand::Literal(_) | Operand::Offset(_) => continue,
+            };
+            if let Operand::Literal(FactValue::Text(text)) = literal {
+                if self.respelled_literal(predicate, path, text) {
+                    return;
+                }
+            }
+        }
         if !self.root_fact_operand(predicate, right) {
             return;
         }
@@ -3343,9 +3429,14 @@ impl<E: TypeEnvironment> Checker<'_, E> {
     /// function of one fact, or one written below `ess/29`, which reads a call on the left as an
     /// expression (beyond10x/ess#620). Never a comparison of a constant: the text is refused.
     fn left_text(&mut self, text: &str, op: CompareOp) {
-        let call = ess_primitives::expr::Expr::parse(text)
-            .ok()
-            .and_then(Derived::call);
+        let parsed = ess_primitives::expr::Expr::parse(text);
+        // Why the text is no expression, where it is none: a call the reader keeps as text for a
+        // reason of its own, such as a `split_part` separator that is not a quoted text.
+        let unparsed = parsed
+            .as_ref()
+            .err()
+            .map_or_else(String::new, |error| format!(": {error}"));
+        let call = parsed.ok().and_then(Derived::call);
         let (code, message, hint) = match call {
             Some(_) if !self.environment.admits_left_calls() => (
                 ValidationCode::UnsupportedFormatVersion,
@@ -3369,7 +3460,8 @@ impl<E: TypeEnvironment> Checker<'_, E> {
                 ValidationCode::TypeMismatch,
                 format!(
                     "`{text} {op} …`: the left side of a comparison is a fact path or a function \
-                     of exactly one fact, such as `coalesce(retries, 0)`; `{text}` is neither"
+                     of exactly one fact, such as `coalesce(retries, 0)`; `{text}` is \
+                     neither{unparsed}"
                 ),
                 None,
             ),
@@ -3631,10 +3723,40 @@ impl<E: TypeEnvironment> Checker<'_, E> {
             ));
             return;
         }
+        if self.respelled_literal(predicate, path, text) {
+            return;
+        }
         if self.binder_literal(predicate, path, op.keyword(), text) {
             return;
         }
         self.namespace_spelling(predicate, path, text);
+    }
+
+    /// A text literal compared with `path` that spells what this site reads under another
+    /// spelling ([`TypeEnvironment::respelled`]): the text it always was, never what was meant, as
+    /// a word naming a stored field is (beyond10x/ess#74). `true` when refused.
+    fn respelled_literal(&mut self, predicate: &Predicate, path: &FactPath, text: &str) -> bool {
+        let Some(respelling) = self.environment.respelled(text) else {
+            return false;
+        };
+        let message = format!(
+            "`{predicate}` reads `{text}` as the text literal \"{text}\", not {}: this site reads \
+             it as `{}`",
+            respelling.names, respelling.repair
+        );
+        let refused = error(
+            self.owner,
+            ValidationCode::TypeMismatch,
+            Some(path),
+            None,
+            message,
+        )
+        .with_hint(format!(
+            "write `{}` in place of `{text}`",
+            respelling.repair
+        ));
+        self.checked.errors.push(refused);
+        true
     }
 
     /// A text operator's literal that names a binder in scope: the operator compares with the
@@ -3873,6 +3995,9 @@ impl<E: TypeEnvironment> Checker<'_, E> {
                          `{text}`: `{op}` compares with literals only"
                     ),
                 ));
+                continue;
+            }
+            if self.respelled_literal(predicate, path, text) {
                 continue;
             }
             self.binder_literal(predicate, path, op.keyword(), text);

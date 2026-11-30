@@ -64,7 +64,8 @@ fn judged(path: &Path) -> (Option<i32>, String) {
             .replace("ess/36", "ess/N")
             .replace("ess/37", "ess/N")
             .replace("ess/38", "ess/N")
-            .replace("ess/39", "ess/N"),
+            .replace("ess/39", "ess/N")
+            .replace("ess/40", "ess/N"),
     )
 }
 
@@ -97,4 +98,16 @@ fn examples_billing_at_ess_39_is_judged_exactly_as_at_ess_38() {
     let newer = billing_at(&directory, "ess/39");
     let (older, newer) = (judged(&older), judged(&newer));
     assert_eq!(older, newer, "ess/38: {older:?}\ness/39: {newer:?}");
+}
+
+/// `ess/40`, whose construct is one part of a text (`split_part`) and whose stricter rule refuses a
+/// bare word spelling a related identity or an input in a `when_related:` predicate, judges
+/// billing exactly as `ess/39` does: billing reads neither.
+#[test]
+fn examples_billing_at_ess_40_is_judged_exactly_as_at_ess_39() {
+    let directory = TemporaryDirectory::create("adv-t1-billing-39-40").unwrap();
+    let older = billing_at(&directory, "ess/39");
+    let newer = billing_at(&directory, "ess/40");
+    let (older, newer) = (judged(&older), judged(&newer));
+    assert_eq!(older, newer, "ess/39: {older:?}\ness/40: {newer:?}");
 }
