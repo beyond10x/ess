@@ -13,7 +13,7 @@ tags:
 relations:
 - serves: vision:O2
 - decomposes: epic:adopter-gaps-domain-language
-revision: 11
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T03:54:33Z", actor: "human:timo", revision: 10}
 - {from: "proposed", to: "active", at: "2026-11-30T03:54:36Z", actor: "human:timo", revision: 11}
@@ -184,7 +184,7 @@ fact and invents nothing.
   is reversed by this decision; it carries a section saying so.
 - The normative example's `billing.invoice.Account` is not changed by this story.
 
-- **LC-D1 = A**, Timo 2026-11-30 04:40 CET ("A", relayed by host-operator): `lifecycle:` becomes
+- **LC-D1 = A**, the owner 2026-11-30 04:40 CET ("A", relayed by the operator session): `lifecycle:` becomes
   optional at a new source format; an entity without one is stateless (no `state` member, every
   state read refused by name). Supersedes the decline recorded in
   `specification:a-stateless-record-declares-a-one-state-lifecycle` (2026-10-19).

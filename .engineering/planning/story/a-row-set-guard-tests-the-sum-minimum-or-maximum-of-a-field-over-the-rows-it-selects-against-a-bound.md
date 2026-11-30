@@ -12,7 +12,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:related-rows-quantifier-in-a-selector
 - informed_by: story:aggregate-views
-revision: 5
+revision: 6
 ---
 ## Need
 
@@ -127,8 +127,8 @@ Added 2026-11-26 (a downstream case): the bound may be a field of a row the comm
 
 ## An adopter's need (2026-11-29)
 
-The adopter whose delegated session control waits on the caller-attribute stories named, on 2026-11-29 (relayed by host-operator, 23:55 CET), this story as the second of its two language needs: a guard that refuses a request when the sum, minimum or maximum of a field over the rows a selector picks passes a bound the request carries. A block of its specification waits on it. Today the form is a counter kept by hand on the parent row, as this story's Need says. Nothing in this section changes the story's decisions RA-D1 to RA-D4.
+The adopter whose delegated session control waits on the caller-attribute stories named, on 2026-11-29 (relayed by the operator session, 23:55 CET), this story as the second of its two language needs: a guard that refuses a request when the sum, minimum or maximum of a field over the rows a selector picks passes a bound the request carries. A block of its specification waits on it. Today the form is a counter kept by hand on the parent row, as this story's Need says. Nothing in this section changes the story's decisions RA-D1 to RA-D4.
 
 ## Schedule
 
-The first feature wave after 0.99.25, after the caller-attribute stories (operator, 2026-11-29 23:56 CET: the caller stories first, this story in the same wave; 2026-11-30 00:18 CET, on Timo's word relayed by host-operator: the caller stories moved into 0.99.25, `story:an-input-keeps-missing-and-null-apart` to 0.99.26, this story next). No release number yet; a draft needs its decisions taken and its critics before it is built.
+The first feature wave after 0.99.25, after the caller-attribute stories (operator, 2026-11-29 23:56 CET: the caller stories first, this story in the same wave; 2026-11-30 00:18 CET, on the owner's word relayed by the operator session: the caller stories moved into 0.99.25, `story:an-input-keeps-missing-and-null-apart` to 0.99.26, this story next). No release number yet; a draft needs its decisions taken and its critics before it is built.

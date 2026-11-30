@@ -12,7 +12,7 @@ tags:
 - issues-2026-11-29
 relations:
 - serves: vision:O2
-revision: 2
+revision: 3
 ---
 ## Finding
 
@@ -21,7 +21,7 @@ A required field whose source is `{generated: true}` (in `sets:` or in an event'
 - `ess generate synthesize` reports `9 generated, 0 obligation(s), 0 refused`, and `PLAN.md` lists nothing;
 - the built server exits 1 at start with `unmet startup obligations:` and `assigned value: String`, naming no command, outcome or field.
 
-Reported by an adopter on 0.99.12 and 0.99.22 (2026-11-29, relayed by host-operator); reproduced on `origin/main` at `7d3c8e4f28` (= 0.99.22).
+Reported by an adopter on 0.99.12 and 0.99.22 (2026-11-29, relayed by the operator session); reproduced on `origin/main` at `7d3c8e4f28` (= 0.99.22).
 
 ## Neutral reproduction
 
@@ -48,11 +48,11 @@ Release **0.99.24** (operator, 2026-11-29 23:56 CET and 2026-11-30 00:18 CET). I
 
 ## Owed lines
 
-The id is owed to the adopter (through host-operator) with the release that carries it. Not sent from the store.
+The id is owed to the adopter (through the operator session) with the release that carries it. Not sent from the store.
 
 ## Source
 
-An adopter's report, 2026-11-29 (on 0.99.12 and 0.99.22), relayed by host-operator.
+An adopter's report, 2026-11-29 (on 0.99.12 and 0.99.22), relayed by the operator session.
 
 ## Caller attributes and external-branch answers needed at start (2026-11-30)
 

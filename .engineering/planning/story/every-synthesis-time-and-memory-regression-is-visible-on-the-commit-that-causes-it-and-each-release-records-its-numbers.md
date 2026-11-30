@@ -4,7 +4,7 @@ id: story:every-synthesis-time-and-memory-regression-is-visible-on-the-commit-th
 kind: story
 status: active
 title: Every synthesis-time and memory regression is visible on the commit that causes it, with numbers, and each release records its numbers
-summary: 'Timo''s order 2026-11-29: ess tracks its own performance, synthesis first; a benchmark set, cargo xtask perf synth, a committed history, a nightly lane, and a release gate on pinned public specifications that fails at 25 % over the last release or 2 times 0.99.2''s cost per scenario'
+summary: 'The owner''s order 2026-11-29: ess tracks its own performance, synthesis first; a benchmark set, cargo xtask perf synth, a committed history, a nightly lane, and a release gate on pinned public specifications that fails at 25 % over the last release or 2 times 0.99.2''s cost per scenario'
 tags:
 - external-request
 - issues-2026-11-29
@@ -15,14 +15,14 @@ relations:
 - informed_by: story:synthesis-time-on-large-specifications-after-0-97-3
 - informed_by: story:synthesis-time-does-not-grow-with-each-row-set-refusal-whose-filter-tests-that-a-related-row-does-not-exist
 - informed_by: story:the-test-step-meets-the-test-budget
-revision: 5
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T21:40:01Z", actor: "human:operator", revision: 2}
 - {from: "proposed", to: "active", at: "2026-11-29T21:40:05Z", actor: "human:operator", revision: 3}
 ---
 ## Need
 
-Timo, 2026-11-29 22:35 CET, typed in this repository's orchestrator session: "ess must start tracking its own performance, especiallyd the synthesiszing bits ...".
+The owner, 2026-11-29 22:35 CET, typed in this repository's orchestrator session: "ess must start tracking its own performance, especiallyd the synthesiszing bits ...".
 
 Synthesis time and memory regress, and the regression reaches an adopter before anyone here sees it. Today's evidence, all on public releases:
 
@@ -41,13 +41,13 @@ Every synthesis-time or memory regression of ESS is visible on the commit that c
 
 ## Decisions
 
-- Operator decision of 2026-11-29 (the operator session, on Timo's order, answering the requester's proposals): take A and C now, before further features. A is this story's release gate; C is the acceptance of `story:synthesis-time-on-large-specifications-after-0-97-3`; B (an ESS-owned cache) is filed separately and scheduled after A and C.
+- Operator decision of 2026-11-29 (the operator session, on the owner's order, answering the requester's proposals): take A and C now, before further features. A is this story's release gate; C is the acceptance of `story:synthesis-time-on-large-specifications-after-0-97-3`; B (an ESS-owned cache) is filed separately and scheduled after A and C.
 - The benchmark of the release gate is public specifications, pinned by commit: the public agent-specification repository of the organization (its `blocks/` directories and its whole system: a core and four packs), and the public organization-specification repository's `blocks/`. The repositories and their commits are named in the benchmark's manifest at implementation; this text describes them and does not copy them (a neutral model of the same shape stands in the per-commit set).
 - Two lanes, two thresholds. The per-commit lane (nightly) compares `main` with the last release record on the neutral set at the thresholds of `cargo xtask perf synth --compare`. The release gate compares a release candidate with the last release on the pinned public specifications at the thresholds below.
 
 ## Acceptance
 
-Implementation started on `feat/performance-tracking` on Timo's word (2026-11-29 22:35 CET); the items are what that branch is held to.
+Implementation started on `feat/performance-tracking` on the owner's word (2026-11-29 22:35 CET); the items are what that branch is held to.
 
 1. **Design page.** `docs/design/performance-tracking.md` states what is measured, on which inputs, where the numbers live, which lane runs it and what fails.
 2. **A benchmark set of neutral inputs, committed.** The repository's examples that synthesize; neutral models of the shapes that regressed (the row-set model of `row_set_many_selectors_work` at its sizes; the input-refusals and linked-leaf models of `input_refusals_decided_once_work`); a few larger synthetic models each sized to run 10 to 60 s on a release build. The page says why each input is there.
@@ -86,4 +86,4 @@ Owed to the requester (the adopter whose request of 2026-11-29 asked for the gat
 
 ## Status
 
-Moved draft, proposed, active on 2026-11-29 22:40 CET by the operator, as the acceptance of Timo's order of 2026-11-29 22:35 CET. Not delivered: the branch `feat/performance-tracking` holds the implementation in progress; no pull request, no release.
+Moved draft, proposed, active on 2026-11-29 22:40 CET by the operator, as the acceptance of the owner's order of 2026-11-29 22:35 CET. Not delivered: the branch `feat/performance-tracking` holds the implementation in progress; no pull request, no release.

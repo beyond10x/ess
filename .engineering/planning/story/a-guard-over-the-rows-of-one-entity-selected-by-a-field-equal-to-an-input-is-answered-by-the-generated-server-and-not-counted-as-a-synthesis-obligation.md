@@ -13,7 +13,7 @@ tags:
 relations:
 - serves: vision:O2
 - informed_by: story:generated-behaviour-reads-several-related-rows
-revision: 1
+revision: 2
 ---
 ## Finding
 
@@ -41,8 +41,8 @@ Being reproduced on branch `fix/synthesis-obligations-narrowing` (2026-11-30). R
 
 ## Owed lines
 
-The id and the release are owed to the adopter (through host-operator). Not sent from the store.
+The id and the release are owed to the adopter (through the operator session). Not sent from the store.
 
 ## Source
 
-An adopter's report on 0.99.12 and 0.99.14, relayed by host-operator, 2026-11-30.
+An adopter's report on 0.99.12 and 0.99.14, relayed by the operator session, 2026-11-30.

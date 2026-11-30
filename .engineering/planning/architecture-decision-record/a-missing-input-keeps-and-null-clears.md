@@ -11,7 +11,7 @@ refs:
 relations:
 - serves: vision:O2
 - informed_by: epic:downstream-reported-gaps
-revision: 5
+revision: 6
 transitions:
 - {from: "proposed", to: "accepted", at: "2026-10-23T19:36:15Z", actor: "human:timo", revision: 3, decided_on: {"recorded":{"approval":1}}, correlation: "ess-0690"}
 ---
@@ -59,4 +59,4 @@ The G-U30 projection in Context is not required and `anyOf [<T>, null]`, the enc
 
 ## Schedule (2026-11-29)
 
-The 0.70.0 target did not ship: only the wire half did, in 0.69.0 (`presence: omitted_or_null`, `ess/31`). The keep-versus-clear half (option A: `missing: unchanged` and `sent()`) is carried by `story:an-input-keeps-missing-and-null-apart`, scheduled for release 0.99.25 (2026-11-29, taken on the default under host-operator's word of 2026-11-29). The new target replaces 0.70.0. The decision itself, option A, is unchanged.
+The 0.70.0 target did not ship: only the wire half did, in 0.69.0 (`presence: omitted_or_null`, `ess/31`). The keep-versus-clear half (option A: `missing: unchanged` and `sent()`) is carried by `story:an-input-keeps-missing-and-null-apart`, scheduled for release 0.99.25 (2026-11-29, taken on the default under the operator's word of 2026-11-29). The new target replaces 0.70.0. The decision itself, option A, is unchanged.

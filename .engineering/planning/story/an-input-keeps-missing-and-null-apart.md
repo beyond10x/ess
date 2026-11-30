@@ -47,7 +47,7 @@ scope:
   path: docs/design/omitted-or-null-presence.md
 - confidence: inferred
   path: website/docs/reference/entity-runtime-lowering.md
-revision: 24
+revision: 25
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-10T00:39:53Z", actor: "human:timo", revision: 14, decided_on: {"recorded":{"review_outcome":2,"verification":1}}}
 - {from: "proposed", to: "active", at: "2026-11-10T00:39:54Z", actor: "human:timo", revision: 15, decided_on: {"recorded":{"review_outcome":2,"verification":1}}}
@@ -201,7 +201,7 @@ every `sets:` writing an existing row. The work is split by target.
 
 Recommended A. The idiom is the answer for keep-on-missing today (item 2 above), and an answer the suite cannot hold is the figure moving out of the specification that question 3 of the skill warns about.
 
-**PK-D1 decided: A, 2026-11-29, taken on the default under host-operator's word of 2026-11-29.** The decision stays inside ESS's design (a synthesized scenario written with the existing steps, and a guide section; no construct and no suite format moves). Option text: A (recommended): this story's acceptance gains two rows. Synthesis sends, for each keep-on-missing copy (`missing: unchanged` once built, and today's `{expr: "coalesce(input.<f>, subject.<f>)"}` over an input read nowhere else), one run with the input left out against a stored row holding a value, and requires the stored value unchanged afterwards, so a target that clears on missing fails. The guide `website/docs/guides/specify/values-and-views.md` gains a short section "Keep a stored value when an input is left out" with the `coalesce` form, what it does with `null`, and the pointer to `missing: unchanged` once it ships. Costs one more synthesized scenario per such copy and a page section. Consequence: the two acceptance rows are built with this story in its scheduled release (see `## Schedule`).
+**PK-D1 decided: A, 2026-11-29, taken on the default under the operator's word of 2026-11-29.** The decision stays inside ESS's design (a synthesized scenario written with the existing steps, and a guide section; no construct and no suite format moves). Option text: A (recommended): this story's acceptance gains two rows. Synthesis sends, for each keep-on-missing copy (`missing: unchanged` once built, and today's `{expr: "coalesce(input.<f>, subject.<f>)"}` over an input read nowhere else), one run with the input left out against a stored row holding a value, and requires the stored value unchanged afterwards, so a target that clears on missing fails. The guide `website/docs/guides/specify/values-and-views.md` gains a short section "Keep a stored value when an input is left out" with the `coalesce` form, what it does with `null`, and the pointer to `missing: unchanged` once it ships. Costs one more synthesized scenario per such copy and a page section. Consequence: the two acceptance rows are built with this story in its scheduled release (see `## Schedule`).
 
 ## Source
 
@@ -229,9 +229,9 @@ Owed to the requester of `coalesce` over a list (2026-11-29, a component written
 
 ## Schedule
 
-**Moved to release 0.99.26** (2026-11-30). Reason: the operator, on Timo's word relayed by host-operator (2026-11-30 00:18 CET), put an adopter's work first: 0.99.24 carries the fix for a generated server that refuses to start on a `{generated: true}` field synthesis does not count, and 0.99.25 carries the caller-attribute stories (`story:caller-attributes-are-readable-in-a-when-related-predicate`, `story:a-caller-read-in-a-row-reading-guard-is-witnessed-by-two-callers`, `story:generated-targets-answer-a-caller-read-in-a-row-reading-guard`). The scope below is unchanged and moves with it; where it says 0.99.25, read 0.99.26.
+**Moved to release 0.99.26** (2026-11-30). Reason: the operator, on the owner's word relayed by the operator session (2026-11-30 00:18 CET), put an adopter's work first: 0.99.24 carries the fix for a generated server that refuses to start on a `{generated: true}` field synthesis does not count, and 0.99.25 carries the caller-attribute stories (`story:caller-attributes-are-readable-in-a-when-related-predicate`, `story:a-caller-read-in-a-row-reading-guard-is-witnessed-by-two-callers`, `story:generated-targets-answer-a-caller-read-in-a-row-reading-guard`). The scope below is unchanged and moves with it; where it says 0.99.25, read 0.99.26.
 
-Earlier schedule (2026-11-29): scheduled for release **0.99.25**, taken on the default under host-operator's word of 2026-11-29: the first feature release after 0.99.23 (synthesis fixes) and 0.99.24 (test budget and the synthesis performance gate).
+Earlier schedule (2026-11-29): scheduled for release **0.99.25**, taken on the default under the operator's word of 2026-11-29: the first feature release after 0.99.23 (synthesis fixes) and 0.99.24 (test budget and the synthesis performance gate).
 
 Why: the accepted ADR `architecture-decision-record:a-missing-input-keeps-and-null-clears` (accepted 2026-10-23) targeted 0.70.0 for this half. It did not ship; only the wire half did, in 0.69.0 (`presence: omitted_or_null`, `ess/31`). The target is therefore past by many releases, and this story is the one that carries the keep-versus-clear half. The release number replaces the ADR's 0.70.0.
 

@@ -12,7 +12,7 @@ relations:
 - serves: vision:O2
 - informed_by: story:an-input-keeps-missing-and-null-apart
 - informed_by: story:a-guard-says-what-an-absent-value-compares-as
-revision: 2
+revision: 3
 ---
 ## Need
 
@@ -87,4 +87,4 @@ Owed to the requester of `coalesce` over a list (2026-11-29, a component written
 
 ## Decisions taken (2026-11-29)
 
-**CO-D1 = A** and **CO-D2 = A**, taken on 2026-11-29 (23:43 CET) under host-operator's word, by the standard Timo set that day: "whats the cleaner change, not the faster one - i need clean stuff, and correct stuff". `coalesce(x, d)` is typed over any one declared type, as the `coalesce` row of grid O decided whole, at the newest open format when it lands (policy 2). The acceptance, written for A and A, is no longer provisional. No release is scheduled for it.
+**CO-D1 = A** and **CO-D2 = A**, taken on 2026-11-29 (23:43 CET) under the operator's word, by the standard the owner set that day: "whats the cleaner change, not the faster one - i need clean stuff, and correct stuff". `coalesce(x, d)` is typed over any one declared type, as the `coalesce` row of grid O decided whole, at the newest open format when it lands (policy 2). The acceptance, written for A and A, is no longer provisional. No release is scheduled for it.

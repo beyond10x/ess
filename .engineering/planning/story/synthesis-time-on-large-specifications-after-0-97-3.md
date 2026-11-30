@@ -49,7 +49,7 @@ scope:
   path: crates/verify/ess-conformance/tests/fixtures/synthesis-suite-bytes-table.tsv
 - confidence: inferred
   path: crates/verify/ess-conformance/tests/stored_rows_decided_once_work.rs
-revision: 42
+revision: 43
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T21:40:06Z", actor: "human:operator", revision: 38}
 - {from: "proposed", to: "active", at: "2026-11-29T21:40:08Z", actor: "human:operator", revision: 39}
@@ -336,7 +336,7 @@ The row-set slowdown of the section "A slowdown from 0.99.8 on an adopter's spec
 
 ## A cost ceiling per scenario on a pinned benchmark: accepted, 2026-11-29
 
-Operator decision of 2026-11-29 (the operator session, on Timo's order, answering a requester's three proposals; the requester wrote that synthesis cost "keeps coming back" for want of a gate): "take A and C now, before further features". This story is accepted. The cost ceiling below is added to its acceptance, measured on the pinned benchmark of `story:every-synthesis-time-and-memory-regression-is-visible-on-the-commit-that-causes-it-and-each-release-records-its-numbers`, whose release gate (A) is the measurement.
+Operator decision of 2026-11-29 (the operator session, on the owner's order, answering a requester's three proposals; the requester wrote that synthesis cost "keeps coming back" for want of a gate): "take A and C now, before further features". This story is accepted. The cost ceiling below is added to its acceptance, measured on the pinned benchmark of `story:every-synthesis-time-and-memory-regression-is-visible-on-the-commit-that-causes-it-and-each-release-records-its-numbers`, whose release gate (A) is the measurement.
 
 Requester's evidence for the ceiling (adopters' runs on public specifications, 2026-11-29):
 

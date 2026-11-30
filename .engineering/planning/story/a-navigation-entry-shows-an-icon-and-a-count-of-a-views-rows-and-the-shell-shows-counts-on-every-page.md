@@ -12,7 +12,7 @@ tags:
 relations:
 - serves: vision:O2
 - informed_by: story:an-entry-of-a-navigation-section-is-a-page-or-an-outside-address-in-one-ordered-list-so-a-menu-needs-no-stub
-revision: 5
+revision: 6
 ---
 ## Need
 
@@ -105,7 +105,7 @@ After 0.99.25 (operator, 2026-11-30); rank from the adopter's order 13, 6, 1, 16
 
 ## The owed list is received (2026-11-30)
 
-The owed list of names is received (host-operator, 2026-11-30, from the requester). Nine names are to be added to `icon.icons`, each with its generic meaning:
+The owed list of names is received (the operator session, 2026-11-30, from the requester). Nine names are to be added to `icon.icons`, each with its generic meaning:
 
 - `lifebuoy`: help with a failing item;
 - `inbox`: items waiting;

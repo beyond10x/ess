@@ -13,7 +13,7 @@ relations:
 - informed_by: story:feature-request-459
 - informed_by: story:each-entry-moves-the-rows-its-elements-name
 - informed_by: story:an-each-write-may-take-repeated-identities-in-list-order
-revision: 6
+revision: 7
 ---
 ## Need
 
@@ -71,9 +71,9 @@ Per `.agents/skills/assessing-external-requests/SKILL.md`.
 - **BC-D2, an element naming a held row.** A (recommended): the entry's rule, update it (an upsert, as `each:` is documented); an import that must refuse a held identity is B. B: refuse on a held identity (create-only), which adds a mode to the entry. Recommended A: one meaning of `each:` everywhere.
 - **BC-D3, the format.** A (recommended): the newest open format when this lands (`ess/38`), policy 2. B: no format, which leaves a document using it refused below the release that added it with no format to say so.
 - Recommended at drafting: A, A, A. Decided 2026-11-29: B, B, A (below). Nothing is built before the check owed below is done.
-- **BC-D1 decided: B, by Timo, 2026-11-29 about 23:2x CET, relayed by host-operator.** Option text: B: `creates:` with `each:` as the outcome's own subject. Costs a second spelling next to the entry, and a create-only rule that the entry does not have. Timo, typed in the host-operator session: "whats the cleaner change, not the faster one - i need clean stuff, and correct stuff" and "i guess given my last statement you can pick the right one"; host-operator picked B. Consequence: the created rows are the outcome's own subject, so the rule "every outcome has its own subject" stays, with no zero-subject case; the `affects:` entry on a subject-less outcome (option A) is not built.
+- **BC-D1 decided: B, by the owner, 2026-11-29 about 23:2x CET, relayed by the operator session.** Option text: B: `creates:` with `each:` as the outcome's own subject. Costs a second spelling next to the entry, and a create-only rule that the entry does not have. The owner, typed in the operator session: "whats the cleaner change, not the faster one - i need clean stuff, and correct stuff" and "i guess given my last statement you can pick the right one"; the operator session picked B. Consequence: the created rows are the outcome's own subject, so the rule "every outcome has its own subject" stays, with no zero-subject case; the `affects:` entry on a subject-less outcome (option A) is not built.
 - **BC-D2 revised: B, 2026-11-29, on BC-D1 = B.** Option text: B: refuse on a held identity (create-only), which adds a mode to the entry. Reason: B's create-only rule implies it: an outcome that `creates:` its subject refuses an element that names a held identity, so the recommendation of A (update it, an upsert) no longer applies. The earlier entry "BC-D2 decided: A, taken on the default" of the same day is replaced by this one.
-- **BC-D3 decided: A, 2026-11-29, taken on the default under host-operator's word of 2026-11-29.** Option text: A (recommended): the newest open format when this lands (`ess/38`), policy 2. Inside the design: the format policy already says it. Unchanged by BC-D1 = B.
+- **BC-D3 decided: A, 2026-11-29, taken on the default under the operator's word of 2026-11-29.** Option text: A (recommended): the newest open format when this lands (`ess/38`), policy 2. Inside the design: the format policy already says it. Unchanged by BC-D1 = B.
 - **Check owed before building.** Under B the outcome's subject is a list of rows, not one row. Before any implementation, a check that B breaks no other invariant is owed: the single-row subject assumptions in synthesis (one subject row per outcome scenario), in the interpreter (one subject per step) and in events (an event's subject is one row). Implementation does not start until that check is done and recorded here.
 
 ## Owed lines
@@ -116,5 +116,5 @@ What this settles:
 - B is built as a new set subject on the pattern of `instances:`: `Outcome.subject` is `None`, and the created rows are keyed by the list. Built as `Subject{Creates}` with `each:`, it would break the `creates:` identity rule (item 1).
 - `subject.<field>` and `when_subject:` are refused under B; the outcome's `sets:` apply per row (item 5).
 - The consequence line of BC-D1 above ("the rule 'every outcome has its own subject' stays, with no zero-subject case") rests on a rule that does not exist (item 2). Under B the outcome has no single subject; its set subject is the created rows. BC-D1 = B itself is unchanged.
-- host-operator agreed (2026-11-29).
+- the operator session agreed (2026-11-29).
 - The acceptance rows are re-derived for B under `## Acceptance` (2026-11-29).

@@ -12,7 +12,7 @@ tags:
 relations:
 - serves: vision:O2
 - informed_by: story:an-absent-optional-under-false-and-unknown-is-arranged
-revision: 11
+revision: 12
 ---
 ## Need
 
@@ -147,4 +147,4 @@ Acceptance rows added: on the neutral model above, the hint form at the refusing
 
 ## Decisions taken (2026-11-29)
 
-**AI-D1 = A**, taken on 2026-11-29 (23:43 CET) under host-operator's word, by the standard Timo set that day: "whats the cleaner change, not the faster one - i need clean stuff, and correct stuff". A comparison with an `Optional` input operand and no `defined(input.<f>)` around it is warned at every format now, and refused from the newest open format when it lands (policy 2), as D160 was gated. The answers and the IR bytes do not move. No release is scheduled for it.
+**AI-D1 = A**, taken on 2026-11-29 (23:43 CET) under the operator's word, by the standard the owner set that day: "whats the cleaner change, not the faster one - i need clean stuff, and correct stuff". A comparison with an `Optional` input operand and no `defined(input.<f>)` around it is warned at every format now, and refused from the newest open format when it lands (policy 2), as D160 was gated. The answers and the IR bytes do not move. No release is scheduled for it.
