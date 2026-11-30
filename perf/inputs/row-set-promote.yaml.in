@@ -1,0 +1,153 @@
+format: ess/22
+system: demo
+version: v1
+domain: demo.site
+summary: Promotes a site's release, reading an observed checkout of the site through many selectors.
+types:
+  - {name: demo.site.CheckoutId, kind: newtype, of: Uuid}
+  - {name: demo.site.ReleaseId, kind: newtype, of: Uuid}
+  - {name: demo.site.PromotionId, kind: newtype, of: Uuid}
+entities:
+  - name: demo.site.Checkout
+    identity: {name: checkout_id, type: demo.site.CheckoutId}
+    fields:
+      - {name: site, type: String}
+      - {name: label, type: String}
+      - {name: dirty, type: Boolean}
+      - {name: detached, type: Boolean}
+      - {name: unsigned, type: Boolean}
+      - {name: shallow, type: Boolean}
+      - {name: locked, type: Boolean}
+      - {name: stale, type: Boolean}
+      - {name: orphaned, type: Boolean}
+      - {name: frozen, type: Boolean}
+      - {name: patched, type: Boolean}
+    lifecycle: {initial: Present, states: [Present], terminal: [Present], transitions: []}
+  - name: demo.site.Release
+    identity: {name: release_id, type: demo.site.ReleaseId}
+    fields:
+      - {name: site, type: String}
+      - {name: live, type: Boolean}
+    lifecycle: {initial: Present, states: [Present], terminal: [Present], transitions: []}
+  - name: demo.site.Promotion
+    identity: {name: promotion_id, type: demo.site.PromotionId}
+    fields:
+      - {name: site, type: String}
+      - {name: label, type: String}
+    lifecycle: {initial: Present, states: [Present], terminal: [Present], transitions: []}
+errors:
+  - {name: demo.site.Refused, summary: The site cannot be promoted., fields: []}
+events:
+  - name: demo.site.Published
+    fields:
+      - {name: release_id, type: demo.site.ReleaseId}
+  - name: demo.site.Promoted
+    fields:
+      - {name: promotion_id, type: demo.site.PromotionId}
+      - {name: label, type: String}
+commands:
+  - name: demo.site.Publish
+    input:
+      - {name: release_id, type: demo.site.ReleaseId}
+      - {name: site, type: String}
+      - {name: live, type: Boolean}
+    outcomes:
+      - name: published
+        creates: demo.site.Release
+        instance: release_id
+        sets:
+          site: input.site
+          live: input.live
+        emits: [demo.site.Published]
+        payload:
+          demo.site.Published: {release_id: input.release_id}
+  - name: demo.site.Promote
+    input:
+      - {name: promotion_id, type: demo.site.PromotionId}
+      - {name: site, type: String}
+    outcomes:
+      - name: unreleased
+        when_related:
+          entity: demo.site.Release
+          where: site == input.site
+          exists: false
+        error: demo.site.Refused
+      - name: already-live
+        when_related:
+          entity: demo.site.Release
+          where: {all: [site == input.site, live == true]}
+          exists: true
+        error: demo.site.Refused
+      - name: dirty
+        when_related:
+          entity: demo.site.Checkout
+          where: {all: [site == input.site, dirty == true]}
+          exists: true
+        error: demo.site.Refused
+      - name: detached
+        when_related:
+          entity: demo.site.Checkout
+          where: {all: [site == input.site, detached == true]}
+          exists: true
+        error: demo.site.Refused
+      - name: unsigned
+        when_related:
+          entity: demo.site.Checkout
+          where: {all: [site == input.site, unsigned == true]}
+          exists: true
+        error: demo.site.Refused
+      - name: shallow
+        when_related:
+          entity: demo.site.Checkout
+          where: {all: [site == input.site, shallow == true]}
+          exists: true
+        error: demo.site.Refused
+      - name: locked
+        when_related:
+          entity: demo.site.Checkout
+          where: {all: [site == input.site, locked == true]}
+          exists: true
+        error: demo.site.Refused
+      - name: stale
+        when_related:
+          entity: demo.site.Checkout
+          where: {all: [site == input.site, stale == true]}
+          exists: true
+        error: demo.site.Refused
+      - name: orphaned
+        when_related:
+          entity: demo.site.Checkout
+          where: {all: [site == input.site, orphaned == true]}
+          exists: true
+        error: demo.site.Refused
+      - name: frozen
+        when_related:
+          entity: demo.site.Checkout
+          where: {all: [site == input.site, frozen == true]}
+          exists: true
+        error: demo.site.Refused
+      - name: patched
+        when_related:
+          entity: demo.site.Checkout
+          where: {all: [site == input.site, patched == true]}
+          exists: true
+        error: demo.site.Refused
+      - name: promoted
+        creates: demo.site.Promotion
+        instance: promotion_id
+        sets:
+          site: input.site
+          label:
+            related:
+              entity: demo.site.Checkout
+              where: site == input.site
+              field: label
+        emits: [demo.site.Promoted]
+        payload:
+          demo.site.Promoted:
+            promotion_id: input.promotion_id
+            label:
+              related:
+                entity: demo.site.Checkout
+                where: site == input.site
+                field: label

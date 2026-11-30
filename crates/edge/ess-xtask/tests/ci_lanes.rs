@@ -2228,7 +2228,7 @@ fn expression_tokens(source: &str) -> Vec<&str> {
                 + 2
         } else {
             rest.find(|character: char| {
-                !(character.is_ascii_alphanumeric() || "._-".contains(character))
+                !(character.is_ascii_alphanumeric() || "._-*".contains(character))
             })
             .unwrap_or(rest.len())
         };
@@ -2243,7 +2243,10 @@ fn expression_tokens(source: &str) -> Vec<&str> {
 }
 
 /// Reads one GitHub Actions expression by precedence: `||`, then `&&`, then `==` and `!=`, then
-/// `!`, then a parenthesised expression, a literal, `startsWith(…, …)` or a context name.
+/// `!`, then a parenthesised expression, a literal, `startsWith(…, …)`, `contains(…, …)` or a
+/// context name. A context value standing for an array, such as
+/// `github.event.pull_request.labels.*.name`, holds its elements one per line, and `contains` reads
+/// it as that array.
 struct ExpressionReader<'a> {
     tokens: Vec<&'a str>,
     at: usize,
@@ -2342,6 +2345,22 @@ impl<'a> ExpressionReader<'a> {
                     ExpressionValue::Flag(whole.starts_with(&prefix))
                 }
                 other => panic!("startsWith over {other:?} is not text"),
+            }
+        } else if token == "contains" {
+            self.expect("(");
+            let array = self.or();
+            self.expect(",");
+            let item = self.or();
+            self.expect(")");
+            match (array, item) {
+                (ExpressionValue::Text(array), ExpressionValue::Text(item)) => {
+                    ExpressionValue::Flag(
+                        array
+                            .lines()
+                            .any(|element| element.eq_ignore_ascii_case(&item)),
+                    )
+                }
+                other => panic!("contains over {other:?} is not text"),
             }
         } else {
             let value = self.context.get(token).unwrap_or_else(|| {
@@ -2531,6 +2550,7 @@ fn a_release_runs_its_full_gate_unless_a_full_gate_passed_the_tagged_tree() {
                 ("needs.hotfix-tests.result", tests),
                 ("needs.wasm.result", "success"),
                 ("needs.package.result", "success"),
+                ("needs.perf.result", "success"),
                 ("needs.resolve.outputs.prebuilt-run", ""),
             ])
         };
@@ -8020,6 +8040,245 @@ fn assert_the_archive_jobs_have_the_shards_compilers(ci: &Value) {
             Some(shard_typescript.as_str()),
             "the job of `{task}` compiles the TypeScript packages with another compiler than the \
              shards install"
+        );
+    }
+}
+
+/// The synthesis performance lane (`perf.yml`, `docs/design/performance-tracking.md`) runs on every
+/// release candidate — the pull request of a `queue/` head of this repository, and the release
+/// workflow on the tagged commit — nightly, on a dispatch, and on a pull request labelled `perf`;
+/// on no other pull request. It is no job of `ci.yml`, so `Gate` neither runs nor carries it,
+/// and the release's preparation waits for it. It measures the commit, the last release and the floor
+/// releases on one runner, from checked downloads, and fails on `perf synth --compare`.
+#[test]
+// One lane's whole contract: triggers, the job's condition, its steps and the release's wait.
+#[allow(clippy::too_many_lines)]
+fn the_synthesis_performance_lane_holds_release_candidates_and_nightly_runs_to_the_last_release() {
+    let perf = yaml(".github/workflows/perf.yml");
+    let ci = yaml(".github/workflows/ci.yml");
+    let release = yaml(".github/workflows/release.yml");
+
+    let triggers: BTreeSet<&str> = perf["on"]
+        .as_mapping()
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| text(name))
+        .collect();
+    assert_eq!(
+        triggers,
+        BTreeSet::from([
+            "pull_request",
+            "schedule",
+            "workflow_call",
+            "workflow_dispatch"
+        ]),
+        "perf.yml runs on something besides a pull request, the nightly run, a dispatch and the \
+         release's call"
+    );
+    let types: BTreeSet<&str> = perf["on"]["pull_request"]["types"]
+        .as_sequence()
+        .into_iter()
+        .flatten()
+        .map(text)
+        .collect();
+    assert!(
+        types.contains("labeled") && types.contains("synchronize"),
+        "a pull request labelled after it opened, or pushed again, does not start the lane: {types:?}"
+    );
+    let inputs: BTreeSet<&str> = perf["on"]["workflow_call"]["inputs"]
+        .as_mapping()
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| text(name))
+        .collect();
+    assert_eq!(inputs, BTreeSet::from(["checkout-ref"]));
+
+    let jobs: Vec<&str> = perf["jobs"]
+        .as_mapping()
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| text(name))
+        .collect();
+    assert_eq!(jobs, ["synthesis"], "perf.yml holds one job");
+    let job = &perf["jobs"]["synthesis"];
+    let condition = text(&job["if"]);
+    let own = "owner/repository";
+    // The event, `inputs.checkout-ref`, the head branch and repository of a pull request, its
+    // labels one per line, and whether the lane runs.
+    let runs = [
+        ("schedule", "", "", "", "", true),
+        ("workflow_dispatch", "", "", "", "", true),
+        // The release workflow's call on a tag push, and on a backfill dispatch.
+        (
+            "push",
+            "3ec2deb977bb19c292a611dcf92a3e676352864a",
+            "",
+            "",
+            "",
+            true,
+        ),
+        (
+            "workflow_dispatch",
+            "3ec2deb977bb19c292a611dcf92a3e676352864a",
+            "",
+            "",
+            "",
+            true,
+        ),
+        ("pull_request", "", "queue/pr-119", own, "", true),
+        (
+            "pull_request",
+            "",
+            "queue/pr-119",
+            "fork/repository",
+            "",
+            false,
+        ),
+        ("pull_request", "", "feat/x", own, "perf", true),
+        (
+            "pull_request",
+            "",
+            "feat/x",
+            "fork/repository",
+            "docs\nperf",
+            true,
+        ),
+        ("pull_request", "", "feat/x", own, "", false),
+        (
+            "pull_request",
+            "",
+            "feat/x",
+            own,
+            "performance\nperf-later",
+            false,
+        ),
+        ("merge_group", "", "", "", "", false),
+        ("push", "", "", "", "", false),
+    ];
+    let mut wrong = Vec::new();
+    for (event, checkout, head_ref, head_repository, labels, expected) in runs {
+        let context = BTreeMap::from([
+            ("github.event_name", event),
+            ("inputs.checkout-ref", checkout),
+            ("github.head_ref", head_ref),
+            (
+                "github.event.pull_request.head.repo.full_name",
+                head_repository,
+            ),
+            ("github.repository", own),
+            ("github.event.pull_request.labels.*.name", labels),
+        ]);
+        let runs = evaluate(condition, &context).truthy();
+        if runs != expected {
+            wrong.push(format!(
+                "{event} (checkout-ref `{checkout}`, head `{head_ref}` of `{head_repository}`, \
+                 labels {labels:?}): runs {runs}, expected {expected}"
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the lane runs these wrongly under `{condition}`:\n{}",
+        wrong.join("\n")
+    );
+
+    let steps: Vec<&Value> = job["steps"].as_sequence().into_iter().flatten().collect();
+    let (_, checkout) = step_using(job, "actions/checkout").expect("the lane checks out");
+    assert_eq!(
+        text(&checkout["with"]["ref"]),
+        "${{ inputs.checkout-ref || github.sha }}",
+        "the lane measures something besides the commit it was asked for"
+    );
+    assert_eq!(
+        scalar(&checkout["with"]["fetch-depth"]),
+        "0",
+        "the last release is a tag merged into HEAD, which a shallow checkout cannot name"
+    );
+    assert!(
+        steps
+            .iter()
+            .all(|step| step["continue-on-error"].as_bool() != Some(true)),
+        "a step of the lane cannot fail it"
+    );
+    let scripts: Vec<&str> = steps.iter().map(|step| text(&step["run"])).collect();
+    let position = |needle: &str| {
+        scripts
+            .iter()
+            .position(|script| script.contains(needle))
+            .unwrap_or_else(|| panic!("no step of the lane runs `{needle}`"))
+    };
+    let build = position("cargo build --release --locked -p ess-cli --bin ess");
+    let named = position("cargo xtask perf releases");
+    let download = position("sha256sum --check --strict");
+    let floors = position("--floor-of");
+    let head = position("--ess target/release/ess");
+    let compare = position("cargo xtask perf synth --compare");
+    assert!(
+        build < named && named < download && download < floors && floors < head && head < compare,
+        "the lane builds, names the releases, downloads and checks them, measures the floors \
+         and the commit, and compares, in that order"
+    );
+    assert!(
+        scripts[compare].contains("baseline.json")
+            && scripts[compare].contains("head.json")
+            && scripts[compare].contains("--floor"),
+        "the comparison holds the commit to something besides the last release and the floors: {}",
+        scripts[compare]
+    );
+    assert!(
+        scripts[head].contains("--cap-from"),
+        "the commit runs without the cap its floors give it, so a synthesis that does not finish \
+         holds the lane for the whole run time: {}",
+        scripts[head]
+    );
+
+    // `Gate` neither waits for the lane nor carries it.
+    for (id, job) in ci["jobs"].as_mapping().into_iter().flatten() {
+        let steps = job["steps"].as_sequence().into_iter().flatten();
+        for step in steps {
+            assert!(
+                !text(&step["run"]).contains("xtask perf"),
+                "ci.yml job `{}` measures synthesis performance",
+                text(id)
+            );
+        }
+    }
+
+    let jobs = &release["jobs"];
+    assert_eq!(text(&jobs["perf"]["uses"]), "./.github/workflows/perf.yml");
+    assert_eq!(
+        text(&jobs["perf"]["with"]["checkout-ref"]),
+        "${{ needs.resolve.outputs.commit }}",
+        "the release measures something besides the tagged commit"
+    );
+    assert!(
+        needs_of(&jobs["release"]).contains("perf"),
+        "the release does not wait for the performance lane"
+    );
+    let publish = text(&jobs["release"]["if"]);
+    for (result, expected) in [
+        ("success", true),
+        ("failure", false),
+        ("skipped", false),
+        ("cancelled", false),
+    ] {
+        let context = BTreeMap::from([
+            ("needs.resolve.result", "success"),
+            ("needs.gate.result", "success"),
+            ("needs.resolve.outputs.gate-passed", "false"),
+            ("needs.resolve.outputs.scope", "full"),
+            ("needs.hotfix-checks.result", "skipped"),
+            ("needs.hotfix-tests.result", "skipped"),
+            ("needs.wasm.result", "success"),
+            ("needs.package.result", "success"),
+            ("needs.perf.result", result),
+            ("needs.resolve.outputs.prebuilt-run", ""),
+        ]);
+        assert_eq!(
+            evaluate(publish, &context).truthy(),
+            expected,
+            "the release is prepared {} a performance lane that ended `{result}`",
+            if expected { "without" } else { "after" }
         );
     }
 }

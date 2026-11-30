@@ -264,6 +264,19 @@ full gate before a release: each unit passes its package gates, the queue pull r
 the merge into `main`, and that run or the tag run gates the release. A wave holds at most 5
 stories and ends in one release.
 
+**Synthesis time and memory are a release gate.** `.github/workflows/perf.yml` measures the
+commit's `ess`, the last release and each gate input's floor release on one runner over
+`perf/benchmarks.yaml`, and fails when time per scenario or peak memory grows over the set's
+threshold, when a gate input costs more than twice its floor per scenario, or when a synthesis
+does not finish. It runs on every `queue/` head's pull request, nightly, on a dispatch, on a pull
+request labelled `perf` and in `release.yml`, whose preparation waits for it; it is not part of
+`Gate`. The release preparation commit appends the release's line to `perf/synthesis.jsonl`
+(`cargo build --release --locked -p ess-cli --bin ess`, then `cargo xtask perf synth --ess
+target/release/ess --record`). Locally, `cargo xtask perf synth --set neutral` is the fast check and
+`--compare <old> <new>` holds two records to each other (`docs/design/performance-tracking.md`).
+An input with `known_regression: <story id>` is not held to its floor while that story is open;
+remove the line when the story ships, which `perf` refuses to let pass.
+
 **A gate of named test targets includes the repository-wide byte pins.** A change to synthesis,
 to a generator or to generated wording moves bytes that only these targets compare, and a gate
 that names targets instead of building everything misses them (0.87.0's queue run found nine

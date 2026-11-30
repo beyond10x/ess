@@ -1,0 +1,138 @@
+format: ess/37
+system: shop
+version: v1
+domain: shop.orders
+summary: Orders, their lines, and the approval that reads every line.
+types:
+  - {name: shop.orders.OrderId, kind: newtype, of: Uuid}
+  - {name: shop.orders.LineId, kind: newtype, of: Uuid}
+  - {name: shop.orders.ApprovalId, kind: newtype, of: Uuid}
+errors:
+  - {name: shop.orders.Refused, summary: Refused., fields: []}
+events:
+  - name: shop.orders.Placed
+    fields: [{name: order_id, type: shop.orders.OrderId}]
+  - name: shop.orders.LineAdded
+    fields: [{name: line_id, type: shop.orders.LineId}]
+  - name: shop.orders.Approved
+    fields: [{name: approval_id, type: shop.orders.ApprovalId}]
+entities:
+  - name: shop.orders.Order
+    identity: {name: order_id, type: shop.orders.OrderId}
+    fields:
+      - {name: customer, type: String}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open]}
+  - name: shop.orders.Approval
+    identity: {name: approval_id, type: shop.orders.ApprovalId}
+    fields:
+      - {name: order_id, type: shop.orders.OrderId}
+    lifecycle: {initial: Done, states: [Done], terminal: [Done]}
+  - name: shop.orders.Line
+    identity: {name: line_id, type: shop.orders.LineId}
+    fields:
+      - {name: order_id, type: shop.orders.OrderId}
+      - {name: f1, type: Boolean}
+      - {name: f2, type: Boolean}
+      - {name: f3, type: Boolean}
+      - {name: f4, type: Boolean}
+      - {name: f5, type: Boolean}
+      - {name: f6, type: Boolean}
+    relations:
+      - {name: order, kind: references, target: shop.orders.Order, cardinality: one, via: order_id}
+    lifecycle: {initial: Present, states: [Present], terminal: [Present]}
+commands:
+  - name: shop.orders.Place
+    input:
+      - {name: order_id, type: shop.orders.OrderId}
+      - {name: customer, type: String}
+    outcomes:
+      - name: placed
+        creates: shop.orders.Order
+        instance: order_id
+        sets: {customer: input.customer}
+        emits: [shop.orders.Placed]
+        payload: {shop.orders.Placed: {order_id: input.order_id}}
+  - name: shop.orders.AddLine
+    input:
+      - {name: line_id, type: shop.orders.LineId}
+      - {name: order_id, type: shop.orders.OrderId}
+      - {name: f1, type: Boolean}
+      - {name: f2, type: Boolean}
+      - {name: f3, type: Boolean}
+      - {name: f4, type: Boolean}
+      - {name: f5, type: Boolean}
+      - {name: f6, type: Boolean}
+    outcomes:
+      - name: no-order
+        when_related: {via: input.order_id, exists: false}
+        error: shop.orders.Refused
+      - name: added
+        creates: shop.orders.Line
+        instance: line_id
+        sets:
+          order_id: input.order_id
+          f1: input.f1
+          f2: input.f2
+          f3: input.f3
+          f4: input.f4
+          f5: input.f5
+          f6: input.f6
+        emits: [shop.orders.LineAdded]
+        payload: {shop.orders.LineAdded: {line_id: input.line_id}}
+  - name: shop.orders.Approve
+    input:
+      - {name: approval_id, type: shop.orders.ApprovalId}
+      - {name: order_id, type: shop.orders.OrderId}
+    outcomes:
+      - name: no-order
+        when_related: {via: input.order_id, exists: false}
+        error: shop.orders.Refused
+      - name: line-f1
+        when_related:
+          entity: shop.orders.Line
+          where: {all: [order_id == input.order_id, f1 == true]}
+          exists: true
+        error: shop.orders.Refused
+      - name: line-f2
+        when_related:
+          entity: shop.orders.Line
+          where: {all: [order_id == input.order_id, f2 == true]}
+          exists: true
+        error: shop.orders.Refused
+      - name: line-f3
+        when_related:
+          entity: shop.orders.Line
+          where: {all: [order_id == input.order_id, f3 == true]}
+          exists: true
+        error: shop.orders.Refused
+      - name: line-f4
+        when_related:
+          entity: shop.orders.Line
+          where: {all: [order_id == input.order_id, f4 == true]}
+          exists: true
+        error: shop.orders.Refused
+      - name: line-f5
+        when_related:
+          entity: shop.orders.Line
+          where: {all: [order_id == input.order_id, f5 == true]}
+          exists: true
+        error: shop.orders.Refused
+      - name: line-f6
+        when_related:
+          entity: shop.orders.Line
+          where: {all: [order_id == input.order_id, f6 == true]}
+          exists: true
+        error: shop.orders.Refused
+      - name: approved
+        creates: shop.orders.Approval
+        instance: approval_id
+        sets: {order_id: input.order_id}
+        emits: [shop.orders.Approved]
+        payload: {shop.orders.Approved: {approval_id: input.approval_id}}
+views:
+  - name: shop.orders.Orders
+    source: shop.orders.Order
+    consistency: read_your_writes
+    fields:
+      - {name: order_id, type: shop.orders.OrderId}
+      - {name: state, type: shop.orders.Order.State}

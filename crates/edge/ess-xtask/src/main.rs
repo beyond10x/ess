@@ -9,6 +9,7 @@ mod format_history;
 #[path = "../../ess-cli/src/git_checkout.rs"]
 mod git_checkout;
 mod infra_acceptance;
+mod perf;
 mod pr_watch;
 mod presentation;
 mod release_notes;
@@ -167,6 +168,12 @@ enum Command {
         #[command(subcommand)]
         command: ReleaseCommand,
     },
+    /// Measure synthesis time and memory over the benchmark set, or compare two records
+    /// (`docs/design/performance-tracking.md`).
+    Perf {
+        #[command(subcommand)]
+        command: perf::Command,
+    },
     /// Wait for a pull request's check runs to end; exit 1 naming each red run and its
     /// failing task, 2 on a timeout or a `gh` failure. Reads GitHub through `gh`, writes
     /// nothing.
@@ -304,6 +311,9 @@ fn run(cli: Cli) -> Result<String, String> {
         } => {
             let (_, changelog) = release_inputs(&root)?;
             release_notes::unreleased(&changelog)
+        }
+        Command::Perf { command } => {
+            perf::run(&root, &command).map_err(|error| format!("{error:#}"))
         }
         Command::PrWatch(_) => Err("pr-watch is dispatched by main, not by run".to_owned()),
     }
@@ -1622,7 +1632,15 @@ mod tests {
         let workflow: ess_yaml::Value =
             ess_yaml::from_str(include_str!("../../../../.github/workflows/release.yml")).unwrap();
         let jobs = &workflow["jobs"];
-        for name in ["gate", "hotfix-checks", "hotfix-tests", "wasm", "package"] {
+        let after = [
+            "gate",
+            "hotfix-checks",
+            "hotfix-tests",
+            "wasm",
+            "package",
+            "perf",
+        ];
+        for name in after {
             assert_eq!(jobs[name]["needs"].as_str(), Some("resolve"));
         }
         assert_eq!(
@@ -1635,14 +1653,10 @@ mod tests {
                 .iter()
                 .map(|value| value.as_str().unwrap())
                 .collect::<BTreeSet<_>>(),
-            BTreeSet::from([
-                "resolve",
-                "gate",
-                "hotfix-checks",
-                "hotfix-tests",
-                "wasm",
-                "package"
-            ])
+            after
+                .into_iter()
+                .chain(["resolve"])
+                .collect::<BTreeSet<_>>()
         );
         let condition = jobs["release"]["if"].as_str().unwrap();
         assert!(condition.contains("always()"));
