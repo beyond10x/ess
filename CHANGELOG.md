@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `ess generate synthesize` generates a command that copies a value its branch proves present: an `Optional` input under `when: defined(label)` or in the default beside a refusal of its absence, or a stored `Optional` under `when_subject: {predicate: defined(note)}`, into a field of the present type. The Rust and Go behaviours take the value out of the `Optional`; the command was an obligation named by the read, and a served component accepting it did not start.
+- `ess generate synthesize` generates a declared conversion that carries a newtype's representation unchanged into the representation itself or into the `Optional` of it or of another newtype (`from: Label, to: Optional<String>`), and a command whose value crosses a mechanical conversion, a newtype-to-newtype one included. Only the newtype-to-newtype crossing was generated, a command whose value crossed any declared conversion was an obligation, and a served component accepting it did not start.
+
 ## [0.99.22] — 2026-11-29
 
 ### Fixed

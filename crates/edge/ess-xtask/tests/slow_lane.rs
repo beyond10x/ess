@@ -28,6 +28,13 @@ const MARKED: &[(&str, &[&str])] = &[
         &["adv_e_u6_byte_identity_probe"],
     ),
     (
+        "crates/generate/ess-synth/tests/declared_behaviour.rs",
+        &[
+            "narrowed_reads_and_mechanical_conversions_pass_their_suites_go",
+            "narrowed_reads_and_mechanical_conversions_pass_their_suites_rust",
+        ],
+    ),
+    (
         "crates/generate/ess-synth/tests/generated_view_queries.rs",
         &[
             "adversary_go_typed_parameters_and_orders_answer_as_the_interpreted_target",

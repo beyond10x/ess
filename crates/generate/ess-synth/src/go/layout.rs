@@ -918,12 +918,17 @@ impl Layout {
     ) {
         for conversion in ir.conversions() {
             let source = conversion_source(conversion);
-            if let Some((from, to)) = mechanical_conversion(ir, conversion) {
-                let package = self.package_of(to.name()).clone();
+            if let Some(mechanical) = mechanical_conversion(ir, conversion) {
+                let package = self.package_of(mechanical.owner().name()).clone();
+                // The re-wrap is named by the newtype it produces; any other target by its
+                // spelling, `Optional` and a representation included.
+                let target = match mechanical.into {
+                    Some(into) if !mechanical.present => self.declared(into.name()).to_owned(),
+                    _ => name::type_fragment(&conversion.to.to_string()),
+                };
                 let candidate = format!(
-                    "{}From{}",
-                    self.declared(to.name()),
-                    name::type_fragment(&from.name().to_string())
+                    "{target}From{}",
+                    name::type_fragment(&mechanical.from.name().to_string())
                 );
                 self.put(taken, &package, &[key::CONVERT, &source], candidate);
             } else {

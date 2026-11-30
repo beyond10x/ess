@@ -12,13 +12,13 @@ use std::fmt::Write as _;
 
 use ess_compiler::ir::{
     EssIr, ResolvedBody, ResolvedCommand, ResolvedConversion, ResolvedError, ResolvedEvent,
-    ResolvedField, ResolvedOutcome, ResolvedType, ResolvedTypeRef, ResolvedView, TypeHandle,
+    ResolvedField, ResolvedOutcome, ResolvedType, ResolvedTypeRef, ResolvedView,
 };
 use ess_domain::entity::Invariant;
 use ess_domain::name::QualifiedName;
 
 use super::{name, Emit};
-use crate::plan::condition_phrase;
+use crate::plan::{condition_phrase, MechanicalConversion};
 
 /// A named type: newtype, struct, enum or tagged union.
 pub(super) fn named_type(out: &mut String, emit: &Emit<'_>, declared: &ResolvedType) {
@@ -449,25 +449,31 @@ pub(super) fn view(out: &mut String, emit: &Emit<'_>, view: &ResolvedView) {
     out.push_str("}\n");
 }
 
-/// A mechanical conversion: the declared crossing between two newtypes over one representation,
-/// written by re-wrapping — the one kind of conversion the specification fully determines.
+/// A mechanical conversion: the declared crossing out of a newtype whose representation crosses
+/// unchanged — re-wrapped into another newtype over it, or unwrapped to it, and filled present
+/// where the target is `Optional` — the kind of conversion the specification fully determines.
 pub(super) fn conversion(
     out: &mut String,
     emit: &Emit<'_>,
     declared: &ResolvedConversion,
-    from: &TypeHandle,
-    to: &TypeHandle,
+    mechanical: MechanicalConversion<'_>,
 ) {
-    let from_type = emit.reference(from);
+    let from_type = emit.reference(mechanical.from);
+    let body = match (mechanical.into, mechanical.present) {
+        (Some(_), false) => "Self(value.0)".to_owned(),
+        (Some(into), true) => format!("Some({}(value.0))", emit.reference(into)),
+        (None, false) => "value.0".to_owned(),
+        (None, true) => "Some(value.0)".to_owned(),
+    };
     let _ = writeln!(
         out,
         "\n/// The declared crossing `{}` → `{}`.\n///\n/// Permitted by the specification \
          because: {}\nimpl From<{from_type}> for {} {{\n    fn from(value: {from_type}) -> Self \
-         {{\n        Self(value.0)\n    }}\n}}",
+         {{\n        {body}\n    }}\n}}",
         declared.from,
         declared.to,
         super::doc_text(declared.because.trim(), "///"),
-        emit.reference(to)
+        emit.rust_type(&declared.to)
     );
 }
 

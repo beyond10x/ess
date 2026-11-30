@@ -2806,3 +2806,343 @@ fn identity_and_row_set_guards_stay_an_obligation() {
         }
     }
 }
+
+// ---- reads a branch proves present, and mechanical declared conversions -----------------------
+
+/// Every form of a read its branch proves present: an `Optional` input under the branch's own
+/// `defined()` guard (`CreateItem`), the same input in the default branch beside a refusal of its
+/// absence (`Relabel`, ess/16), and a stored `Optional` under a `when_subject:` guard (`Seal`,
+/// ess/27), each filling a field of the present type.
+const NARROWED: &str = "format: ess/38
+system: demo
+version: v1
+domain: demo.labels
+types:
+  - {name: demo.labels.ItemId, kind: newtype, of: Uuid}
+  - {name: demo.labels.Label, kind: newtype, of: String}
+entities:
+  - name: demo.labels.Item
+    identity: {name: item_id, type: demo.labels.ItemId}
+    fields:
+      - {name: label, type: demo.labels.Label}
+      - {name: note, type: Optional<String>}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open], transitions: []}
+actors:
+  - {name: demo.labels.Service, may: [demo.labels.CreateItem, demo.labels.Relabel, demo.labels.Seal]}
+errors:
+  - {name: demo.labels.LabelMissing, summary: The request carried no label., fields: []}
+  - {name: demo.labels.UnknownItem, summary: No item has the identity., fields: []}
+  - name: demo.labels.ItemNoted
+    summary: The item carries a note.
+    fields:
+      - {name: note, type: String}
+commands:
+  - name: demo.labels.CreateItem
+    input:
+      - {name: label, type: Optional<demo.labels.Label>}
+      - {name: note, type: Optional<String>}
+    outcomes:
+      - name: created
+        when: defined(label)
+        creates: demo.labels.Item
+        instance: item_id
+        sets: {label: input.label, note: input.note}
+        emits: [demo.labels.ItemCreated]
+        payload:
+          demo.labels.ItemCreated: {item_id: {generated: true}, label: input.label}
+      - name: unlabelled
+        error: demo.labels.LabelMissing
+  - name: demo.labels.Relabel
+    input:
+      - {name: item_id, type: demo.labels.ItemId}
+      - {name: label, type: Optional<demo.labels.Label>}
+    outcomes:
+      - name: label-missing
+        when: not defined(label)
+        error: demo.labels.LabelMissing
+      - name: unknown
+        unknown_instance: true
+        error: demo.labels.UnknownItem
+      - name: relabelled
+        updates: demo.labels.Item
+        instance: item_id
+        sets: {label: input.label}
+        emits: [demo.labels.ItemRelabelled]
+        payload:
+          demo.labels.ItemRelabelled: {item_id: input.item_id, label: input.label}
+  - name: demo.labels.Seal
+    input:
+      - {name: item_id, type: demo.labels.ItemId}
+    outcomes:
+      - name: unknown
+        unknown_instance: true
+        error: demo.labels.UnknownItem
+      - name: noted
+        when_subject: {predicate: defined(note)}
+        error: demo.labels.ItemNoted
+        payload:
+          demo.labels.ItemNoted: {note: {subject: note}}
+      - name: sealed
+        updates: demo.labels.Item
+        instance: item_id
+        sets: {note: {cleared: true}}
+        emits: [demo.labels.ItemSealed]
+        payload:
+          demo.labels.ItemSealed: {item_id: input.item_id}
+events:
+  - name: demo.labels.ItemCreated
+    fields:
+      - {name: item_id, type: demo.labels.ItemId}
+      - {name: label, type: demo.labels.Label}
+  - name: demo.labels.ItemRelabelled
+    fields:
+      - {name: item_id, type: demo.labels.ItemId}
+      - {name: label, type: demo.labels.Label}
+  - name: demo.labels.ItemSealed
+    fields:
+      - {name: item_id, type: demo.labels.ItemId}
+components:
+  - component: labels-service
+    owns: {domains: [demo.labels]}
+    accepts: {commands: [demo.labels.CreateItem, demo.labels.Relabel, demo.labels.Seal]}
+    publishes: {events: [demo.labels.ItemCreated, demo.labels.ItemRelabelled, demo.labels.ItemSealed]}
+    reached_by: network
+";
+
+/// Every mechanical shape of a declared conversion a value crosses into its field: a newtype
+/// unwrapped and filled present (`Label -> Optional<String>`), unwrapped (`Title -> String`), and
+/// re-wrapped into another newtype filled present (`Label -> Optional<Title>`).
+const CONVERTED: &str = "format: ess/38
+system: demo
+version: v1
+domain: demo.labels
+types:
+  - {name: demo.labels.ItemId, kind: newtype, of: Uuid}
+  - {name: demo.labels.Label, kind: newtype, of: String}
+  - {name: demo.labels.Title, kind: newtype, of: String}
+entities:
+  - name: demo.labels.Item
+    identity: {name: item_id, type: demo.labels.ItemId}
+    fields:
+      - {name: note, type: Optional<String>}
+      - {name: heading, type: String}
+      - {name: caption, type: Optional<demo.labels.Title>}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open], transitions: []}
+actors:
+  - {name: demo.labels.Service, may: [demo.labels.CreateItem]}
+conversions:
+  - from: demo.labels.Label
+    to: Optional<String>
+    because: A label is kept as the item's note.
+  - from: demo.labels.Title
+    to: String
+    because: A title is shown as the item's heading.
+  - from: demo.labels.Label
+    to: Optional<demo.labels.Title>
+    because: A label doubles as the item's caption.
+commands:
+  - name: demo.labels.CreateItem
+    input:
+      - {name: label, type: demo.labels.Label}
+      - {name: title, type: demo.labels.Title}
+    outcomes:
+      - name: created
+        creates: demo.labels.Item
+        instance: item_id
+        sets: {note: input.label, heading: input.title, caption: input.label}
+        emits: [demo.labels.ItemCreated]
+        payload:
+          demo.labels.ItemCreated: {item_id: {generated: true}, note: input.label, heading: input.title}
+events:
+  - name: demo.labels.ItemCreated
+    fields:
+      - {name: item_id, type: demo.labels.ItemId}
+      - {name: note, type: Optional<String>}
+      - {name: heading, type: String}
+components:
+  - component: labels-service
+    owns: {domains: [demo.labels]}
+    accepts: {commands: [demo.labels.CreateItem]}
+    publishes: {events: [demo.labels.ItemCreated]}
+    reached_by: network
+";
+
+/// Every target's plan generates every capability of `text`: no obligation, no refusal, and a
+/// served entry point that starts rather than one that prints its unmet obligations.
+fn assert_wholly_generated(text: &str) -> EssIr {
+    let ir = compile_text(text);
+    for target in [Target::Rust, Target::Go, Target::Web, Target::Clap] {
+        let synthesis = synthesize_for(&ir, target)
+            .unwrap_or_else(|error| panic!("{target:?} synthesizes: {error:?}"));
+        let counts = synthesis.plan.counts();
+        assert_eq!(
+            (counts.obligations, counts.refused),
+            (0, 0),
+            "{target:?}:\n{}",
+            synthesis.plan.to_markdown()
+        );
+        for artifact in synthesis.artifacts.values() {
+            assert!(
+                !artifact.contents.contains("unmet startup obligations"),
+                "{target:?}: {} refuses to start:\n{}",
+                artifact.path,
+                artifact.contents
+            );
+        }
+    }
+    ir
+}
+
+#[test]
+fn a_read_its_branch_proves_present_is_generated() {
+    let ir = assert_wholly_generated(NARROWED);
+    let rust = synthesize_for(&ir, Target::Rust).expect("Rust");
+    let behaviour = &rust.artifacts["crates/demo-types/src/behaviour.rs"].contents;
+    // The value is taken out of the `Optional` the request or the row carries.
+    for (read, command) in [
+        ("input.label.clone()", "demo.labels.CreateItem"),
+        ("input.label.clone()", "demo.labels.Relabel"),
+        ("held.data.note.clone()", "demo.labels.Seal"),
+    ] {
+        let taken = format!("{read}.ok_or_else(|| undeclared(\"{command}\"))?");
+        assert!(behaviour.contains(&taken), "{taken}:\n{behaviour}");
+    }
+    // An `Optional` read into an `Optional` field is copied as it is.
+    assert!(
+        behaviour.contains("note: input.note.clone(),"),
+        "{behaviour}"
+    );
+    let go = synthesize_for(&ir, Target::Go).expect("Go");
+    let behaviour = &go.artifacts["types/behaviour/behaviour.go"].contents;
+    for (read, command) in [
+        ("input.Label", "demo.labels.CreateItem"),
+        ("input.Label", "demo.labels.Relabel"),
+        ("held.Data.Note", "demo.labels.Seal"),
+    ] {
+        let taken = format!("if {read} == nil {{\n");
+        let refused = format!("return nil, undeclared(\"{command}\")\n");
+        assert!(
+            behaviour
+                .match_indices(&taken)
+                .any(|(at, _)| behaviour[at + taken.len()..]
+                    .trim_start()
+                    .starts_with(&refused)),
+            "{taken}{refused}:\n{behaviour}"
+        );
+    }
+}
+
+#[test]
+fn a_declared_conversion_a_value_crosses_mechanically_is_generated() {
+    let ir = assert_wholly_generated(CONVERTED);
+    let plan = SynthesisPlan::of(&ir);
+    for source in [
+        "demo.labels.Label -> Optional<String>",
+        "demo.labels.Title -> String",
+        "demo.labels.Label -> Optional<demo.labels.Title>",
+    ] {
+        assert_eq!(
+            plan.disposition_of(CapabilityKind::Conversion, source),
+            Some(&SynthesisDisposition::Generated),
+            "{source}"
+        );
+    }
+    let rust = synthesize_for(&ir, Target::Rust).expect("Rust");
+    let types = &rust.artifacts["crates/demo-types/src/labels.rs"].contents;
+    for crossing in [
+        "impl From<Label> for Option<String> {\n    fn from(value: Label) -> Self {\n        \
+         Some(value.0)\n    }\n}",
+        "impl From<Title> for String {\n    fn from(value: Title) -> Self {\n        value.0\n    \
+         }\n}",
+        "impl From<Label> for Option<Title> {\n    fn from(value: Label) -> Self {\n        \
+         Some(Title(value.0))\n    }\n}",
+    ] {
+        assert!(types.contains(crossing), "{crossing}:\n{types}");
+    }
+    let behaviour = &rust.artifacts["crates/demo-types/src/behaviour.rs"].contents;
+    assert!(
+        behaviour.contains("<Option<String>>::from(input.label.clone())"),
+        "{behaviour}"
+    );
+
+    // A crossing whose computation is not declared — a `Uuid` newtype into text — keeps the
+    // conversion owed and the command that crosses it owed, named.
+    let owed = CONVERTED
+        .replace(
+            "  - from: demo.labels.Title\n    to: String\n",
+            "  - from: demo.labels.ItemId\n    to: String\n    because: An item is named by its \
+             identity.\n  - from: demo.labels.Title\n    to: String\n",
+        )
+        .replace(
+            "      - {name: title, type: demo.labels.Title}\n",
+            "      - {name: title, type: demo.labels.Title}\n      - {name: origin, type: \
+             demo.labels.ItemId}\n",
+        )
+        .replace(
+            "heading: input.title, caption",
+            "heading: input.origin, caption",
+        );
+    assert_ne!(owed, CONVERTED);
+    let plan = SynthesisPlan::of(&compile_text(&owed));
+    assert!(matches!(
+        plan.disposition_of(CapabilityKind::Conversion, "demo.labels.ItemId -> String"),
+        Some(SynthesisDisposition::Obligation(_))
+    ));
+    match plan.disposition_of(CapabilityKind::CommandBehavior, "demo.labels.CreateItem") {
+        Some(SynthesisDisposition::Obligation(obligation)) => {
+            let why = obligation.reason.describes();
+            assert!(
+                why.contains("a declared conversion into `heading`"),
+                "{why}"
+            );
+        }
+        other => panic!("`CreateItem` stays an obligation, not {other:?}"),
+    }
+}
+
+/// Builds `text`'s generated entry point for `target` and runs the suite the same model
+/// synthesizes against it.
+fn served_suite(text: &str, case: &str, target: Target) -> BTreeMap<String, Status> {
+    let ir = related::model(text);
+    let (root, _) = related::emit(&ir, target, case);
+    let binary = related::build(&root, target, "demo", "labels-service", false);
+    let statuses = related::run(&ir, &binary);
+    let _ = std::fs::remove_dir_all(&root);
+    statuses
+}
+
+const NARROWED_OUTCOMES: &[&str] = &[
+    "CreateItem/outcome/created",
+    "CreateItem/outcome/unlabelled",
+    "Relabel/outcome/label-missing",
+    "Relabel/outcome/relabelled",
+    "Seal/outcome/noted",
+    "Seal/outcome/sealed",
+];
+
+const CONVERTED_OUTCOMES: &[&str] = &["CreateItem/outcome/created"];
+
+#[test]
+#[ignore = "slow lane: builds the generated Rust servers of a narrowed read and a mechanical conversion and runs their suites"]
+fn narrowed_reads_and_mechanical_conversions_pass_their_suites_rust() {
+    for (text, case, outcomes) in [
+        (NARROWED, "narrowed", NARROWED_OUTCOMES),
+        (CONVERTED, "converted", CONVERTED_OUTCOMES),
+    ] {
+        let statuses = served_suite(text, case, Target::Rust);
+        related::assert_passes(&format!("Rust {case}"), &statuses, outcomes);
+    }
+}
+
+#[test]
+#[ignore = "slow lane: builds the generated Go servers of a narrowed read and a mechanical conversion and runs their suites"]
+fn narrowed_reads_and_mechanical_conversions_pass_their_suites_go() {
+    require_go();
+    for (text, case, outcomes) in [
+        (NARROWED, "narrowed", NARROWED_OUTCOMES),
+        (CONVERTED, "converted", CONVERTED_OUTCOMES),
+    ] {
+        let statuses = served_suite(text, case, Target::Go);
+        related::assert_passes(&format!("Go {case}"), &statuses, outcomes);
+    }
+}
