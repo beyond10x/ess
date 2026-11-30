@@ -23,6 +23,9 @@ use ess_domain::{spec::RawSpecFile, system::Source, Specification};
 use ess_gen::http::{self, Served};
 use ess_synth::{synthesize_laid_out, OutputLayout, Synthesis, Target};
 
+#[path = "support/built_once.rs"]
+mod built_once;
+
 /// One served component; `ops.core.Opened` invokes `ops.core.Note` through a binding, and a busy
 /// notebook escalates into `ops.core.NoteDropped`, whose one field declares the wire name `noteId`.
 const MODEL: &str = "format: ess/15
@@ -558,25 +561,40 @@ fn run_with(label: &str, layout: OutputLayout, main: &str) -> Vec<String> {
     )
     .expect("write");
     std::fs::write(harness.join("src/main.rs"), source).expect("write");
-    let target = root.join("target");
-    let mut arguments: Vec<String> = [
-        "run",
-        "--offline",
-        "--quiet",
-        "--target-dir",
-        target.to_str().expect("UTF-8"),
-        "--",
-    ]
-    .iter()
-    .map(|argument| (*argument).to_owned())
-    .collect();
-    arguments.extend(route_table(&ir));
-    let ran = cargo(&harness, &arguments);
+    let binary = built_once::built_once(
+        "served-publication-harness",
+        "served-publication-harness/1: cargo build --offline in harness/ beside the generated \
+         ops/, CARGO_INCREMENTAL=0, RUSTFLAGS=-D warnings",
+        &[&generated, &harness],
+        || {
+            let target = root.join("target");
+            let arguments: Vec<String> = [
+                "build",
+                "--offline",
+                "--quiet",
+                "--target-dir",
+                target.to_str().expect("UTF-8"),
+            ]
+            .iter()
+            .map(|argument| (*argument).to_owned())
+            .collect();
+            assert!(
+                cargo(&harness, &arguments).status.success(),
+                "the {label} harness builds with -D warnings"
+            );
+            target.join("debug/served-publication-harness")
+        },
+    );
+    let ran = Command::new(&binary)
+        .args(route_table(&ir))
+        .output()
+        .expect("the harness runs");
     let stdout = String::from_utf8_lossy(&ran.stdout).into_owned();
     let _ = std::fs::remove_dir_all(&root);
     assert!(
         ran.status.success(),
-        "the {label} harness builds with -D warnings and runs"
+        "the {label} harness runs:\n{}",
+        String::from_utf8_lossy(&ran.stderr)
     );
     stdout.lines().map(str::to_owned).collect()
 }

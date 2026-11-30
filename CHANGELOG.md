@@ -6,6 +6,24 @@
 
 - `ess verify conform synthesize` writes the scenarios of a command whose row-set guard sits beside a related row the input names and compares with the input (`when_related: {via: input.guild_id, predicate: {not: {exists: {in: kinds, as: k, that: k.name == input.name}}}}`), choosing the input on the values the arranged row holds, and decides a row-set selector testing `defined(subject.<field>)` on an `Optional` field no step wrote as absent; before, every branch of such a command was refused.
 
+## [0.99.25] — 2026-11-30
+
+### Added
+
+- Format `ess/39`: every guard that reads rows reads the caller as `when_subject:` does. A `when_related:` predicate and each element of its `all:`, a row set's `where:` and `forall:`, and the `where:` of an `instances:` or `affects:` set effect compare `caller.<attribute>` with `==` or `!=` against a field, `when_related: {via: input.parent_id, predicate: account_id != caller.account_id}`. An attribute that an actor able to invoke the command does not declare is refused as `conflicting_declaration` or `undeclared_reference`, the hint naming the actor. A refusal guarded so is decided by the caller and answered `403`. Below `ess/39` each such read is refused as `unsupported_format_version` naming `ess/39`; a model without one keeps its IR bytes (beyond10x/ess#636).
+- Synthesis witnesses a caller read in a guard that reads rows with two callers: one opens the row, the other is refused on it, then the roles swap, and a set effect reading the caller changes only the sender's rows. The interpreted target reads the caller in a row set and a set effect (beyond10x/ess#636).
+- OpenAPI lists a caller attribute read in a row-set guard or a set effect's `where:` under `x-ess-caller`, as it lists one read in a `when_related:` predicate. The generated Rust and Go behaviour reads the caller in a `when_related:` predicate through the `Context` port; a set effect reading it stays owed by name, and Entity Runtime refuses a row-set guard and a set effect reading it by name (beyond10x/ess#636).
+- Format `ess/39`: a view's `filter:` compares a field with `caller.<attribute>` using `==` or `!=`, alone or under `all:` and `any:`, `filter: account_id == caller.account_id`, and answers each reader its own rows. Every actor whose `may` names the view declares the attribute, else `conflicting_declaration` naming the actor; a view no actor may read is refused as `undeclared_reference`. The `ess-http/1` route takes no parameter for the attribute, and OpenAPI lists it under `x-ess-caller`.
+- Suite format `ess-conformance/66` and `/67`: a `read_as` step carries `caller`, the attributes of the caller later reads are sent as, and `SemanticViewRequest` carries them to the target. Synthesis reads a view that selects rows by a caller attribute as two callers whose attribute differs, and the interpreted target refuses a read of one without a caller, naming the view and the attribute. The Go and TypeScript runtimes send the caller with each read.
+- The generated Rust and Go behaviour decides a row-set guard, `when_related: {entity, where, exists | count | forall}`, over every row the entity's storage port lists, its selector reading the input or the caller: a row of unknown membership is a possible member, and a request the test leaves undecided is refused as undeclared. A command that also addresses an existing row through its input or asks an `external:` branch stays owed by name.
+- The generated Rust and Go view query applies a `filter:` comparing a field with `caller.<attribute>`: it reads the attribute of the caller the read is sent as through the `Context` port, once, before the rows, and refuses a read sent as no caller that states it, naming the attribute and the view, as the interpreted target does.
+
+### Fixed
+
+- The `ESS-AUTHOR-042` help and the authoring guide say that a view's `satisfies: defined(<field>)` needs a present mint: `{generated: true}` alone into an `Optional` field lets the implementation leave it absent, on an update as on a creation, and the interpreted target does, so the claim fails there; `{generated: true, present: true}` stamps it. Both recommended `defined(<field>)` for every minted view-row field.
+
+Language: 1 general, 1 one-to-one, 0 part (general share 50%; cumulative 17%).
+
 ## [0.99.24] — 2026-11-30
 
 ### Added

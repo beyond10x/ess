@@ -363,6 +363,7 @@ impl ConformanceTarget for Directory {
         let spelling = format!("{{param: {param}}}");
         let every = self.inner.query_view(SemanticViewRequest {
             view: "directory.people.Contacts".parse().expect("a view"),
+            caller: None,
             params: BTreeMap::new(),
             ..request
         })?;
@@ -698,6 +699,7 @@ fn view(target: &Interpreted, name: &str, params: &[(&str, &str)]) -> Vec<String
     target
         .query_view(SemanticViewRequest {
             view: format!("directory.people.{name}").parse().unwrap(),
+            caller: None,
             params: params
                 .iter()
                 .map(|(param, value)| ((*param).to_owned(), Node::Text((*value).to_owned())))

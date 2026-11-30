@@ -231,7 +231,8 @@ fn the_refusal_reads_in_full() {
         &ir,
         &document("", &selected("{agent_id: a1, connect_seq: 7}"), ""),
     );
-    // Re-pinned by story:every-format-version-hint-names-the-source-that-declares-the-system.
+    // Re-pinned by story:every-format-version-hint-names-the-source-that-declares-the-system, and
+    // again where the view-row clause says `defined(<field>)` needs a present mint.
     assert_eq!(
         text,
         "refusal[ESS-AUTHOR-042]: `relay.desk/authored/a-scenario` in scenario.yaml\n  \
@@ -242,7 +243,9 @@ fn the_refusal_reads_in_full() {
          drop the field from the expectation, and the suite still checks its presence and type \
          there, or relate it to another value with `capture:` on the event; in a view row, drop \
          it and assert `satisfies: defined(<field>)` on the view, which requires it on every row \
-         and at least one row, or state its relation to an event's value with `{$observed: \
+         and at least one row and so needs a present mint, since `{generated: true}` alone lets \
+         the implementation leave an `Optional` field absent and `{generated: true, present: \
+         true}` does not, or state its relation to an event's value with `{$observed: \
          {event: …, field: …}}`; write `format: ess/30` on the source that declares the \
          system, from which an exact value there is the scenario's own claim, which the suite \
          checks as written"
@@ -299,6 +302,40 @@ fn the_generated_value_hint_names_satisfies_for_a_view_row() {
             &selected("{agent_id: a1}"),
             "assert:\n  - view: relay.desk.Entries\n    satisfies: defined(connect_seq)\n",
         ),
+    );
+}
+
+/// `satisfies: defined(<field>)` holds only where the row holds the field: `{generated: true}`
+/// alone into an `Optional` field lets the implementation leave it absent, and the interpreted
+/// target does, so the view-row clause of the help says the claim needs a present mint and names
+/// `{generated: true, present: true}` rather than sending every `Optional` mint to `defined()`.
+#[test]
+fn the_view_row_clause_names_a_present_mint_for_an_optional_field() {
+    let ir = fixture(RELAY);
+    let text = pinned(
+        &ir,
+        &document(
+            "",
+            &selected("{agent_id: a1}"),
+            "assert:\n  - view: relay.desk.Entries\n    contains: {agent_id: a1, connect_seq: 7}\n",
+        ),
+    );
+    let help = text
+        .lines()
+        .find_map(|line| line.trim_start().strip_prefix("help: "))
+        .unwrap_or_else(|| panic!("the refusal carries a help line: {text}"));
+    let row = help
+        .split("; ")
+        .find(|clause| clause.contains("view row"))
+        .unwrap_or_else(|| panic!("the help speaks of a view row: {help}"));
+    names(
+        row,
+        &[
+            "`satisfies: defined(<field>)`",
+            "`{generated: true, present: true}`",
+            "`{generated: true}` alone",
+            "absent",
+        ],
     );
 }
 

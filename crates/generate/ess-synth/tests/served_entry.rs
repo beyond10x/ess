@@ -12,6 +12,9 @@ use ess_domain::{
 };
 use ess_synth::{synthesize_for, Target};
 
+#[path = "related_guard_served/shared_target.rs"]
+mod shared_target;
+
 const MODEL: &str = include_str!("fixtures/served-notes/system.yaml");
 
 #[test]
@@ -375,35 +378,13 @@ fn build_at(root: &Path, target: Target, system: &str, component: &str, extra: &
             )
         }
         Target::Rust => {
-            static BUILDS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            let _build = BUILDS
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
             assert!(
                 root.join(format!("crates/{system}-server/src/bin/{name}.rs"))
                     .is_file()
                     || root.join(format!("src/bin/{name}.rs")).is_file(),
                 "missing generated Rust entry point"
             );
-            let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-                .join(format!("served-entry-rust-build-{}", std::process::id()));
-            clear_generated_packages(root, &target_dir);
-            let output = Command::new(std::env::var_os("CARGO").unwrap())
-                .args(["build", "--offline", "--bin", &name, "--target-dir"])
-                .arg(&target_dir)
-                .args(extra)
-                .current_dir(root)
-                .env_remove("CARGO_TARGET_DIR")
-                .env_remove("CARGO_ENCODED_RUSTFLAGS")
-                .env_remove("RUSTC_WRAPPER")
-                .env("RUSTFLAGS", "-D warnings")
-                .output()
-                .unwrap();
-            let binary = root.join(&name);
-            if output.status.success() {
-                std::fs::copy(target_dir.join(format!("debug/{name}")), &binary).unwrap();
-            }
-            (output, binary)
+            build_rust(root, &name, extra)
         }
         _ => unreachable!(),
     };
@@ -414,6 +395,46 @@ fn build_at(root: &Path, target: Target, system: &str, component: &str, extra: &
         String::from_utf8_lossy(&output.stderr)
     );
     binary
+}
+
+/// Builds the generated Rust binary `name` in the target directory the generated workspaces of
+/// this crate's tests share (`shared_target`), and copies it out to `root` when it builds.
+fn build_rust(root: &Path, name: &str, extra: &[&str]) -> (std::process::Output, PathBuf) {
+    let locked = Command::new(std::env::var_os("CARGO").unwrap())
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(
+        locked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&locked.stderr)
+    );
+    // Held until the binary is copied out: see `shared_target`.
+    let shared = shared_target::SharedTarget::acquire(
+        &std::fs::read_to_string(root.join("Cargo.lock")).unwrap(),
+    );
+    let target_dir = shared.directory();
+    if shared.has_builds() {
+        clear_generated_packages(root, target_dir);
+    }
+    let output = Command::new(std::env::var_os("CARGO").unwrap())
+        .args(["build", "--offline", "--bin", name, "--target-dir"])
+        .arg(target_dir)
+        .args(extra)
+        .current_dir(root)
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTC_WRAPPER")
+        .env("CARGO_INCREMENTAL", "0")
+        .env("RUSTFLAGS", "-D warnings")
+        .output()
+        .unwrap();
+    let binary = root.join(name);
+    if output.status.success() {
+        std::fs::copy(target_dir.join(format!("debug/{name}")), &binary).unwrap();
+    }
+    (output, binary)
 }
 
 #[test]

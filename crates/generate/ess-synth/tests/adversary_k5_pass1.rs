@@ -20,6 +20,9 @@ use ess_gen::ess_http;
 use ess_gen::http::Binding;
 use ess_synth::{synthesize_bound, synthesize_laid_out, OutputLayout, Target};
 
+#[path = "support/built_once.rs"]
+mod built_once;
+
 const MODEL: &str = r"
 format: ess/22
 system: kshop
@@ -690,38 +693,66 @@ fn restored(text: &str) -> String {
         .replace('\u{1d}', "\r")
 }
 
+/// The harness binary over the Rust server synthesized from the bound model, built once per test
+/// run; its sources are written under `root`, a directory of this process.
+fn harness_binary(root: &Path) -> PathBuf {
+    let ir = ir();
+    let bound = binding(&ir);
+    let synthesis = synthesize_bound(&ir, Target::Rust, OutputLayout::Workspace, Some(&bound))
+        .unwrap_or_else(|failure| panic!("the bound model synthesizes: {failure}"));
+    write_tree(&synthesis.artifacts, &root.join("kshop"));
+    let harness = root.join("harness");
+    std::fs::create_dir_all(harness.join("src")).expect("mkdir");
+    let dependencies = [
+        "kshop-server",
+        "kshop-system",
+        "kshop-service",
+        "kshop-types",
+    ]
+    .iter()
+    .fold(String::new(), |mut out, name| {
+        let _ = writeln!(out, "{name} = {{ path = \"../kshop/crates/{name}\" }}");
+        out
+    });
+    std::fs::write(
+        harness.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"adversary-k5-harness\"\nversion = \"0.0.0\"\n\
+             edition = \"2021\"\n\n[dependencies]\n{dependencies}\n[workspace]\n"
+        ),
+    )
+    .expect("write");
+    std::fs::write(harness.join("src/main.rs"), HARNESS).expect("write");
+    built_once::built_once(
+        "adversary-k5-harness",
+        "adversary-k5-harness/1: cargo build --offline in harness/ beside the generated kshop/, \
+         no RUSTFLAGS, CARGO_INCREMENTAL=0",
+        &[&root.join("kshop"), &harness],
+        || {
+            let target = root.join("target");
+            let built = cargo(
+                &harness,
+                &[
+                    "build",
+                    "--offline",
+                    "--quiet",
+                    "--target-dir",
+                    target.to_str().expect("UTF-8"),
+                ],
+                false,
+            );
+            assert!(built.status.success(), "the harness builds");
+            target.join("debug/adversary-k5-harness")
+        },
+    )
+}
+
 fn answers() -> &'static BTreeMap<String, Answer> {
     static ANSWERS: std::sync::OnceLock<BTreeMap<String, Answer>> = std::sync::OnceLock::new();
     ANSWERS.get_or_init(|| {
-        let ir = ir();
-        let bound = binding(&ir);
-        let synthesis = synthesize_bound(&ir, Target::Rust, OutputLayout::Workspace, Some(&bound))
-            .unwrap_or_else(|failure| panic!("the bound model synthesizes: {failure}"));
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("adversary-k5-pass1-{}", std::process::id()));
-        write_tree(&synthesis.artifacts, &root.join("kshop"));
-        let harness = root.join("harness");
-        std::fs::create_dir_all(harness.join("src")).expect("mkdir");
-        let dependencies = [
-            "kshop-server",
-            "kshop-system",
-            "kshop-service",
-            "kshop-types",
-        ]
-        .iter()
-        .fold(String::new(), |mut out, name| {
-            let _ = writeln!(out, "{name} = {{ path = \"../kshop/crates/{name}\" }}");
-            out
-        });
-        std::fs::write(
-            harness.join("Cargo.toml"),
-            format!(
-                "[package]\nname = \"adversary-k5-harness\"\nversion = \"0.0.0\"\n\
-                 edition = \"2021\"\n\n[dependencies]\n{dependencies}\n[workspace]\n"
-            ),
-        )
-        .expect("write");
-        std::fs::write(harness.join("src/main.rs"), HARNESS).expect("write");
+        let binary = harness_binary(&root);
         let requests = root.join("requests.tsv");
         std::fs::write(
             &requests,
@@ -732,23 +763,17 @@ fn answers() -> &'static BTreeMap<String, Answer> {
                 .join("\n"),
         )
         .expect("write");
-        let target = root.join("target");
-        let ran = cargo(
-            &harness,
-            &[
-                "run",
-                "--offline",
-                "--quiet",
-                "--target-dir",
-                target.to_str().expect("UTF-8"),
-                "--",
-                requests.to_str().expect("UTF-8"),
-            ],
-            false,
-        );
+        let ran = Command::new(&binary)
+            .arg(&requests)
+            .output()
+            .expect("the harness runs");
         let stdout = String::from_utf8_lossy(&ran.stdout).into_owned();
         let _ = std::fs::remove_dir_all(&root);
-        assert!(ran.status.success(), "the harness builds and runs");
+        assert!(
+            ran.status.success(),
+            "the harness runs:\n{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
         eprintln!("{stdout}");
         stdout
             .lines()

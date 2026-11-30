@@ -182,10 +182,6 @@ fn go_vet(source: &str, label: &str) {
         let output = Command::new("go")
             .args(["vet", "./..."])
             .current_dir(&module)
-            .env(
-                "GOCACHE",
-                Path::new(env!("CARGO_TARGET_TMPDIR")).join("gocache"),
-            )
             .env("GOFLAGS", "-mod=mod")
             .env("GOPROXY", "off")
             .env("GOTOOLCHAIN", "local")

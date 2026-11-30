@@ -3603,6 +3603,17 @@ impl EssIr {
         }
         rewritten
     }
+    /// This IR with every view passed through `rewrite`, and nothing else changed: for the consumer
+    /// [`with_commands_rewritten`](Self::with_commands_rewritten) serves, which reads a view's
+    /// filter as one chosen caller reads it (ess/39). Like that one a view, not a compilation:
+    /// `rewrite` may change a filter but not a name.
+    #[must_use]
+    pub fn with_views_rewritten(mut self, rewrite: impl Fn(&ResolvedView) -> ResolvedView) -> Self {
+        for view in self.views.values_mut() {
+            *view = rewrite(view);
+        }
+        self
+    }
     /// Every resolved event, by name.
     pub fn events(&self) -> &BTreeMap<QualifiedName, ResolvedEvent> {
         &self.events

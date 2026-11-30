@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ess_compiler::ir::{
     EssIr, ResolvedBody, ResolvedCommand, ResolvedComponent, ResolvedCondition, ResolvedEffect,
     ResolvedInstance, ResolvedOutcome, ResolvedPayloadField, ResolvedPayloadValue,
-    ResolvedRelatedTest, ResolvedTypeRef,
+    ResolvedRelatedTest, ResolvedRowSetTest, ResolvedTypeRef,
 };
 use ess_domain::{name::QualifiedName, types::Primitive};
 use ess_gen::http::{routes, Served};
@@ -397,6 +397,18 @@ fn guards(outcome: &ResolvedOutcome) -> Vec<&Predicate> {
         .chain(input)
         .chain(also.iter().map(|row| &row.predicate))
         .collect(),
+        ResolvedCondition::RelatedSet {
+            selection,
+            test,
+            input,
+        } => {
+            let mut found = vec![&selection.filter];
+            if let ResolvedRowSetTest::Forall(predicate) = test {
+                found.push(predicate);
+            }
+            found.extend(input);
+            found
+        }
         _ => Vec::new(),
     };
     found.extend(

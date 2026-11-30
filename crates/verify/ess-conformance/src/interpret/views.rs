@@ -1,12 +1,12 @@
 //! Source-derived view rows; projection lag is owned by the target, not by assertions.
-use super::execute::Store;
+use super::execute::{caller::Caller, Store};
 use crate::target::{SemanticViewRequest, SemanticViewResult, TargetError, ViewRow};
 use ess_compiler::{
     ir::{ResolvedBody, ResolvedTypeRef, ResolvedView},
     EssIr,
 };
-use ess_domain::{types::Primitive, view::Direction};
-use ess_primitives::{node::Node, predicate::Truth, time::Rfc3339Instant};
+use ess_domain::{command::caller_value::CALLER_NAMESPACE, types::Primitive, view::Direction};
+use ess_primitives::{facts::FactSource, node::Node, predicate::Truth, time::Rfc3339Instant};
 use std::{cmp::Ordering, collections::BTreeMap};
 fn unsupported() -> TargetError {
     TargetError::unsupported(
@@ -17,16 +17,32 @@ fn unsupported() -> TargetError {
 
 /// `now` is the instant of the read, from the target's clock (ess/30, beyond10x/ess#560): a filter
 /// ordering a field against `now` reads it, and is Unknown, so unsupported, without one.
+///
+/// `caller` is the caller the read is sent as (suite/66): a filter comparing a field with
+/// `caller.<attribute>` (ess/39) reads it, and a read sent as no caller is refused naming the view
+/// and the attribute, never answered with some other caller's rows.
 pub(super) fn query(
     ir: &EssIr,
     store: &Store,
     request: &SemanticViewRequest,
+    caller: Option<&Caller<'_>>,
     now: Option<Rfc3339Instant>,
 ) -> Result<SemanticViewResult, TargetError> {
     let view = ir
         .views()
         .get(request.view.name())
         .ok_or_else(unsupported)?;
+    if caller.is_none() {
+        if let Some(attribute) = caller_read(ir, view) {
+            return Err(TargetError::unsupported(
+                format!("reading `{}`", request.view),
+                format!(
+                    "the view selects its rows by caller attribute `{attribute}`, and the read is \
+                     sent as no caller that states it"
+                ),
+            ));
+        }
+    }
     for param in &view.params {
         if view
             .paging
@@ -56,7 +72,11 @@ pub(super) fn query(
         )
         .map_err(|_| unsupported())?,
     );
-    let mut rows = project(ir, view, select(ir, view, store, &parameters, now)?)?;
+    let mut rows = project(
+        ir,
+        view,
+        select(ir, view, store, (&parameters, caller), now)?,
+    )?;
     // `absent:` (ess/25, beyond10x/ess#533): the filter is the identity comparison alone, so no
     // row selected is no stored row carrying the requested identity, and the read answers the
     // declared default row.
@@ -100,6 +120,25 @@ pub(super) fn query(
     }
     Ok(result)
 }
+/// The first caller attribute `view`'s filter reads (ess/39); `None` where it reads none, or where a
+/// source field named `caller` is read instead.
+fn caller_read(ir: &EssIr, view: &ResolvedView) -> Option<String> {
+    if ir
+        .entity(&view.source)
+        .fields
+        .iter()
+        .any(|field| field.name == CALLER_NAMESPACE)
+    {
+        return None;
+    }
+    view.filter
+        .as_ref()?
+        .fact_paths()
+        .into_iter()
+        .find(|path| path.namespace() == CALLER_NAMESPACE && path.segments().len() > 1)
+        .map(|path| path.segments()[1].clone())
+}
+
 /// The row a view declaring `absent:` answers for an identity no row carries: the requested value
 /// in the identity field, each literal of the default row typed by its field, and nothing in every
 /// other field, which `ess-domain` holds to be `Optional`.
@@ -137,10 +176,14 @@ fn select(
     ir: &EssIr,
     view: &ResolvedView,
     store: &Store,
-    parameters: &crate::input::TypedFacts<'_>,
+    (parameters, caller): (&crate::input::TypedFacts<'_>, Option<&Caller<'_>>),
     now: Option<Rfc3339Instant>,
 ) -> Result<Vec<(ViewRow, std::collections::BTreeSet<String>)>, TargetError> {
     let entity = ir.entity(&view.source);
+    let shadowed = entity
+        .fields
+        .iter()
+        .any(|field| field.name == CALLER_NAMESPACE);
     let declared = entity.observable_fields();
     let conditions: Vec<(&String, &ess_primitives::predicate::Predicate)> = view
         .aggregation
@@ -200,6 +243,9 @@ fn select(
                 view,
                 row: &row,
                 parameters,
+                caller: caller
+                    .filter(|_| !shadowed)
+                    .map(|caller| caller.facts() as &dyn FactSource),
                 navigated: &navigated,
                 now,
             };
@@ -520,6 +566,9 @@ struct ViewFacts<'a> {
     view: &'a ResolvedView,
     row: &'a crate::input::TypedFacts<'a>,
     parameters: &'a crate::input::TypedFacts<'a>,
+    /// The attributes of the caller the read is sent as (suite/66), which `caller.<attribute>`
+    /// names (ess/39); `None` where it is sent as none, or a source field named `caller` is read.
+    caller: Option<&'a dyn FactSource>,
     /// The rows the view's references name, by reference (ess/28, beyond10x/ess#564); a reference
     /// that names none is not here.
     navigated: &'a BTreeMap<String, crate::input::TypedFacts<'a>>,
@@ -527,16 +576,19 @@ struct ViewFacts<'a> {
     now: Option<Rfc3339Instant>,
 }
 impl ViewFacts<'_> {
-    /// Where `path` is read: the parameters, the row a reference names (`None` where it names
-    /// none), or the source row.
-    fn source<'a>(
-        &'a self,
+    /// Where `path` is read: the parameters, the caller (`None` where the read is sent as none), the
+    /// row a reference names (`None` where it names none), or the source row.
+    fn source(
+        &self,
         path: &ess_primitives::facts::FactPath,
-    ) -> Option<(
-        &'a crate::input::TypedFacts<'a>,
-        ess_primitives::facts::FactPath,
-    )> {
-        if let Some(parameter) = path
+    ) -> Option<(&dyn FactSource, ess_primitives::facts::FactPath)> {
+        let (root, tail) = path.segments().split_first()?;
+        if let Some(caller) = self
+            .caller
+            .filter(|_| root == CALLER_NAMESPACE && !tail.is_empty())
+        {
+            Some((caller, ess_primitives::facts::FactPath::from_segments(tail)))
+        } else if let Some(parameter) = path
             .to_string()
             .strip_prefix("param.")
             .and_then(|name| ess_primitives::facts::FactPath::new(name).ok())

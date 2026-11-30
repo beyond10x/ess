@@ -2130,9 +2130,28 @@ pub(super) fn check_row_predicate(
     (at, site): (&ConstructRef, super::published_operand::Site<'_>),
     (current_time, rows, selector): (bool, bool, bool),
 ) -> ValidationErrors {
+    // From ess/39 a guard's selector and a set effect's filter read the caller, as a
+    // `when_subject` predicate does (beyond10x/ess#636); a value's selector reads none.
+    let position = match site {
+        super::published_operand::Site::Guard => Some("a row set's `where:` or `forall:`"),
+        super::published_operand::Site::Effect => Some("a set effect's `where:`"),
+        super::published_operand::Site::ErrorPayload | super::published_operand::Site::Value(_) => {
+            None
+        }
+    };
+    let caller = match position
+        .map(|what| super::caller_value::row_guard(spec, command, (at, what), filter, fields))
+        .transpose()
+    {
+        Ok(caller) => caller.flatten(),
+        Err(refused) => return refused,
+    };
     let owner = at.render();
     let published = super::published_operand::classify(spec, fields, filter, site, at);
     let mut inner = DomainEnvironment::new(types, fields);
+    if let Some(attributes) = &caller {
+        inner = inner.with_caller(attributes);
+    }
     if current_time {
         inner = inner.with_stored_current_time();
     }
@@ -2185,6 +2204,14 @@ pub(super) fn check_row_predicate(
             }
             None => refused,
         });
+    }
+    if caller.is_some() {
+        errors.extend(super::caller_value::row_mismatches(
+            filter,
+            fields,
+            &environment,
+            at,
+        ));
     }
     errors
 }
@@ -2290,6 +2317,13 @@ impl TypeEnvironment for WithSubject<'_> {
     }
     fn admits_left_calls(&self) -> bool {
         self.inner.admits_left_calls()
+    }
+    /// From `ess/39` a guard's selector and a set effect's filter read the caller (beyond10x/ess#636).
+    fn has_caller(&self) -> bool {
+        self.inner.has_caller()
+    }
+    fn caller_attribute(&self, name: &str) -> Option<Read> {
+        self.inner.caller_attribute(name).map(Read::Declared)
     }
     /// A selector reads candidate rows, and a function of a fact is a command guard's operand only
     /// in this release (ess/27, beyond10x/ess#584).

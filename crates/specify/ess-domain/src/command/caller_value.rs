@@ -17,13 +17,15 @@
 
 use std::collections::BTreeMap;
 
-use ess_primitives::error::{ConstructRef, ValidationCode, ValidationError, ValidationErrors};
+use ess_primitives::error::{
+    ConstructKind, ConstructRef, ValidationCode, ValidationError, ValidationErrors,
+};
 use ess_primitives::facts::FactPath;
 use ess_primitives::predicate::{CompareOp, Operand, Predicate};
 
 use super::{CommandSpec, OutcomeCondition, PayloadField, PayloadSource, RawPayloadSource};
 use crate::actor::ActorSpec;
-use crate::expression::DomainEnvironment;
+use crate::expression::{DomainEnvironment, TypeEnvironment};
 use crate::name::QualifiedName;
 use crate::system::FormatVersion;
 use crate::types::Field;
@@ -125,22 +127,62 @@ pub fn callers<'a>(spec: &'a Specification, command: &QualifiedName) -> Vec<&'a 
 /// The attributes every actor that may invoke `command` declares, at one type: what a command
 /// can read of its caller.
 pub fn common_attributes(spec: &Specification, command: &QualifiedName) -> Vec<Field> {
-    let actors = callers(spec, command);
-    let Some((first, rest)) = actors.split_first() else {
-        return Vec::new();
-    };
-    first
-        .attributes
-        .iter()
-        .filter(|attribute| {
-            rest.iter().all(|actor| {
-                actor
-                    .attribute(&attribute.name)
-                    .is_some_and(|other| other.type_ref == attribute.type_ref)
+    Senders::of_command(spec, command).common_attributes()
+}
+
+/// The actors a caller read is read from, and what each may do with the construct that reads it:
+/// invoke a command, or, from `ess/39`, read a view whose filter reads the caller.
+struct Senders<'a> {
+    /// The command or view that reads the caller.
+    construct: &'a QualifiedName,
+    /// The actors that may invoke or read it, in name order.
+    actors: Vec<&'a ActorSpec>,
+    /// What they may do with it, as a refusal says it: `invoke` or `read`.
+    verb: &'static str,
+}
+
+impl<'a> Senders<'a> {
+    /// The actors that may invoke `command`.
+    fn of_command(spec: &'a Specification, command: &'a QualifiedName) -> Self {
+        Self {
+            construct: command,
+            actors: callers(spec, command),
+            verb: "invoke",
+        }
+    }
+
+    /// The actors whose `may:` names `view` (ess/22): the only callers a read-granted view is
+    /// answered to.
+    fn of_view(spec: &'a Specification, view: &'a QualifiedName) -> Self {
+        Self {
+            construct: view,
+            actors: spec
+                .actors()
+                .values()
+                .filter(|actor| actor.may_read(view))
+                .collect(),
+            verb: "read",
+        }
+    }
+
+    /// The attributes every one of the actors declares, at one type.
+    fn common_attributes(&self) -> Vec<Field> {
+        let Some((first, rest)) = self.actors.split_first() else {
+            return Vec::new();
+        };
+        first
+            .attributes
+            .iter()
+            .filter(|attribute| {
+                rest.iter().all(|actor| {
+                    actor
+                        .attribute(&attribute.name)
+                        .is_some_and(|other| other.type_ref == attribute.type_ref)
+                })
             })
-        })
-        .cloned()
-        .collect()
+            .cloned()
+            .collect()
+    }
 }
 
 /// Whether `path` reads the caller: `caller.<attribute>`, where no root field the predicate is
@@ -176,7 +218,8 @@ pub fn decides(spec: &Specification, command: &CommandSpec, outcome: &super::Out
             .any(|earlier| earlier.error.is_none() && guard_reads_caller(spec, command, earlier))
 }
 
-/// Whether `outcome`'s own guard reads the caller.
+/// Whether `outcome`'s own guard reads the caller: its input guard, its `when_subject:` predicate,
+/// or from `ess/39` a predicate over a related row or over the rows a selector selects.
 fn guard_reads_caller(
     spec: &Specification,
     command: &CommandSpec,
@@ -189,15 +232,45 @@ fn guard_reads_caller(
     {
         return true;
     }
-    let (OutcomeCondition::SubjectPredicate { predicate, .. }
-    | OutcomeCondition::ExternalSubject { predicate, .. }) = &outcome.condition
-    else {
-        return false;
-    };
-    let fields = super::subject_fact::reading_subject(command, outcome)
-        .and_then(|subject| spec.entities().get(&subject.entity))
-        .map_or(&[][..], |entity| entity.fields.as_slice());
-    reads_caller(predicate, fields)
+    match &outcome.condition {
+        OutcomeCondition::SubjectPredicate { predicate, .. }
+        | OutcomeCondition::ExternalSubject { predicate, .. } => {
+            let fields = super::subject_fact::reading_subject(command, outcome)
+                .and_then(|subject| spec.entities().get(&subject.entity))
+                .map_or(&[][..], |entity| entity.fields.as_slice());
+            reads_caller(predicate, fields)
+        }
+        OutcomeCondition::Related {
+            via, test, also, ..
+        } => std::iter::once((via, test.predicate()))
+            .chain(also.iter().map(|row| (&row.via, Some(&row.predicate))))
+            .any(|(via, predicate)| {
+                predicate.is_some_and(|predicate| {
+                    let fields = match super::related_guard::related_entity_via(spec, command, via)
+                    {
+                        super::related_value::Referenced::Entity(entity) => {
+                            entity.fields.as_slice()
+                        }
+                        super::related_value::Referenced::NoEntity
+                        | super::related_value::Referenced::Ambiguous(_) => &[],
+                    };
+                    reads_caller(predicate, fields)
+                })
+            }),
+        OutcomeCondition::RelatedSet {
+            selection, test, ..
+        } => {
+            let fields = spec
+                .entities()
+                .get(&selection.entity)
+                .map(super::row_set::candidate_fields)
+                .unwrap_or_default();
+            reads_caller(&selection.filter, &fields)
+                || matches!(test, super::row_set::RowSetTest::Forall(predicate)
+                    if reads_caller(predicate, &fields))
+        }
+        _ => false,
+    }
 }
 
 fn paths_read(
@@ -212,72 +285,270 @@ fn paths_read(
     }
 }
 
-/// Why `attribute` cannot be read by `command`, where it cannot: no actor may invoke it, or one
-/// that may does not declare the attribute, or two declare it at different types.
-fn unreadable(spec: &Specification, command: &QualifiedName, attribute: &str) -> Option<String> {
-    let actors = callers(spec, command);
-    if actors.is_empty() {
-        return Some(format!(
-            "no actor may invoke `{command}`, so there is no caller to read `{attribute}` from"
-        ));
-    }
-    let lacking: Vec<String> = actors
-        .iter()
-        .filter(|actor| actor.attribute(attribute).is_none())
-        .map(|actor| format!("`{}`", actor.name))
-        .collect();
-    if !lacking.is_empty() {
-        let declaring: Vec<String> = actors
+impl Senders<'_> {
+    /// Why `attribute` cannot be read, where it cannot: no actor may invoke or read the construct,
+    /// or one that may does not declare the attribute, or two declare it at different types.
+    fn unreadable(&self, attribute: &str) -> Option<String> {
+        let (construct, verb) = (self.construct, self.verb);
+        if self.actors.is_empty() {
+            return Some(format!(
+                "no actor may {verb} `{construct}`, so there is no caller to read `{attribute}` \
+                 from"
+            ));
+        }
+        let lacking: Vec<String> = self
+            .actors
             .iter()
-            .filter(|actor| actor.attribute(attribute).is_some())
+            .filter(|actor| actor.attribute(attribute).is_none())
             .map(|actor| format!("`{}`", actor.name))
             .collect();
-        return Some(if declaring.is_empty() {
+        if !lacking.is_empty() {
+            let declaring: Vec<String> = self
+                .actors
+                .iter()
+                .filter(|actor| actor.attribute(attribute).is_some())
+                .map(|actor| format!("`{}`", actor.name))
+                .collect();
+            return Some(if declaring.is_empty() {
+                format!(
+                    "`{construct}` reads the caller's `{attribute}`, and {} may {verb} it without \
+                     declaring that attribute",
+                    lacking.join(" and ")
+                )
+            } else {
+                format!(
+                    "`{construct}` reads the caller's `{attribute}`, which {} declare{}, and {} \
+                     may {verb} it without declaring it",
+                    declaring.join(" and "),
+                    if declaring.len() == 1 { "s" } else { "" },
+                    lacking.join(" and ")
+                )
+            });
+        }
+        let types = self
+            .actors
+            .iter()
+            .filter_map(|actor| actor.attribute(attribute))
+            .map(|field| field.type_ref.to_string())
+            .collect::<std::collections::BTreeSet<_>>();
+        (types.len() > 1).then(|| {
             format!(
-                "`{command}` reads the caller's `{attribute}`, and {} may invoke it without \
-                 declaring that attribute",
-                lacking.join(" and ")
+                "the actors that may {verb} `{construct}` declare `{attribute}` at different \
+                 types: {}",
+                types.into_iter().collect::<Vec<_>>().join(", ")
+            )
+        })
+    }
+
+    /// The code a refusal from [`Self::unreadable`] carries: nobody to read from is a reference
+    /// with nothing behind it; actors that disagree are a conflict between declarations.
+    fn unreadable_code(&self, attribute: &str) -> ValidationCode {
+        if self
+            .actors
+            .iter()
+            .all(|actor| actor.attribute(attribute).is_none())
+        {
+            ValidationCode::UndeclaredReference
+        } else {
+            ValidationCode::ConflictingDeclaration
+        }
+    }
+
+    /// The repair of a refusal from [`Self::unreadable`], naming the actors it concerns: the ones
+    /// that may invoke or read the construct without declaring the attribute, or, where they
+    /// disagree on its type, every one of them.
+    fn unreadable_hint(&self, attribute: &str) -> String {
+        let construct = self.construct;
+        if self.actors.is_empty() {
+            return format!(
+                "name `{construct}` under `may` of an actor that declares `{attribute}` under \
+                 `attributes:`"
+            );
+        }
+        let named = |actors: Vec<&&ActorSpec>| {
+            actors
+                .iter()
+                .map(|actor| format!("`{}`", actor.name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let lacking: Vec<&&ActorSpec> = self
+            .actors
+            .iter()
+            .filter(|actor| actor.attribute(attribute).is_none())
+            .collect();
+        if lacking.is_empty() {
+            format!(
+                "declare `{attribute}` at one type on {}",
+                named(self.actors.iter().collect())
             )
         } else {
             format!(
-                "`{command}` reads the caller's `{attribute}`, which {} declare{}, and {} may \
-                 invoke it without declaring it",
-                declaring.join(" and "),
-                if declaring.len() == 1 { "s" } else { "" },
-                lacking.join(" and ")
+                "declare `{attribute}` under `attributes:` on {}, or take `{construct}` out of \
+                 its `may`",
+                named(lacking)
             )
-        });
+        }
     }
-    let types = actors
-        .iter()
-        .filter_map(|actor| actor.attribute(attribute))
-        .map(|field| field.type_ref.to_string())
-        .collect::<std::collections::BTreeSet<_>>();
-    (types.len() > 1).then(|| {
-        format!(
-            "the actors that may invoke `{command}` declare `{attribute}` at different types: {}",
-            types.into_iter().collect::<Vec<_>>().join(", ")
+
+    /// The refusal of reading `attribute`, at `at`, where it cannot be read.
+    fn refusal(&self, at: &ConstructRef, attribute: &str) -> Option<ValidationError> {
+        let reason = self.unreadable(attribute)?;
+        Some(
+            ValidationError::at(at.clone(), self.unreadable_code(attribute), reason)
+                .with_hint(self.unreadable_hint(attribute)),
         )
-    })
+    }
 }
 
-/// The code a refusal from [`unreadable`] carries: nobody to read from is a reference with nothing
-/// behind it; actors that disagree are a conflict between declarations.
-fn unreadable_code(
+/// From `ess/39` (beyond10x/ess#636) the guards that read rows read the caller too: a
+/// `when_related` predicate and each element of its `all:`, a row set's `where:` and `forall:`, and
+/// the `where:` of a set effect. `what` names the position, `roots` the fields the predicate reads
+/// bare there.
+///
+/// The caller's own rules come before the position's typed check, which would only bury them:
+/// below `ess/39` the read is refused naming the format, an attribute some actor that may invoke
+/// the command lacks is refused as in `when_subject:`, and a caller read that is not one side of an
+/// `==` or `!=` against a field is `unobservable_fact`. `Ok(None)` where the predicate reads no
+/// caller; otherwise the attributes the position checks the predicate with, beside
+/// [`row_mismatches`].
+pub(super) fn row_guard(
     spec: &Specification,
-    command: &QualifiedName,
-    attribute: &str,
-) -> ValidationCode {
-    let actors = callers(spec, command);
-    if actors.is_empty()
-        || actors
-            .iter()
-            .all(|actor| actor.attribute(attribute).is_none())
-    {
-        ValidationCode::UndeclaredReference
-    } else {
-        ValidationCode::ConflictingDeclaration
+    command: &CommandSpec,
+    (at, what): (&ConstructRef, &str),
+    predicate: &Predicate,
+    roots: &[Field],
+) -> Result<Option<Vec<Field>>, ValidationErrors> {
+    reading_rows(
+        spec,
+        &Senders::of_command(spec, &command.name),
+        (at, what),
+        (predicate, roots),
+        "compare it with a field of the row (`account_id != caller.account_id`) or an input \
+         field (`input.account_id == caller.account_id`)",
+    )
+}
+
+/// From `ess/39` a view's `filter:` reads the caller the view is read as
+/// (story:a-view-selects-rows-by-a-caller-attribute): `filter: account_id == caller.account_id`
+/// answers each caller the rows of its own account. `roots` are the source's fields.
+///
+/// The rules are a row-reading guard's, with the actors whose `may:` names the view in place of
+/// the ones that may invoke a command: a view no actor may read has no caller to read, and every
+/// actor that may read it declares each attribute the filter reads, at one type. `Ok(None)` where
+/// the filter reads no caller; otherwise the attributes the filter is checked with, every caller
+/// attribute compared with a field of its own type.
+pub(crate) fn view_filter(
+    spec: &Specification,
+    view: &QualifiedName,
+    filter: &Predicate,
+    roots: &[Field],
+) -> Result<Option<Vec<Field>>, ValidationErrors> {
+    let at = ConstructRef::new(ConstructKind::View, view.to_string()).key("filter");
+    let attributes = reading_rows(
+        spec,
+        &Senders::of_view(spec, view),
+        (&at, "a view filter"),
+        (filter, roots),
+        "compare it with a field of the row (`account_id == caller.account_id`)",
+    )?;
+    if let Some(attributes) = &attributes {
+        let environment =
+            DomainEnvironment::new(&spec.system().types, roots).with_caller(attributes);
+        let mismatches = row_mismatches(filter, roots, &environment, &at);
+        if !mismatches.is_empty() {
+            return Err(mismatches);
+        }
     }
+    Ok(attributes)
+}
+
+/// The caller's rules for a predicate over rows, read as one of `senders`: the format, the
+/// attributes and the shape of each comparison. The attributes they all declare where the rules
+/// hold, `None` where the predicate reads no caller.
+fn reading_rows(
+    spec: &Specification,
+    senders: &Senders<'_>,
+    (at, what): (&ConstructRef, &str),
+    (predicate, roots): (&Predicate, &[Field]),
+    compare: &str,
+) -> Result<Option<Vec<Field>>, ValidationErrors> {
+    if !reads_caller(predicate, roots) {
+        return Ok(None);
+    }
+    let mut errors = ValidationErrors::new();
+    if spec.system().format.major() < FormatVersion::V39.major() {
+        errors.push(
+            ValidationError::at(
+                at.clone(),
+                ValidationCode::UnsupportedFormatVersion,
+                format!("a `caller.` operand in {what} requires specification format ess/39"),
+            )
+            .with_hint(FormatVersion::V39.declaration_hint()),
+        );
+        return Err(errors);
+    }
+    let (unreadable, misplaced) = rules(senders, at, predicate, roots, compare);
+    errors.extend(unreadable);
+    if let Some(misplaced) = misplaced {
+        errors.push(misplaced);
+    }
+    if errors.is_empty() {
+        Ok(Some(senders.common_attributes()))
+    } else {
+        Err(errors)
+    }
+}
+
+/// The caller's rules for a guard over `roots`, in every position that reads it: one refusal per
+/// attribute that some actor able to send the read cannot supply, and the refusal of the first
+/// caller read that is not one side of an `==` or `!=` against a field, its hint `compare`.
+fn rules(
+    senders: &Senders<'_>,
+    at: &ConstructRef,
+    predicate: &Predicate,
+    roots: &[Field],
+    compare: &str,
+) -> (ValidationErrors, Option<ValidationError>) {
+    let mut attributes = std::collections::BTreeSet::new();
+    paths_read(predicate, roots, &mut attributes);
+    let mut unreadable_reads = ValidationErrors::new();
+    for attribute in &attributes {
+        if let Some(refusal) = senders.refusal(at, attribute) {
+            unreadable_reads.push(refusal);
+        }
+    }
+    let misplaced = misplaced(predicate, roots).map(|misplaced| {
+        ValidationError::at(
+            at.clone(),
+            ValidationCode::UnobservableFact,
+            format!(
+                "`{misplaced}` reads the caller, and a caller attribute is compared with `==` or \
+                 `!=` against a field and nothing else"
+            ),
+        )
+        .with_hint(compare.to_owned())
+    });
+    (unreadable_reads, misplaced)
+}
+
+/// The comparisons of a caller attribute with a field declared at another type, in a guard that
+/// reads rows, checked in the environment [`row_guard`]'s attributes were added to.
+pub(super) fn row_mismatches<E: TypeEnvironment>(
+    predicate: &Predicate,
+    roots: &[Field],
+    environment: &E,
+    at: &ConstructRef,
+) -> ValidationErrors {
+    let mut errors = ValidationErrors::new();
+    for mismatch in nominal_mismatches(predicate, roots, environment, &at.render()) {
+        errors.push(ValidationError::at(
+            at.clone(),
+            ValidationCode::TypeMismatch,
+            mismatch,
+        ));
+    }
+    errors
 }
 
 /// `{caller: <attribute>}` in `payload:` or `sets:`, filling `target`: an attribute the command's
@@ -301,18 +572,8 @@ pub(super) fn check_source(
         );
         return;
     }
-    if let Some(reason) = unreadable(spec, &command.name, attribute) {
-        errors.push(
-            ValidationError::at(
-                at.clone(),
-                unreadable_code(spec, &command.name, attribute),
-                reason,
-            )
-            .with_hint(
-                "declare the attribute under `attributes:` on every actor whose `may` names the \
-                 command, at one type",
-            ),
-        );
+    if let Some(refusal) = Senders::of_command(spec, &command.name).refusal(at, attribute) {
+        errors.push(refusal);
         return;
     }
     let Some(declared) = callers(spec, &command.name)
@@ -434,40 +695,18 @@ fn check_guard(
         );
         return;
     }
-    let mut attributes = std::collections::BTreeSet::new();
-    paths_read(predicate, roots, &mut attributes);
-    let mut readable = true;
-    for attribute in &attributes {
-        if let Some(reason) = unreadable(spec, &command.name, attribute) {
-            readable = false;
-            errors.push(
-                ValidationError::at(
-                    at.clone(),
-                    unreadable_code(spec, &command.name, attribute),
-                    reason,
-                )
-                .with_hint(
-                    "declare the attribute under `attributes:` on every actor whose `may` names \
-                     the command, at one type",
-                ),
-            );
-        }
-    }
-    if let Some(misplaced) = misplaced(predicate, roots) {
-        errors.push(
-            ValidationError::at(
-                at.clone(),
-                ValidationCode::UnobservableFact,
-                format!(
-                    "`{misplaced}` reads the caller, and a caller attribute is compared with `==` \
-                     or `!=` against a field and nothing else"
-                ),
-            )
-            .with_hint(
-                "compare it with an input field (`when: account_id == caller.account_id`) or a \
-                 stored field (`when_subject: agent_id != caller.agent_id`)",
-            ),
-        );
+    let (unreadable, misplaced) = rules(
+        &Senders::of_command(spec, &command.name),
+        at,
+        predicate,
+        roots,
+        "compare it with an input field (`when: account_id == caller.account_id`) or a stored \
+         field (`when_subject: agent_id != caller.agent_id`)",
+    );
+    let readable = unreadable.is_empty();
+    errors.extend(unreadable);
+    if let Some(misplaced) = misplaced {
+        errors.push(misplaced);
         return;
     }
     if !readable {
@@ -504,10 +743,10 @@ fn check_guard(
 /// The expression checker compares representations — an account id and a note's text are both
 /// text — and a caller is compared with the field that holds the same kind of identity, so the
 /// declared types must agree, `Optional` aside.
-fn nominal_mismatches(
+fn nominal_mismatches<E: TypeEnvironment>(
     predicate: &Predicate,
     roots: &[Field],
-    environment: &DomainEnvironment<'_>,
+    environment: &E,
     owner: &str,
 ) -> Vec<String> {
     let mut found = Vec::new();

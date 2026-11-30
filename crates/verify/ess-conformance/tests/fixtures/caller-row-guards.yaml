@@ -1,0 +1,87 @@
+format: ess/39
+system: example
+version: v1
+summary: A command refuses a related row another caller's account holds.
+domain: example.g
+types:
+  - {name: example.g.ParentId, kind: newtype, of: Uuid}
+  - {name: example.g.GrantId, kind: newtype, of: Uuid}
+entities:
+  - name: example.g.Parent
+    identity: {name: parent_id, type: example.g.ParentId}
+    fields:
+      - {name: account_id, type: String}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open], transitions: []}
+  - name: example.g.Grant
+    identity: {name: grant_id, type: example.g.GrantId}
+    fields:
+      - {name: parent_id, type: example.g.ParentId}
+      - {name: account_id, type: String}
+    lifecycle: {initial: Held, states: [Held], terminal: [Held], transitions: []}
+actors:
+  - name: example.g.User
+    attributes:
+      - {name: account_id, type: String}
+    may: [example.g.Open, example.g.Bind]
+commands:
+  - name: example.g.Open
+    input: []
+    outcomes:
+      - name: opened
+        creates: example.g.Parent
+        instance: parent_id
+        sets: {account_id: {caller: account_id}}
+        emits: [example.g.Opened]
+        payload:
+          example.g.Opened: {parent_id: {generated: true}}
+  - name: example.g.Bind
+    input: [{name: parent_id, type: example.g.ParentId}]
+    outcomes:
+      - name: missing
+        when_related: {via: input.parent_id, exists: false}
+        error: example.g.ParentNotFound
+      - name: elsewhere
+        when_related: {via: input.parent_id, predicate: account_id != caller.account_id}
+        error: example.g.ParentNotFound
+      - name: bound
+        creates: example.g.Grant
+        instance: grant_id
+        sets: {parent_id: input.parent_id, account_id: {caller: account_id}}
+        emits: [example.g.Bound]
+        payload:
+          example.g.Bound: {grant_id: {generated: true}, parent_id: input.parent_id}
+errors:
+  - name: example.g.ParentNotFound
+    summary: No parent of the caller's account carries the identity.
+events:
+  - name: example.g.Opened
+    fields:
+      - {name: parent_id, type: example.g.ParentId}
+  - name: example.g.Bound
+    fields:
+      - {name: grant_id, type: example.g.GrantId}
+      - {name: parent_id, type: example.g.ParentId}
+views:
+  - name: example.g.ParentDetails
+    source: example.g.Parent
+    consistency: read_your_writes
+    fields:
+      - {name: parent_id, type: example.g.ParentId}
+      - {name: account_id, type: String}
+  - name: example.g.GrantDetails
+    source: example.g.Grant
+    consistency: read_your_writes
+    fields:
+      - {name: grant_id, type: example.g.GrantId}
+      - {name: parent_id, type: example.g.ParentId}
+      - {name: account_id, type: String}
+components:
+  - component: grants-service
+    summary: Holds parents and the grants bound to them.
+    owns:
+      domains: [example.g]
+    accepts:
+      commands: [example.g.Open, example.g.Bind]
+    publishes:
+      events: [example.g.Opened, example.g.Bound]
+    reached_by: network

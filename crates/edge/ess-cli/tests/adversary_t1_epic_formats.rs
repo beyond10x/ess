@@ -63,7 +63,8 @@ fn judged(path: &Path) -> (Option<i32>, String) {
         text.replace(path.to_str().unwrap(), "<billing>")
             .replace("ess/36", "ess/N")
             .replace("ess/37", "ess/N")
-            .replace("ess/38", "ess/N"),
+            .replace("ess/38", "ess/N")
+            .replace("ess/39", "ess/N"),
     )
 }
 
@@ -85,4 +86,15 @@ fn examples_billing_at_ess_38_is_judged_exactly_as_at_ess_37() {
     let newer = billing_at(&directory, "ess/38");
     let (older, newer) = (judged(&older), judged(&newer));
     assert_eq!(older, newer, "ess/37: {older:?}\ness/38: {newer:?}");
+}
+
+/// `ess/39`, whose one construct is a caller read in a row-reading guard, judges billing exactly
+/// as `ess/38` does: billing reads no caller there.
+#[test]
+fn examples_billing_at_ess_39_is_judged_exactly_as_at_ess_38() {
+    let directory = TemporaryDirectory::create("adv-t1-billing-38-39").unwrap();
+    let older = billing_at(&directory, "ess/38");
+    let newer = billing_at(&directory, "ess/39");
+    let (older, newer) = (judged(&older), judged(&newer));
+    assert_eq!(older, newer, "ess/38: {older:?}\ness/39: {newer:?}");
 }

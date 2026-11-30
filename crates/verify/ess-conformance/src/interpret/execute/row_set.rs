@@ -35,6 +35,9 @@ pub(super) struct Reader<'a> {
     ir: &'a EssIr,
     store: &'a State,
     facts: input::InputFacts<'a>,
+    /// The caller the command is sent as, whom a selector reads under `caller.` (ess/39,
+    /// beyond10x/ess#636).
+    caller: Option<&'a caller::Caller<'a>>,
     now: Option<crate::occurrence_clock::DecisionInstant>,
     subject: Subject<'a>,
     /// The values the outcome publishes that its selectors read (ess/27, beyond10x/ess#549),
@@ -61,7 +64,7 @@ impl<'a> Reader<'a> {
         ir: &'a EssIr,
         spec: &'a ResolvedCommand,
         store: &'a State,
-        input: &Context<'_>,
+        input: &Context<'a>,
     ) -> Result<Self, Undetermined> {
         let facts = input::flatten(ir, spec, input)
             .map_err(|errors| Undetermined::Request(errors.to_string()))?;
@@ -69,6 +72,7 @@ impl<'a> Reader<'a> {
             ir,
             store,
             facts,
+            caller: input.caller,
             now: input.now,
             subject: subject(ir, spec, store, input),
             published: None,
@@ -196,7 +200,7 @@ impl<'a> Reader<'a> {
                         published,
                         related,
                     };
-                    predicate.evaluate(&caller::Facts::new(&read, None, &[], self.now))
+                    predicate.evaluate(&caller::Facts::new(&read, self.caller, &fields, self.now))
                 })
             };
             let selected = truth(&selection.filter);
