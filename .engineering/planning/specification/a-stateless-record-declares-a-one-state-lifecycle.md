@@ -10,7 +10,7 @@ tags:
 relations:
 - informed_by: epic:downstream-reported-gaps
 - serves: vision:O2
-revision: 1
+revision: 2
 ---
 ## Statement
 
@@ -57,3 +57,12 @@ $ ess verify conform synthesize --path idiom-one-state.yaml --out <file>
 The refusal for a missing `lifecycle:` is a bare parse message (`missing field 'lifecycle'`) with
 no validation code and no hint. A hint naming the one-state form would have answered this finding
 at the point of failure; it is a diagnostic change, not a language one, and is not scheduled here.
+
+## Reversed
+
+2026-11-30: reversed by `story:an-entity-may-be-a-stored-record-without-a-lifecycle` (its
+`## Decisions`, SL-D6). The one-state idiom puts a required `state` member of an invented enum into
+every published contract of the record, so it is no answer under
+`docs/design/generic-language-features.md` § Policy, policy 1. A one-state lifecycle stays valid
+and means a state the row never leaves; a record with no state omits `lifecycle:` at the format that
+story opens. The statement above holds until that story is released.
