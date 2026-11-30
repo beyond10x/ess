@@ -546,26 +546,83 @@ fn main() {
 /// The deepest level the generated reader admits at intake: the outermost value is level zero.
 const DEEPEST: usize = 64;
 
-/// The harness, built once for every case below.
-fn depth_harness() -> &'static Path {
-    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    BUILT.get_or_init(|| {
-        let synthesis = synthesize_for(&ir(DEPTH_MODEL), Target::Rust).expect("synthesizes");
-        let root = scratch("read-back");
-        write(&synthesis, &root.join("generated"));
-        let harness = root.join("harness");
-        std::fs::create_dir_all(harness.join("src")).unwrap();
-        std::fs::write(
-            harness.join("Cargo.toml"),
-            "[package]\nname = \"depth-harness\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n\
-             [dependencies]\ndesk-server = { path = \"../generated/crates/desk-server\" }\n\
-             desk-system = { path = \"../generated/crates/desk-system\" }\n\
-             desk-service = { path = \"../generated/crates/desk-service\" }\n\
-             desk-types = { path = \"../generated/crates/desk-types\" }\n\n[workspace]\n",
+/// How [`built_harness`] builds a harness; part of every digest, so a change to the build names a
+/// new binary.
+const RECIPE: &str =
+    "transport-free-entry-harness/1: cargo build --offline, RUSTFLAGS=-D warnings, \
+the harness at harness/ beside the synthesized workspace at generated/";
+
+/// The binary of the harness crate `package`, whose `src/main.rs` is `source`, over the Rust
+/// server synthesized from `model`: built once per test run, whichever test asks first.
+///
+/// Nextest runs every test in its own process, so a harness behind a `OnceLock` was built by every
+/// test that drove it, each into one shared directory: one process removed and rewrote the
+/// generated sources, or rebuilt the binary, while another built or ran it (8 of 20 runs of this
+/// binary failed, 2026-11-30). The binary is a file under `CARGO_TARGET_TMPDIR` named by the digest
+/// of every file it is built from. The first test that needs it builds it in a directory of its
+/// own process under an exclusive `flock` and moves it into place with a rename; a test beside it
+/// waits on the lock and then runs that file, and a later test runs it at once. A lock dies with
+/// its process, so a killed test leaves none behind, and a name only a rename writes is never
+/// half-built.
+fn built_harness(package: &str, model: &str, source: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+
+    let synthesis = synthesize_for(&ir(model), Target::Rust).expect("synthesizes");
+    let manifest = format!(
+        "[package]\nname = \"{package}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n\
+         [dependencies]\ndesk-server = {{ path = \"../generated/crates/desk-server\" }}\n\
+         desk-system = {{ path = \"../generated/crates/desk-system\" }}\n\
+         desk-service = {{ path = \"../generated/crates/desk-service\" }}\n\
+         desk-types = {{ path = \"../generated/crates/desk-types\" }}\n\n[workspace]\n"
+    );
+    let mut hasher = Sha256::new();
+    hasher.update(RECIPE.as_bytes());
+    let generated = synthesis.artifacts.iter().map(|(relative, artifact)| {
+        (
+            format!("generated/{relative}"),
+            artifact.contents.as_bytes(),
         )
+    });
+    let harness_files = [
+        ("harness/Cargo.toml".to_owned(), manifest.as_bytes()),
+        ("harness/src/main.rs".to_owned(), source.as_bytes()),
+    ];
+    for (relative, contents) in generated.chain(harness_files) {
+        hasher.update([0]);
+        hasher.update(relative.as_bytes());
+        hasher.update([0]);
+        hasher.update((contents.len() as u64).to_le_bytes());
+        hasher.update(contents);
+    }
+    let digest = hasher.finalize()[..16]
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            write!(hex, "{byte:02x}").unwrap();
+            hex
+        });
+
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("transport-free-entry");
+    let binary = root.join(format!("{package}-{digest}"));
+    if binary.is_file() {
+        return binary;
+    }
+    std::fs::create_dir_all(&root).unwrap();
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(format!("{package}.lock")))
         .unwrap();
-        std::fs::write(harness.join("src/main.rs"), DEPTH_HARNESS).unwrap();
-        let target = root.join("target");
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).unwrap();
+    if !binary.is_file() {
+        let work = root.join(format!("{package}-{digest}.{}", std::process::id()));
+        write(&synthesis, &work.join("generated"));
+        let harness = work.join("harness");
+        std::fs::create_dir_all(harness.join("src")).unwrap();
+        std::fs::write(harness.join("Cargo.toml"), &manifest).unwrap();
+        std::fs::write(harness.join("src/main.rs"), source).unwrap();
+        let target = work.join("target");
         let arguments: Vec<String> = [
             "build",
             "--offline",
@@ -576,12 +633,24 @@ fn depth_harness() -> &'static Path {
         .iter()
         .map(|argument| (*argument).to_owned())
         .collect();
+        let built = cargo(&harness, &arguments);
         assert!(
-            cargo(&harness, &arguments).status.success(),
-            "the harness builds"
+            built.status.success(),
+            "the harness builds: {}",
+            String::from_utf8_lossy(&built.stderr)
         );
-        target.join("debug").join("depth-harness")
-    })
+        let written = root.join(format!("{package}-{digest}.writing"));
+        std::fs::copy(target.join("debug").join(package), &written).unwrap();
+        std::fs::rename(&written, &binary).unwrap();
+        let _ = std::fs::remove_dir_all(&work);
+    }
+    binary
+}
+
+/// The harness for [`DEPTH_MODEL`]; the synthesis behind its digest runs once per process.
+fn depth_harness() -> &'static Path {
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BUILT.get_or_init(|| built_harness("depth-harness", DEPTH_MODEL, DEPTH_HARNESS))
 }
 
 /// The harness's exit (`exit N` or `signal N`) and what it printed, with any panic line.
@@ -825,43 +894,15 @@ fn main() {
 }
 "#;
 
+/// The harness for [`ADVERSARY_PASS2_MODEL`]; the synthesis behind its digest runs once per process.
 fn adversary_pass2_harness() -> &'static Path {
     static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     BUILT.get_or_init(|| {
-        let synthesis =
-            synthesize_for(&ir(ADVERSARY_PASS2_MODEL), Target::Rust).expect("synthesizes");
-        let root = scratch("adversary-pass2");
-        write(&synthesis, &root.join("generated"));
-        let harness = root.join("harness");
-        std::fs::create_dir_all(harness.join("src")).unwrap();
-        std::fs::write(
-            harness.join("Cargo.toml"),
-            "[package]\nname = \"adversary-pass2\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n\
-             [dependencies]\ndesk-server = { path = \"../generated/crates/desk-server\" }\n\
-             desk-system = { path = \"../generated/crates/desk-system\" }\n\
-             desk-service = { path = \"../generated/crates/desk-service\" }\n\
-             desk-types = { path = \"../generated/crates/desk-types\" }\n\n[workspace]\n",
+        built_harness(
+            "adversary-pass2",
+            ADVERSARY_PASS2_MODEL,
+            ADVERSARY_PASS2_HARNESS,
         )
-        .unwrap();
-        std::fs::write(harness.join("src/main.rs"), ADVERSARY_PASS2_HARNESS).unwrap();
-        let target = root.join("target");
-        let arguments: Vec<String> = [
-            "build",
-            "--offline",
-            "--quiet",
-            "--target-dir",
-            target.to_str().unwrap(),
-        ]
-        .iter()
-        .map(|argument| (*argument).to_owned())
-        .collect();
-        let built = cargo(&harness, &arguments);
-        assert!(
-            built.status.success(),
-            "the harness builds: {}",
-            String::from_utf8_lossy(&built.stderr)
-        );
-        target.join("debug").join("adversary-pass2")
     })
 }
 
