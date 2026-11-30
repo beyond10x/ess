@@ -1249,7 +1249,7 @@ fn query(
         } else {
             Vec::new()
         },
-        caller: Vec::new(),
+        caller: http::view_caller_attributes(ir, view),
         accessors: Vec::new(),
         consistency: Some(view.consistency.as_str()),
         parameters,
@@ -4016,10 +4016,10 @@ struct Operation {
     /// caller. An annotation, for the reason `x-ess-may-invoke` is one.
     #[serde(rename = "x-ess-may-read", skip_serializing_if = "Vec::is_empty")]
     may_read: Vec<String>,
-    /// The attributes of the caller the command reads (ess/16, beyond10x/ess#168): what the
-    /// request has to be authenticated as, which its body does not carry. An annotation, for the
-    /// reason `x-ess-may-invoke` is one: the model states what the credential carries, not how a
-    /// caller proves it.
+    /// The attributes of the caller the command reads (ess/16, beyond10x/ess#168), or the view's
+    /// filter selects its rows by (ess/39): what the request has to be authenticated as, which its
+    /// body and its parameters do not carry. An annotation, for the reason `x-ess-may-invoke` is
+    /// one: the model states what the credential carries, not how a caller proves it.
     #[serde(rename = "x-ess-caller", skip_serializing_if = "Vec::is_empty")]
     caller: Vec<String>,
     /// How soon a view reflects a command that has already returned.

@@ -318,6 +318,7 @@ impl ConformanceTarget for Directory {
         };
         let every = self.inner.query_view(SemanticViewRequest {
             view: "directory.people.Contacts".parse().expect("a view"),
+            caller: None,
             params: BTreeMap::new(),
             ..request
         })?;

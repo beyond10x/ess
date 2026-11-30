@@ -322,6 +322,47 @@ impl Interpreted {
             .as_ref()
             .ok_or_else(|| TargetError::unsupported(observation, NOTHING_DERIVED))
     }
+
+    /// One read of a view, sent as `reader` with the caller attributes the request carries
+    /// (suite/66), or as no actor and no caller.
+    fn read_view(
+        &self,
+        request: &SemanticViewRequest,
+        reader: Option<&crate::scenario::ActorRef>,
+    ) -> Result<SemanticViewResult, TargetError> {
+        let observation = format!("reading `{}`", request.view);
+        let model = self.model(observation.clone())?;
+        let caller = execute::caller::Caller::bind(model, reader, request.caller.as_ref())
+            .map_err(|why| refusal(observation.clone(), &why))?;
+        let view = model
+            .views()
+            .get(request.view.name())
+            .ok_or_else(|| TargetError::unavailable(&observation, "view is not declared"))?;
+        // The read edge (ess/30, beyond10x/ess#560): one reading, for a filter that orders a field
+        // against `now`, and none for any other view, so a read never moves a command's clock.
+        let now = view
+            .filter
+            .as_ref()
+            .filter(|filter| !crate::now_offset::now_compared(filter).is_empty())
+            .and_then(|_| self.clock.as_ref().and_then(|clock| clock.0.read()))
+            .map(DecisionInstant::instant);
+        let mut scenario = self.scenario.borrow_mut();
+        if view.consistency == ess_domain::view::Consistency::ReadYourWrites
+            || request.consistency.token().is_some()
+        {
+            return views::query(model, &scenario.store, request, caller.as_ref(), now);
+        }
+        scenario.projection_reads = scenario.projection_reads.saturating_add(1);
+        let store = scenario
+            .projection_versions
+            .iter()
+            .rev()
+            .find(|(after, _)| *after <= scenario.projection_reads)
+            .map(|(_, store)| store)
+            .cloned()
+            .unwrap_or_default();
+        views::query(model, &store, request, caller.as_ref(), now)
+    }
 }
 
 /// How the target reports what [`execute`] could not determine.
@@ -442,36 +483,7 @@ impl ConformanceTarget for Interpreted {
     }
 
     fn query_view(&self, request: SemanticViewRequest) -> Result<SemanticViewResult, TargetError> {
-        let observation = format!("reading `{}`", request.view);
-        let model = self.model(observation.clone())?;
-        let view = model
-            .views()
-            .get(request.view.name())
-            .ok_or_else(|| TargetError::unavailable(&observation, "view is not declared"))?;
-        // The read edge (ess/30, beyond10x/ess#560): one reading, for a filter that orders a field
-        // against `now`, and none for any other view, so a read never moves a command's clock.
-        let now = view
-            .filter
-            .as_ref()
-            .filter(|filter| !crate::now_offset::now_compared(filter).is_empty())
-            .and_then(|_| self.clock.as_ref().and_then(|clock| clock.0.read()))
-            .map(DecisionInstant::instant);
-        let mut scenario = self.scenario.borrow_mut();
-        if view.consistency == ess_domain::view::Consistency::ReadYourWrites
-            || request.consistency.token().is_some()
-        {
-            return views::query(model, &scenario.store, &request, now);
-        }
-        scenario.projection_reads = scenario.projection_reads.saturating_add(1);
-        let store = scenario
-            .projection_versions
-            .iter()
-            .rev()
-            .find(|(after, _)| *after <= scenario.projection_reads)
-            .map(|(_, store)| store)
-            .cloned()
-            .unwrap_or_default();
-        views::query(model, &store, &request, now)
+        self.read_view(&request, None)
     }
 
     fn observe_events(
@@ -586,7 +598,7 @@ impl ConformanceTarget for Interpreted {
         reader: &crate::scenario::ActorRef,
     ) -> Result<SemanticViewResult, TargetError> {
         self.read_grant(&request.view, reader)?;
-        self.query_view(request)
+        self.read_view(&request, Some(reader))
     }
 
     // A read-granted view is refused to a read sent as no actor (beyond10x/ess#286).
@@ -598,7 +610,7 @@ impl ConformanceTarget for Interpreted {
         if model.read_granted(request.view.name()) {
             return Err(TargetError::not_granted(None::<String>));
         }
-        self.query_view(request)
+        self.read_view(&request, None)
     }
 
     // Issued only when awaited: see [`await_outcome`] (beyond10x/ess#542).

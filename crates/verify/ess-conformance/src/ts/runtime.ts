@@ -2284,6 +2284,14 @@ export interface ViewRequest {
    * ignores it serves the read and fails the scenario that requires the refusal.
    */
   anonymous?: boolean | undefined;
+  /**
+   * The attribute values of the caller the read is sent as, where the last `read_as` step names any
+   * (suite/66); unset otherwise. A view whose filter selects its rows by a caller attribute
+   * (`account_id == caller.account_id`, ess/39) holds the rows of this caller, so the target sends
+   * the read authenticated as a caller carrying exactly these values, and answers unsupported where
+   * it cannot, never with the rows of someone else.
+   */
+  caller?: { [attribute: string]: RequestValue } | undefined;
 }
 
 /** ViewResult is what a view holds. */
@@ -3484,6 +3492,8 @@ export class ScenarioRun {
    */
   reader = '';
   readerSet = false;
+  /** The caller the reader in force carries (suite/66), unset where it names none. */
+  readerCaller: { [attribute: string]: Node } | undefined;
   readRefusalExpected = false;
   readAnswer: ReadAnswer | undefined;
   /** The input and actor of the last command, as sent, which a retained replay repeats. */
@@ -3872,6 +3882,10 @@ export class ScenarioRun {
         // Every later read is sent as this actor (beyond10x/ess#286).
         this.reader = step.actor ?? '';
         this.readerSet = true;
+        this.readerCaller =
+          step.caller !== undefined && Object.keys(step.caller).length > 0
+            ? step.caller
+            : undefined;
         return true;
       case 'snapshot_subject':
       case 'expect_subject_unchanged':
@@ -4672,6 +4686,7 @@ export class ScenarioRun {
         deadline: this.harness.deadline(),
         actor: this.reader === '' ? undefined : this.reader,
         anonymous: this.readerSet && this.reader === '' ? true : undefined,
+        caller: this.readerCaller,
       });
     } catch (error) {
       if (isUnsupported(error)) {
@@ -4899,6 +4914,7 @@ export class ScenarioRun {
             deadline: { attempts: attempts - attempt },
             actor: this.reader === '' ? undefined : this.reader,
             anonymous: this.readerSet && this.reader === '' ? true : undefined,
+            caller: this.readerCaller,
           });
         } catch (error) {
           if (isUnsupported(error)) {
@@ -8620,6 +8636,8 @@ export function admitStep(value: Node, major: number): void {
       // Every later read sent as this actor (beyond10x/ess#286).
       if (major < 34) throw new Error('a read sent as an actor requires suite/34 or /35');
       required += ' actor';
+      // The caller a view selecting its rows by a caller attribute is read as.
+      if (major >= 66) optional = 'caller';
       break;
     case 'snapshot_subject':
       if (major < 10) throw new Error('subject snapshots require suite/10 or /11');

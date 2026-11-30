@@ -708,7 +708,7 @@ fn step_value(value: &Json, major: u32) -> Result<(), AdmissionError> {
         "execute_command_without_input" => (&["step", "command"], &["actor", "caller"]),
         "expect_outcome" => (&["step", "outcome"], &[]),
         "expect_not_granted" => (&["step", "actor"], &["unpublished"]),
-        "read_as" => (&["step", "actor"], &[]),
+        "read_as" => (&["step", "actor"], &["caller"]),
         "expect_no_error" if major >= 10 => (&["step"], &[]),
         "snapshot_subject" if major >= 10 => (&["step", "view", "subject"], &[]),
         "expect_subject_unchanged" if major >= 10 => (&["step", "view"], &[]),
@@ -787,6 +787,10 @@ fn step_value(value: &Json, major: u32) -> Result<(), AdmissionError> {
                     && major < crate::view_grant::ORDINARY =>
             {
                 return Err(field.error("UnsupportedVocabulary", crate::view_grant::REQUIRES));
+            }
+            // The caller a read is sent as is suite/66 vocabulary (ess/39).
+            "caller" if tag == "read_as" && major < crate::view_caller::ORDINARY => {
+                return Err(field.error("UnsupportedVocabulary", crate::view_caller::REQUIRES));
             }
             "identity" => field.payload()?,
             "fields" | "payload" | "caller" => {
@@ -956,6 +960,7 @@ fn construct_formats(suite: &ConformanceSuite) -> Result<(), AdmissionError> {
     crate::bounded_retry::admit_format(suite)?;
     crate::grant::admit_format(suite)?;
     crate::view_grant::admit_format(suite)?;
+    crate::view_caller::admit_format(suite)?;
     crate::outcome_shapes::admit_suite(suite)?;
     crate::presence::admit_format(suite)?;
     crate::replay::admit_suite(suite)?;

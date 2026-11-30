@@ -3,6 +3,9 @@
 //! the interpreted target; an act that leaves the attribute its command reads unstated is refused
 //! naming both; and a suite whose step carries no caller is `unsupported` with a reason naming the
 //! attribute, in the text and the JSON report.
+//!
+//! `ess specify validate` over a related row of another caller's account (beyond10x/ess#636): the
+//! repro validates at `ess/39`, and below it the read is refused naming `ess/39`.
 
 use std::fs;
 use std::path::Path;
@@ -142,5 +145,42 @@ fn a_step_sent_as_no_caller_is_unsupported_with_a_reason_naming_the_attribute() 
             "{format}: {printed}"
         );
         assert!(printed.contains("`caller:`"), "{format}: {printed}");
+    }
+}
+
+/// beyond10x/ess#636 at `ess/39`.
+const ROW_GUARDS: &str =
+    include_str!("../../../verify/ess-conformance/tests/fixtures/caller-row-guards.yaml");
+
+/// `ess specify validate` over the repro declared at `format`.
+fn validate_row_guards(format: &str) -> Output {
+    let dir = tempfile::tempdir().unwrap();
+    let model = dir.path().join("system.yaml");
+    let text = ROW_GUARDS.replacen("format: ess/39\n", &format!("format: {format}\n"), 1);
+    fs::write(&model, text).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_ess"))
+        .args(["specify", "validate", "--path"])
+        .arg(&model)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_related_predicate_reading_the_caller_validates_at_ess_39() {
+    let validated = validate_row_guards("ess/39");
+    assert!(validated.status.success(), "{}", text(&validated));
+}
+
+#[test]
+fn a_related_predicate_reading_the_caller_below_ess_39_is_refused_naming_ess_39() {
+    for format in ["ess/36", "ess/38"] {
+        let validated = validate_row_guards(format);
+        assert_eq!(validated.status.code(), Some(1), "{}", text(&validated));
+        let printed = text(&validated);
+        assert!(
+            printed.contains("unsupported_format_version") && printed.contains("ess/39"),
+            "{format}: {printed}"
+        );
+        assert!(!printed.contains("ESS-COMMAND-003"), "{format}: {printed}");
     }
 }

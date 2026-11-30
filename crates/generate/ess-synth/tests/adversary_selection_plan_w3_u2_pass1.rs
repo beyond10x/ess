@@ -267,10 +267,7 @@ fn walk(directory: &Path, found: &mut Vec<PathBuf>) {
 /// YAML file whose first line is `format: ess/<n>`, as written and relabelled `ess/22`, kept where
 /// it compiles and some target writes a generated behaviour for it.
 fn probe_models() -> Vec<(String, EssIr)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .expect("the workspace root");
+    let root = root();
     let mut files = Vec::new();
     walk(&root, &mut files);
     let mut models = Vec::new();
@@ -321,10 +318,30 @@ const SWAPS: [(Phase, Phase); 6] = [
     (Phase::HeldState, Phase::Accepting),
 ];
 
-/// Every swap the witness shows to be a real reorder that no probe model's generated Rust or Go
-/// behaviour sees.
-#[test]
-fn adv_w3u2_p1_the_byte_probes_see_the_pinned_set_of_reorders() {
+/// Where the committed witnesses are, from `CARGO_MANIFEST_DIR`: for each swap of [`SWAPS`], in
+/// that order, the first probe model, in the order [`probe_models`] reads them, whose generated
+/// Rust or Go behaviour changes under the swap. One line each: `<first> <-> <second>`, a tab, the
+/// model's name.
+const WITNESSES: &str = "tests/fixtures/selection-plan-reorder-witnesses.txt";
+
+/// How to write [`WITNESSES`] again, from the probe model set.
+const WITNESSES_REPIN: &str = "write it with \
+     REORDER_WITNESSES_WRITE=\"$PWD/crates/generate/ess-synth/tests/fixtures/\
+     selection-plan-reorder-witnesses.txt\" cargo test -p ess-synth --locked --test \
+     adversary_selection_plan_w3_u2_pass1 -- --ignored \
+     adv_w3u2_p1_the_committed_witnesses_are_the_first_probe_models_each_swap_changes";
+
+/// The repository root.
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .expect("the workspace root")
+}
+
+/// The witness model, compiled, after showing that the Rust and Go targets generate every one of
+/// its commands.
+fn witness() -> EssIr {
     let witness = compiled(WITNESS).unwrap_or_else(|| {
         let raw = RawSpecFile::parse(WITNESS).expect("the witness parses");
         let errors = Specification::assemble([(Source::new("model.yaml"), raw)])
@@ -345,11 +362,125 @@ fn adv_w3u2_p1_the_byte_probes_see_the_pinned_set_of_reorders() {
             );
         }
     }
-    let witness_default = [
-        behaviour(&witness, Target::Rust),
-        behaviour(&witness, Target::Go),
-    ];
+    witness
+}
 
+/// The generated Rust and Go behaviour of `ir` in the current phase order.
+fn both(ir: &EssIr) -> [Option<String>; 2] {
+    [behaviour(ir, Target::Rust), behaviour(ir, Target::Go)]
+}
+
+/// The probe model `name` names, as [`probe_models`] reads it: a repository file whose first line
+/// is `format: ess/<n>`, relabelled `ess/22` where the name ends `@ess22`, compiled.
+fn probe_model(root: &Path, name: &str) -> EssIr {
+    let (path, relabelled) = name
+        .strip_suffix("@ess22")
+        .map_or((name, false), |path| (path, true));
+    assert!(
+        !path
+            .split('/')
+            .any(|part| { matches!(part, "node_modules" | "target" | ".git" | ".engineering") }),
+        "{name} lies where the probes do not walk; {WITNESSES_REPIN}"
+    );
+    let text = std::fs::read_to_string(root.join(path))
+        .unwrap_or_else(|error| panic!("{name} reads ({error}); {WITNESSES_REPIN}"));
+    let header = text.lines().next().unwrap_or("");
+    assert!(
+        header.starts_with("format: ess/"),
+        "{name} is not a probe model: its first line is `{header}`; {WITNESSES_REPIN}"
+    );
+    let text = if relabelled {
+        assert_ne!(
+            header, "format: ess/22",
+            "{name}: the probes relabel only a model of another format; {WITNESSES_REPIN}"
+        );
+        text.replacen(header, "format: ess/22", 1)
+    } else {
+        text
+    };
+    compiled(&text).unwrap_or_else(|| panic!("{name} compiles; {WITNESSES_REPIN}"))
+}
+
+/// The lines of [`WITNESSES`] for `witnesses`, one per swap.
+fn rendered(witnesses: &[((Phase, Phase), String)]) -> String {
+    witnesses
+        .iter()
+        .fold(String::new(), |mut out, ((first, second), name)| {
+            writeln!(out, "{first} <-> {second}\t{name}")
+                .expect("writing to a String does not fail");
+            out
+        })
+}
+
+/// The committed witnesses, in the order of [`SWAPS`], each swap named once.
+fn committed_witnesses() -> Vec<((Phase, Phase), String)> {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(WITNESSES))
+        .unwrap_or_else(|error| panic!("{WITNESSES} reads ({error}); {WITNESSES_REPIN}"));
+    let witnesses: Vec<((Phase, Phase), String)> = text
+        .lines()
+        .map(|line| {
+            let (swap, name) = line
+                .split_once('\t')
+                .unwrap_or_else(|| panic!("{WITNESSES}: `{line}` is a swap, a tab, a model"));
+            let swap = SWAPS
+                .iter()
+                .find(|(first, second)| format!("{first} <-> {second}") == swap)
+                .unwrap_or_else(|| panic!("{WITNESSES}: `{swap}` is no swap of SWAPS"));
+            (*swap, name.to_owned())
+        })
+        .collect();
+    assert_eq!(
+        witnesses.iter().map(|(swap, _)| *swap).collect::<Vec<_>>(),
+        SWAPS,
+        "{WITNESSES} names one witness for each swap, in order; {WITNESSES_REPIN}"
+    );
+    witnesses
+}
+
+/// Every swap is a real reorder (the witness changes under it) and some probe model's generated
+/// Rust or Go behaviour sees it: the committed witness of the swap changes under it.
+///
+/// Which probe model that is comes from [`WITNESSES`], written and compared byte for byte by
+/// [`adv_w3u2_p1_the_committed_witnesses_are_the_first_probe_models_each_swap_changes`] in the
+/// slow lane. Synthesizing the whole probe set under every swap, 6,552 syntheses of 468 models,
+/// ran here before and reached the 60 s bound on a CI shard (0.99.23's release run); a witness
+/// that still changes shows the same thing.
+#[test]
+fn adv_w3u2_p1_the_byte_probes_see_the_pinned_set_of_reorders() {
+    let witness = witness();
+    let witness_default = both(&witness);
+    let root = root();
+    for ((first, second), name) in committed_witnesses() {
+        let model = probe_model(&root, &name);
+        let default = both(&model);
+        assert!(
+            default.iter().any(Option::is_some),
+            "{name} generates a behaviour in Rust or Go; {WITNESSES_REPIN}"
+        );
+        let (witnessed, seen) = with_phase_order(swapped(first, second), || {
+            (both(&witness) != witness_default, both(&model) != default)
+        });
+        assert!(
+            witnessed,
+            "the witness changes under {first} <-> {second}: the swap is a real reorder"
+        );
+        // Every pair is covered since 0.73.0 (coordinator decision,
+        // story:generated-behaviour-reads-selection-plan): `present_related <-> accepting`, the
+        // last, by the conformance fixture `affects-past-predicate-guard.yaml`.
+        assert!(
+            seen,
+            "{name} no longer changes under {first} <-> {second}, so the byte probes \
+             (adversary_e_u2_bytes, adversary_e_u6_bytes) may no longer see that reorder; \
+             {WITNESSES_REPIN}"
+        );
+    }
+}
+
+/// [`WITNESSES`] is, for each swap, the first probe model whose generated Rust or Go behaviour
+/// changes under it, and no swap leaves every probe model unchanged.
+#[test]
+#[ignore = "slow lane: synthesizes every repository model in Rust and Go under each of six phase orders"]
+fn adv_w3u2_p1_the_committed_witnesses_are_the_first_probe_models_each_swap_changes() {
     let models = probe_models();
     assert!(models.len() > 50, "{} probe models compile", models.len());
     let default = behaviours(&models);
@@ -358,20 +489,14 @@ fn adv_w3u2_p1_the_byte_probes_see_the_pinned_set_of_reorders() {
         .filter(|both| both.iter().any(Option::is_some))
         .count();
 
-    let results: Vec<((Phase, Phase), bool, Vec<String>)> = std::thread::scope(|scope| {
+    let results: Vec<((Phase, Phase), Vec<String>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = SWAPS
             .iter()
             .map(|&(first, second)| {
                 let models = &models;
                 let default = &default;
-                let witness = &witness;
-                let witness_default = &witness_default;
                 scope.spawn(move || {
                     with_phase_order(swapped(first, second), || {
-                        let witnessed = [
-                            behaviour(witness, Target::Rust),
-                            behaviour(witness, Target::Go),
-                        ] != *witness_default;
                         let seen: Vec<String> = behaviours(models)
                             .iter()
                             .zip(default)
@@ -379,7 +504,7 @@ fn adv_w3u2_p1_the_byte_probes_see_the_pinned_set_of_reorders() {
                             .filter(|((swapped, default), _)| swapped != default)
                             .map(|(_, (name, _))| name.clone())
                             .collect();
-                        ((first, second), witnessed, seen)
+                        ((first, second), seen)
                     })
                 })
             })
@@ -389,11 +514,8 @@ fn adv_w3u2_p1_the_byte_probes_see_the_pinned_set_of_reorders() {
 
     let mut report = String::new();
     let mut blind = Vec::new();
-    for ((first, second), witnessed, seen) in &results {
-        assert!(
-            witnessed,
-            "the witness changes under {first} <-> {second}: the swap is a real reorder"
-        );
+    let mut witnesses = Vec::new();
+    for ((first, second), seen) in &results {
         writeln!(
             report,
             "{first} <-> {second}: {} of {} probe models change ({} generate a behaviour){}",
@@ -405,25 +527,28 @@ fn adv_w3u2_p1_the_byte_probes_see_the_pinned_set_of_reorders() {
                 .unwrap_or_default()
         )
         .expect("writing to a String does not fail");
-        if seen.is_empty() {
-            blind.push(format!("{first} <-> {second}"));
+        match seen.first() {
+            Some(name) => witnesses.push(((*first, *second), name.clone())),
+            None => blind.push(format!("{first} <-> {second}")),
         }
     }
     eprintln!("{report}");
-    // Today's coverage, pinned (coordinator decision, story:generated-behaviour-reads-selection-plan):
-    // the probes see no reorder of these two pairs, so for them the byte identity of this story
-    // rests on the adversary's base-against-unit comparison of 9,720 Rust and 9,600 Go generated
-    // models, recorded as the story's verification evidence. When a repository model the probes
-    // read covers a pair, it leaves this list: shrink the expected list, never widen it.
-    // `present_related <-> accepting`, the last pair, left it in 0.73.0: the conformance fixture
-    // `affects-past-predicate-guard.yaml` (story:affects-witness-with-the-adopters-remaining-condition)
-    // is a probe model that changes under that swap. Every pair is now covered.
     assert_eq!(
         blind,
         Vec::<String>::new(),
-        "the byte probes (adversary_e_u2_bytes, adversary_e_u6_bytes) see a different set of \
-         reorders than pinned; a pair that left the list is now covered by a probe model, a pair \
-         that joined it has lost its coverage.\n{report}"
+        "the byte probes (adversary_e_u2_bytes, adversary_e_u6_bytes) see no reorder of these \
+         pairs: no probe model changes under them.\n{report}"
+    );
+    let written = rendered(&witnesses);
+    if let Some(path) = std::env::var_os("REORDER_WITNESSES_WRITE") {
+        std::fs::write(&path, &written).expect("the witnesses are written");
+        return;
+    }
+    let committed = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(WITNESSES))
+        .unwrap_or_default();
+    assert_eq!(
+        committed, written,
+        "{WITNESSES} is not the first probe model each swap changes; {WITNESSES_REPIN}\n{report}"
     );
 }
 

@@ -158,6 +158,7 @@ fn dispatch(target: &Plant, request: &Value) -> Result<Value, TargetError> {
         "query" => {
             let result = target.query_view(SemanticViewRequest {
                 view: text("View").parse().unwrap(),
+                caller: None,
                 params: fields(&args["Params"]),
                 correlation,
                 deadline,

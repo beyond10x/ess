@@ -308,6 +308,33 @@ nothing else. An input or a stored field named `caller` keeps being read as itse
 actor attributes and a `caller.` operand are refused with `unsupported_format_version`, and
 `{caller: …}` is the nested mapping it always was.
 
+From `ess/39` every guard that reads rows reads the caller the same way: a `when_related:`
+predicate and each element of its `all:`, a row set's `where:` and `forall:`, and the `where:` of an
+`instances:` or `affects:` set effect. A command refuses a related row that belongs to another
+caller's account:
+
+```yaml
+      - name: elsewhere
+        when_related: {via: input.parent_id, predicate: account_id != caller.account_id}
+        error: example.g.ParentNotFound
+```
+
+A view's `filter:` reads the caller the same way, alone or under `all:` and `any:`, and answers
+each reader its own rows. Every actor whose `may` names the view declares the attribute:
+
+```yaml
+views:
+  - name: example.v.MyNotes
+    source: example.v.Note
+    consistency: read_your_writes
+    filter: account_id == caller.account_id
+```
+
+Its route takes no parameter for the attribute; the read is sent as the caller, and the suite
+(suite/66) states that caller with each `read_as` step.
+
+Below `ess/39` such a read is refused with `unsupported_format_version` naming `ess/39`.
+
 A refusal the caller decides answers `403` in the generated `OpenAPI` contract, and every operation
 names the caller attributes it reads under `x-ess-caller`. The conformance suite (suite/26) says
 which caller sends each command, and the target sends it authenticated as that caller. A target

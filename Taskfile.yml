@@ -34,6 +34,8 @@ vars:
   # `integer-spellings-harness` beside the archives, so it reaches the test shards with them.
   INTEGER_SPELLINGS_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/integer-spellings-harness'
   APPEND_SET_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/append-set-harness'
+  ROW_SETS_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/row-sets-harness'
+  CALLER_VIEW_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/caller-view-harness'
   JSON_BODY_CLOSURE_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/json-body-closure-harness'
   JSON_BODY_SECURITY_HARNESS: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/json-body-security-harness'
   UI_HTTP_SHELF_SERVER: '{{.ROOT_DIR}}/{{.NEXTEST_ARCHIVES}}/ui-http-shelf-server'
@@ -115,6 +117,8 @@ tasks:
     env:
       ESS_INTEGER_SPELLINGS_HARNESS: '{{.INTEGER_SPELLINGS_HARNESS}}'
       ESS_APPEND_SET_HARNESS: '{{.APPEND_SET_HARNESS}}'
+      ESS_ROW_SETS_HARNESS: '{{.ROW_SETS_HARNESS}}'
+      ESS_CALLER_VIEW_HARNESS: '{{.CALLER_VIEW_HARNESS}}'
       ESS_JSON_BODY_CLOSURE_HARNESS: '{{.JSON_BODY_CLOSURE_HARNESS}}'
       ESS_JSON_BODY_SECURITY_HARNESS: '{{.JSON_BODY_SECURITY_HARNESS}}'
       ESS_UI_HTTP_SHELF_SERVER: '{{.UI_HTTP_SHELF_SERVER}}'
@@ -133,6 +137,8 @@ tasks:
     cmds:
       - task: integer-spellings-harness
       - task: append-set-harness
+      - task: row-sets-harness
+      - task: caller-view-harness
       - task: json-body-harnesses
       - task: ui-http-servers
       - task: ui-tui-desk
@@ -166,6 +172,8 @@ tasks:
     env:
       ESS_INTEGER_SPELLINGS_HARNESS: '{{.INTEGER_SPELLINGS_HARNESS}}'
       ESS_APPEND_SET_HARNESS: '{{.APPEND_SET_HARNESS}}'
+      ESS_ROW_SETS_HARNESS: '{{.ROW_SETS_HARNESS}}'
+      ESS_CALLER_VIEW_HARNESS: '{{.CALLER_VIEW_HARNESS}}'
       ESS_JSON_BODY_CLOSURE_HARNESS: '{{.JSON_BODY_CLOSURE_HARNESS}}'
       ESS_JSON_BODY_SECURITY_HARNESS: '{{.JSON_BODY_SECURITY_HARNESS}}'
       ESS_UI_HTTP_SHELF_SERVER: '{{.UI_HTTP_SHELF_SERVER}}'
@@ -184,6 +192,8 @@ tasks:
     cmds:
       - task: integer-spellings-harness
       - task: append-set-harness
+      - task: row-sets-harness
+      - task: caller-view-harness
       - task: json-body-harnesses
       - task: ui-http-servers
       - task: ui-tui-desk
@@ -238,6 +248,8 @@ tasks:
       - task: explore-lanes
       - task: integer-spellings-harness
       - task: append-set-harness
+      - task: row-sets-harness
+      - task: caller-view-harness
       - task: json-body-harnesses
       - task: ui-http-servers
       - task: ui-tui-desk
@@ -386,6 +398,45 @@ tasks:
         CARGO_INCREMENTAL=0 RUSTFLAGS='-D warnings'
         cargo build --offline --quiet --manifest-path {{.WORK}}/harness/Cargo.toml --target-dir {{.WORK}}/target
       - cp {{.WORK}}/target/debug/harness {{.APPEND_SET_HARNESS}}
+      - rm -rf {{.WORK}}
+
+  row-sets-harness:
+    desc: Build the Rust harness ess-synth's row_sets_generated test runs, at ROW_SETS_HARNESS (no test builds with cargo, no_test_builds.rs).
+    vars:
+      WORK: target/row-sets-harness
+      FIXTURES: crates/generate/ess-synth/tests/fixtures
+    cmds:
+      - cargo build --workspace --exclude ess-xtask --locked --bin ess
+      - rm -rf {{.WORK}}
+      - mkdir -p {{.WORK}}/harness/src {{.NEXTEST_ARCHIVES}}
+      - cp {{.FIXTURES}}/row-sets/model.yaml.in {{.WORK}}/model.yaml
+      - target/debug/ess generate synthesize --path {{.WORK}}/model.yaml --target rust --out {{.WORK}}/rows
+      - cp {{.FIXTURES}}/row-sets-harness/harness.toml {{.WORK}}/harness/Cargo.toml
+      - cp {{.FIXTURES}}/row-sets-harness/main.rs {{.WORK}}/harness/src/main.rs
+      - >-
+        env -u CARGO_TARGET_DIR -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WRAPPER
+        CARGO_INCREMENTAL=0 RUSTFLAGS='-D warnings'
+        cargo build --offline --quiet --manifest-path {{.WORK}}/harness/Cargo.toml --target-dir {{.WORK}}/target
+      - cp {{.WORK}}/target/debug/harness {{.ROW_SETS_HARNESS}}
+      - rm -rf {{.WORK}}
+
+  caller-view-harness:
+    desc: Build the Rust harness ess-synth's generated_view_queries caller cases run, at CALLER_VIEW_HARNESS (no test builds with cargo, no_test_builds.rs).
+    vars:
+      WORK: target/caller-view-harness
+      FIXTURES: crates/generate/ess-synth/tests/fixtures
+    cmds:
+      - cargo build --workspace --exclude ess-xtask --locked --bin ess
+      - rm -rf {{.WORK}}
+      - mkdir -p {{.WORK}}/harness/src {{.NEXTEST_ARCHIVES}}
+      - target/debug/ess generate synthesize --path crates/verify/ess-conformance/tests/fixtures/caller-view-rows.yaml --target rust --out {{.WORK}}/example
+      - cp {{.FIXTURES}}/caller-view-harness/harness.toml {{.WORK}}/harness/Cargo.toml
+      - cp {{.FIXTURES}}/caller-view-harness/main.rs {{.WORK}}/harness/src/main.rs
+      - >-
+        env -u CARGO_TARGET_DIR -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WRAPPER
+        CARGO_INCREMENTAL=0 RUSTFLAGS='-D warnings'
+        cargo build --offline --quiet --manifest-path {{.WORK}}/harness/Cargo.toml --target-dir {{.WORK}}/target
+      - cp {{.WORK}}/target/debug/harness {{.CALLER_VIEW_HARNESS}}
       - rm -rf {{.WORK}}
 
   json-body-harnesses:
@@ -880,6 +931,8 @@ tasks:
     env:
       ESS_INTEGER_SPELLINGS_HARNESS: '{{.INTEGER_SPELLINGS_HARNESS}}'
       ESS_APPEND_SET_HARNESS: '{{.APPEND_SET_HARNESS}}'
+      ESS_ROW_SETS_HARNESS: '{{.ROW_SETS_HARNESS}}'
+      ESS_CALLER_VIEW_HARNESS: '{{.CALLER_VIEW_HARNESS}}'
       ESS_JSON_BODY_CLOSURE_HARNESS: '{{.JSON_BODY_CLOSURE_HARNESS}}'
       ESS_JSON_BODY_SECURITY_HARNESS: '{{.JSON_BODY_SECURITY_HARNESS}}'
       ESS_UI_HTTP_SHELF_SERVER: '{{.UI_HTTP_SHELF_SERVER}}'
@@ -1079,9 +1132,22 @@ tasks:
         cargo run --quiet --locked --bin ess -- infra infra diagnose
         --path examples/k3d-dev-cluster/observation.json
 
+  release-cut:
+    desc: Release being cut — an untagged workspace version is verified as `release.yml` and `package.yml` verify the tag, FORMAT_HISTORY rows included.
+    cmds:
+      - |
+        version=$(cargo metadata --locked --no-deps --format-version 1 \
+          | jq -r '.packages[] | select(.name == "ess-cli") | .version')
+        if git rev-parse --quiet --verify "refs/tags/$version" > /dev/null; then
+          echo "$version is tagged already"
+          exit 0
+        fi
+        cargo xtask release verify "$version"
+
   release-check:
     cmds:
       - cargo xtask release verify
+      - task: release-cut
       - cargo xtask release notes --check
       - cargo test --package ess-conformance --locked --test synthesis_suite_bytes_table --no-run
       - cargo test --package ess-conformance --locked --test expression_a1 --test expression_a2 --test expression_a4 --test expression_arithmetic_and_time --test expression_distinct --test expression_format_suite40 --test expression_identity --test expression_roots --test expression_timestamp --test expression_utf8_bytes --no-run

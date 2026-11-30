@@ -1330,16 +1330,21 @@ impl ViewSpec {
         types: &TypeRegistry,
         entities: &impl EntityFields,
     ) -> Result<(), ValidationErrors> {
-        self.validate_navigating(types, entities, &[])
+        self.validate_navigating(types, entities, &[], None)
     }
 
     /// [`Self::validate`], with the filter reading through `references` of the source, one hop
-    /// (ess/28, [`navigation`]).
+    /// (ess/28, [`navigation`]), and reading `caller` as the attributes of the caller the view is
+    /// read as (ess/39), where the specification's caller rules admit them
+    /// (`crate::command::caller_value::view_filter`). Without `caller` a `caller.` read is
+    /// `unobservable_fact`; with it, a read of an attribute it does not hold is left to the
+    /// refusal those rules already made.
     pub fn validate_navigating(
         &self,
         types: &TypeRegistry,
         entities: &impl EntityFields,
         references: &[navigation::ViewReference],
+        caller: Option<&[Field]>,
     ) -> Result<(), ValidationErrors> {
         let mut errors = self.validate_shape();
         let at = |suffix: &str| format!("view.{}.{suffix}", self.name);
@@ -1375,12 +1380,24 @@ impl ViewSpec {
         }
         let mut read_params = BTreeSet::new();
         if let Some(filter) = &self.filter {
-            let environment = crate::expression::DomainEnvironment::new(types, source_fields)
+            let mut environment = crate::expression::DomainEnvironment::new(types, source_fields)
                 .with_params(&self.params)
                 .with_references(references)
                 .in_view_filter();
+            if let Some(caller) = caller {
+                environment = environment.with_caller(caller);
+            }
             let checked = crate::expression::check_predicate(&environment, filter, &at("filter"));
+            let refused_already = |path: &ess_primitives::facts::FactPath| {
+                caller.is_some_and(|caller| {
+                    crate::command::caller_value::is_caller_path(path, source_fields)
+                        && !caller.iter().any(|field| field.name == path.segments()[1])
+                })
+            };
             for error in &checked.errors {
+                if error.path.as_ref().is_some_and(refused_already) {
+                    continue;
+                }
                 let mut diagnostic = error.validation_error();
                 if error.code == ValidationCode::UnobservableFact {
                     diagnostic

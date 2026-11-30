@@ -473,6 +473,7 @@ fn dispatch(target: &Fixture, request: &Value) -> Result<Value, TargetError> {
             };
             let result = target.query_view(SemanticViewRequest {
                 view: text("View").parse().unwrap(),
+                caller: None,
                 params: fields(&args["Params"]),
                 correlation,
                 deadline,

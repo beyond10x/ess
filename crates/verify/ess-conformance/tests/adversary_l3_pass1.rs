@@ -84,6 +84,7 @@ fn states(target: &Interpreted, view: &str) -> Vec<Node> {
     target
         .query_view(SemanticViewRequest {
             view: format!("advrows.desk.{view}").parse().unwrap(),
+            caller: None,
             params: BTreeMap::new(),
             consistency: QueryConsistency::Current,
             correlation: context().correlation,
@@ -488,6 +489,7 @@ fn the_interpreter_writes_every_seat_an_affects_entry_selects() {
     let reasons: Vec<Node> = target
         .query_view(SemanticViewRequest {
             view: "advaff.desk.Seats".parse().unwrap(),
+            caller: None,
             params: BTreeMap::new(),
             consistency: QueryConsistency::Current,
             correlation: context().correlation,

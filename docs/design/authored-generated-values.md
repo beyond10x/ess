@@ -66,7 +66,10 @@ The repair says to drop the field from an event's payload or an error's fields (
 stay checked there by the synthesized suite) or relate it with `capture:` on the event. A view read
 checks only what the scenario claims of a row, so for a view row the repair names `satisfies:
 defined(<field>)` on the view, or the relation through a reference, `{$observed: {event, field}}`
-(beyond10x/ess#680).
+(beyond10x/ess#680). `defined(<field>)` holds only of a present mint: `{generated: true}` alone
+into an `Optional` field lets the implementation leave it absent, on an update as on a creation,
+and the interpreter does (`minted-value-sources.md`), so the repair says so and names `{generated:
+true, present: true}`.
 
 ## Decisions
 

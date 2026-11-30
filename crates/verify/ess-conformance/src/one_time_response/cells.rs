@@ -129,7 +129,7 @@ fn read_as_reader(
 ) -> bool {
     let mut in_force: Option<&ActorRef> = None;
     steps.iter().enumerate().any(|(index, step)| match step {
-        crate::ScenarioStep::ReadAs { actor } => {
+        crate::ScenarioStep::ReadAs { actor, .. } => {
             in_force = actor.as_ref();
             false
         }

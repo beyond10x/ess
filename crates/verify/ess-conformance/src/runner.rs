@@ -674,8 +674,10 @@ impl<C: Clock> Runner<C> {
                 let now = self.clock.now();
                 expect_not_granted(actor.as_ref(), unpublished, Deadline::at(now), run, target)
             }
-            ScenarioStep::ReadAs { actor } => {
-                run.reader = Some(actor.clone().map_or(Reader::Anonymous, Reader::Actor));
+            ScenarioStep::ReadAs { actor, caller } => {
+                run.reader = Some(actor.clone().map_or(Reader::Anonymous, |actor| {
+                    Reader::Actor(actor, caller.clone())
+                }));
                 Flow::Continue
             }
             ScenarioStep::ExpectNoError => expect_no_error(run),
@@ -849,7 +851,7 @@ impl<C: Clock> Runner<C> {
                 deadline,
             };
             let scan = match run.reader.as_ref() {
-                Some(Reader::Actor(reader)) => target.scan_view_as(request, reader),
+                Some(Reader::Actor(reader, _)) => target.scan_view_as(request, reader),
                 Some(Reader::Anonymous) => target.scan_view_anonymous(request),
                 None => target.scan_view(request),
             };
@@ -1058,6 +1060,7 @@ impl<C: Clock> Runner<C> {
         let deadline = self.deadline();
         let request = SemanticViewRequest {
             view: view.clone(),
+            caller: None,
             params: bound,
             consistency,
             correlation: run.context.correlation.clone(),
@@ -1208,6 +1211,7 @@ impl<C: Clock> Runner<C> {
             asks += 1;
             let request = SemanticViewRequest {
                 view: view.clone(),
+                caller: None,
                 params: bound.clone(),
                 // `Current`, never `AtLeast`: demanding the token would make the target block until
                 // the projection caught up, which is the very thing this step exists to observe.
@@ -1614,8 +1618,9 @@ fn declared(diagnostic: Diagnostic, actor: Option<&ActorRef>) -> Diagnostic {
 
 /// Who reads are sent as, after a `ReadAs` step (beyond10x/ess#286).
 enum Reader {
-    /// The declared actor the step named.
-    Actor(ActorRef),
+    /// The declared actor the step named, with the attributes of the caller it is sent as, where
+    /// the step names any (suite/66, [`crate::view_caller`]).
+    Actor(ActorRef, BTreeMap<String, Node>),
     /// No actor: an unauthenticated read.
     Anonymous,
 }
@@ -1624,11 +1629,14 @@ enum Reader {
 /// harness before any (beyond10x/ess#286).
 fn read<T: ConformanceTarget>(
     target: &T,
-    request: SemanticViewRequest,
+    mut request: SemanticViewRequest,
     reader: Option<&Reader>,
 ) -> Result<SemanticViewResult, TargetError> {
     match reader {
-        Some(Reader::Actor(reader)) => target.query_view_as(request, reader),
+        Some(Reader::Actor(reader, caller)) => {
+            request.caller = (!caller.is_empty()).then(|| caller.clone());
+            target.query_view_as(request, reader)
+        }
         Some(Reader::Anonymous) => target.query_view_anonymous(request),
         None => target.query_view(request),
     }
@@ -1643,7 +1651,7 @@ fn read_refused(
     run: &Run,
 ) -> CheckResult {
     let sent = match reader {
-        Some(Reader::Actor(actor)) => format!("`{actor}`"),
+        Some(Reader::Actor(actor, _)) => format!("`{actor}`"),
         Some(Reader::Anonymous) => "no actor".to_owned(),
         None => "the harness, as no actor".to_owned(),
     };

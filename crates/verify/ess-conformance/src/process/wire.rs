@@ -111,6 +111,8 @@ pub(crate) struct ViewRequest<'a> {
     view: &'a ViewRef,
     #[serde(skip_serializing_if = "Option::is_none")]
     params: Option<ExactMap<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    caller: Option<ExactMap<'a>>,
     consistency: &'a QueryConsistency,
     correlation: &'a CorrelationId,
     deadline: &'a Deadline,
@@ -123,6 +125,7 @@ impl<'a> ViewRequest<'a> {
         Self {
             view: &request.view,
             params: nonempty(&request.params),
+            caller: exact_opt(request.caller.as_ref()),
             consistency: &request.consistency,
             correlation: &request.correlation,
             deadline: &request.deadline,
@@ -798,6 +801,7 @@ pub(crate) fn view_request(value: &Value) -> Result<SemanticViewRequest, Bad> {
     let map = exact::open_object(value)?;
     let mut request: SemanticViewRequest = exact::request(value)?;
     request.params = opt_map(map, "params")?.unwrap_or_default();
+    request.caller = opt_map(map, "caller")?;
     Ok(request)
 }
 

@@ -17,6 +17,7 @@ use ess_compiler::ir::{
     ResolvedPayloadField, ResolvedPayloadValue, ResolvedRelatedTest, ResolvedRelatedVia,
     ResolvedSubject, ResolvedTypeRef,
 };
+use ess_domain::command::caller_value::CALLER_NAMESPACE;
 use ess_domain::types::Primitive;
 use ess_primitives::facts::{FactPath, FactValue};
 use ess_primitives::predicate::{CompareOp, Derived, Operand, Predicate};
@@ -140,7 +141,9 @@ pub(crate) fn command(ir: &EssIr, command: &ResolvedCommand) -> Result<(), Strin
         }
     }
     existence_identity(command)?;
-    related_composition(ir, command).and_then(|()| rekey_composition(ir, command, guarded))?;
+    related_composition(ir, command)
+        .and_then(|()| row_set_composition(ir, command))
+        .and_then(|()| rekey_composition(ir, command, guarded))?;
     for outcome in &command.outcomes {
         self::outcome(ir, command, outcome, guarded, selection)
             .map_err(|construct| format!("{construct}, in `{}`", outcome.name))?;
@@ -207,14 +210,23 @@ fn outcome(
         // identity is the one written: one lookup by identity through the storage port, which the
         // behaviour makes.
         ResolvedCondition::RelatedSet { .. } if collision_answer(ir, command, outcome) => {}
-        // Generated storage enumerates no rows by a selector in this cut (ess/22, beyond10x/ess#228,
-        // #299): the command stays an obligation, named.
-        ResolvedCondition::RelatedSet { .. } => {
-            return Err(
-                "a guard over the rows a selector selects (`when_related: {entity, where, \
-                 exists | count | forall}`)"
-                    .to_owned(),
-            )
+        // A row set (ess/22, beyond10x/ess#228, #299): every row of the entity, listed through its
+        // storage port, is a candidate. The selector and a `forall:` predicate read a candidate as
+        // a `when_subject` predicate reads the addressed row — its stored fields and `state`, the
+        // input under `input.`, the caller — so they are checked in that environment.
+        ResolvedCondition::RelatedSet {
+            selection,
+            test,
+            input,
+        } => {
+            let entity = ir.entity(&selection.entity);
+            for predicate in std::iter::once(&selection.filter).chain(test.predicate()) {
+                supported(ir, &Env::Subject(command, entity), predicate)
+                    .map_err(|construct| format!("{construct}, in a row set's selector"))?;
+            }
+            if let Some(input) = input {
+                supported(ir, &Env::Input(command), input)?;
+            }
         }
         // Several rows in one branch (ess/28, `when_related: {all: …}`): no emitter reads two related
         // rows for one branch in this cut, so the command stays an obligation, named.
@@ -840,8 +852,9 @@ pub(crate) enum Env<'a> {
     /// The addressed row's stored fields and `state`, with the input under `input.` and the caller
     /// under `caller.`.
     Subject(&'a ResolvedCommand, &'a ResolvedEntity),
-    /// One stored row of an entity, as a view's `filter:` reads it: its fields and `state`, and the
-    /// view's parameters under `param.`; no input, no caller.
+    /// One stored row of an entity, as a view's `filter:` reads it: its fields and `state`, the
+    /// view's parameters under `param.`, and the caller of the read under `caller.` (ess/39); no
+    /// input.
     Row(&'a ResolvedEntity, &'a [ResolvedField]),
 }
 
@@ -951,6 +964,19 @@ pub(crate) fn resolve(ir: &EssIr, env: &Env<'_>, path: &FactPath) -> Result<Reso
                 ));
             }
             (Root::Param(name.clone()), param.type_ref.clone(), rest)
+        }
+        // A view filter's attribute of the caller the read is sent as (ess/39), unless the entity
+        // has a field named `caller`, which the filter reads instead, as the interpreted target
+        // does: the query reads it once, before the rows.
+        (Env::Row(entity, _), [first, attribute, rest @ ..])
+            if first == CALLER_NAMESPACE
+                && !entity.fields.iter().any(|field| &field.name == first) =>
+        {
+            (
+                Root::Caller(attribute.clone()),
+                caller_type(attribute).ok_or_else(unknown)?,
+                rest,
+            )
         }
         (Env::Row(entity, _), [first, rest @ ..]) => {
             if first == "state" {
@@ -1466,8 +1492,8 @@ pub(crate) fn clock_reading(predicate: &Predicate) -> Option<&Predicate> {
 }
 
 /// `true` where a generated behaviour of `command` reads the decision's one instant: some guard of
-/// it — an input guard, a `when_subject:` predicate or a `when_related:` predicate — orders an
-/// instant against the current time (`docs/design/expression-family-source22.md`, A3). The
+/// it — an input guard, a `when_subject:` predicate, a `when_related:` predicate or a row set's
+/// selector — orders an instant against the current time (`docs/design/expression-family-source22.md`, A3). The
 /// behaviour reads the command clock once, before any guard, and every such guard reads that one
 /// instant.
 pub(crate) fn reads_clock(command: &ResolvedCommand) -> bool {
@@ -1489,6 +1515,17 @@ pub(crate) fn reads_clock(command: &ResolvedCommand) -> bool {
                 },
                 input.as_ref(),
             ),
+            // A row set's selector and `forall:` read the same instant for every listed row.
+            ResolvedCondition::RelatedSet {
+                selection,
+                test,
+                input,
+            } => {
+                return std::iter::once(&selection.filter)
+                    .chain(test.predicate())
+                    .chain(input.as_ref())
+                    .any(predicate_reads_clock)
+            }
             _ => (None, None),
         };
         stored.into_iter().chain(input).any(predicate_reads_clock)
@@ -1710,6 +1747,74 @@ pub(crate) fn addressed_subject(command: &ResolvedCommand) -> Option<&ResolvedSu
         .find(|subject| subject.effect != ResolvedEffect::Creates)
 }
 
+/// Whether some component accepting `command` does not store `entity`: the rows a generated
+/// behaviour reads are read through the storage ports of the component that runs it.
+fn unstored(ir: &EssIr, command: &ResolvedCommand, entity: &ResolvedEntity) -> bool {
+    ir.components().values().any(|component| {
+        component
+            .accepts
+            .iter()
+            .any(|accepted| accepted.name() == &command.name)
+            && !component.owns.contains(&entity.domain)
+    })
+}
+
+/// `Err` for a row-set guard (ess/22, beyond10x/ess#228, #299) the generated behaviour does not
+/// read in the interpreter's order. Each guard lists its entity's rows where the precedence plan
+/// reads the branch, so a command is generated where nothing is read before its row sets: none of
+/// its branches acts on a row the input names, whose existence and held state the interpreter
+/// answers before any row set (`docs/design/filtered-related-reads.md`, "Subject borrowing and
+/// precedence"), and no `external:` branch is asked beside them. The rows are read through the
+/// storage of the component accepting the command. A re-key's collision refusal is answered by its
+/// own lookup ([`collision_answer`]) and is not one of these.
+fn row_set_composition(ir: &EssIr, command: &ResolvedCommand) -> Result<(), String> {
+    let entities: Vec<&EntityHandle> = command
+        .outcomes
+        .iter()
+        .filter(|outcome| !collision_answer(ir, command, outcome))
+        .filter_map(|outcome| match &outcome.condition {
+            ResolvedCondition::RelatedSet { selection, .. } => Some(&selection.entity),
+            _ => None,
+        })
+        .collect();
+    if entities.is_empty() {
+        return Ok(());
+    }
+    if command.outcomes.iter().any(|outcome| {
+        outcome.subject.as_ref().is_some_and(|subject| {
+            subject.effect != ResolvedEffect::Creates
+                && matches!(subject.instance, ResolvedInstance::Supplied { .. })
+        })
+    }) {
+        return Err(
+            "a guard over the rows a selector selects on a command acting on a row the input names"
+                .to_owned(),
+        );
+    }
+    if command.outcomes.iter().any(|outcome| {
+        !outcome.before_row
+            && matches!(
+                outcome.condition,
+                ResolvedCondition::External { .. }
+                    | ResolvedCondition::ExternalWhen { .. }
+                    | ResolvedCondition::ExternalSubject { .. }
+            )
+    }) {
+        return Err("`external:` beside a guard over the rows a selector selects".to_owned());
+    }
+    for entity in entities {
+        let entity = ir.entity(entity);
+        if unstored(ir, command, entity) {
+            return Err(format!(
+                "the `{}` rows a selector selects, which no component accepting the command \
+                 stores",
+                entity.name
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The compositions a generated related read answers as the interpreter does: the row is stored
 /// where every component accepting the command stores it, no `external:` branch is asked beside
 /// it, and a stored reference is read from a subject the input names.
@@ -1741,14 +1846,7 @@ fn related_composition(ir: &EssIr, command: &ResolvedCommand) -> Result<(), Stri
         return Err("`external:` beside `when_related:` in one command".to_owned());
     }
     let related = ir.entity(entity);
-    let unstored = ir.components().values().any(|component| {
-        component
-            .accepts
-            .iter()
-            .any(|accepted| accepted.name() == &command.name)
-            && !component.owns.contains(&related.domain)
-    });
-    if unstored {
+    if unstored(ir, command, related) {
         return Err(format!(
             "a `when_related:` row of `{}`, which no component accepting the command stores",
             related.name
