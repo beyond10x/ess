@@ -2406,8 +2406,10 @@ diagnostic_catalogue! {
                 the field from the expectation, and the suite still checks its presence and type \
                 there, or relate it to another value with `capture:` on the event; in a view row, \
                 drop it and assert `satisfies: defined(<field>)` on the view, which requires it on \
-                every row and at least one row, or state its relation to an event's value with \
-                `{$observed: {event: …, field: …}}`; ",
+                every row and at least one row and so needs a present mint, since `{generated: \
+                true}` alone lets the implementation leave an `Optional` field absent and \
+                `{generated: true, present: true}` does not, or state its relation to an event's \
+                value with `{$observed: {event: …, field: …}}`; ",
                 ess_domain::declaration_hint!(30),
                 ", from which an exact value there is the scenario's own claim, which the suite \
                  checks as written"

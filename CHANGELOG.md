@@ -14,6 +14,10 @@
 - The generated Rust and Go behaviour decides a row-set guard, `when_related: {entity, where, exists | count | forall}`, over every row the entity's storage port lists, its selector reading the input or the caller: a row of unknown membership is a possible member, and a request the test leaves undecided is refused as undeclared. A command that also addresses an existing row through its input or asks an `external:` branch stays owed by name.
 - The generated Rust and Go view query applies a `filter:` comparing a field with `caller.<attribute>`: it reads the attribute of the caller the read is sent as through the `Context` port, once, before the rows, and refuses a read sent as no caller that states it, naming the attribute and the view, as the interpreted target does.
 
+### Fixed
+
+- The `ESS-AUTHOR-042` help and the authoring guide say that a view's `satisfies: defined(<field>)` needs a present mint: `{generated: true}` alone into an `Optional` field lets the implementation leave it absent, on an update as on a creation, and the interpreted target does, so the claim fails there; `{generated: true, present: true}` stamps it. Both recommended `defined(<field>)` for every minted view-row field.
+
 Language: 1 general, 1 one-to-one, 0 part (general share 50%; cumulative 17%).
 
 ## [0.99.24] — 2026-11-30

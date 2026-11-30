@@ -236,3 +236,120 @@ fn a_row_leaving_a_present_mint_absent_fails_the_minting_scenario() {
     );
     assert!(failing(&faulty).contains(&SELECTED), "{faulty:#?}");
 }
+
+/// A subscription whose `last_seen_at` an update stamps: `MINT` stands for the update's source,
+/// and `{generated: true}` stores the creation's `touched_at`, a required field.
+const WATCH: &str = r"
+format: ess/37
+system: demo
+version: v1
+domain: demo.watch
+entities:
+  - name: demo.watch.Subscription
+    identity: {name: subscription_id, type: Uuid}
+    fields:
+      - {name: last_seen_at, type: Optional<Timestamp>}
+      - {name: touched_at, type: Timestamp}
+    lifecycle: {initial: Active, states: [Active], terminal: [Active]}
+events:
+  - name: demo.watch.Subscribed
+    fields:
+      - {name: subscription_id, type: Uuid}
+  - name: demo.watch.Touched
+    fields:
+      - {name: subscription_id, type: Uuid}
+errors:
+  - {name: demo.watch.Unknown, fields: []}
+views:
+  - name: demo.watch.Subscriptions
+    source: demo.watch.Subscription
+    consistency: read_your_writes
+    fields:
+      - {name: subscription_id, type: Uuid}
+      - {name: last_seen_at, type: Optional<Timestamp>}
+      - {name: touched_at, type: Timestamp}
+commands:
+  - name: demo.watch.Subscribe
+    input: []
+    outcomes:
+      - name: subscribed
+        creates: demo.watch.Subscription
+        instance: subscription_id
+        sets: {touched_at: {generated: true}}
+        emits: [demo.watch.Subscribed]
+        payload:
+          demo.watch.Subscribed: {subscription_id: {generated: true}}
+  - name: demo.watch.Touch
+    input:
+      - {name: subscription_id, type: Uuid}
+    outcomes:
+      - {name: unknown, unknown_instance: true, error: demo.watch.Unknown}
+      - name: touched
+        updates: demo.watch.Subscription
+        instance: subscription_id
+        sets: {last_seen_at: MINT, touched_at: {generated: true}}
+        emits: [demo.watch.Touched]
+        payload:
+          demo.watch.Touched: {subscription_id: input.subscription_id}
+";
+
+/// A scenario that subscribes, touches the subscription and claims `claim` of every row.
+fn touched_then(claim: &str) -> String {
+    format!(
+        "type: ess-scenario/2\ndomain: demo.watch\nscenario: touched\n\
+         summary: A touched subscription holds what the claim says.\n\
+         arrange:\n  - instance: sub\n    entity: demo.watch.Subscription\n\
+         timeline:\n  - at: 2026-01-05T09:00:00Z\n    command: demo.watch.Subscribe\n    \
+         input: {{}}\n    outcome: subscribed\n    capture: {{instance: sub, event: \
+         demo.watch.Subscribed, field: subscription_id}}\n  - at: 2026-01-05T09:00:01Z\n    \
+         command: demo.watch.Touch\n    input: {{subscription_id: {{$instance: sub}}}}\n    \
+         outcome: touched\nassert:\n  - view: demo.watch.Subscriptions\n    satisfies: {claim}\n"
+    )
+}
+
+/// The status of the one authored scenario `text` against the interpreted target of `model`.
+fn authored_status(model: &EssIr, text: &str) -> Status {
+    use ess_conformance::authored::{compile as compile_authored, Source as ScenarioSource};
+    let compiled = compile_authored(model, &[ScenarioSource::new("touched.yaml", text)]);
+    assert!(compiled.is_complete(), "{:#?}", compiled.refusals);
+    let mut suite = ConformanceSuite::new(ess_conformance::SuiteProvenance::of(model));
+    suite.scenarios = compiled.scenarios;
+    suite.select_fresh_format_for(model);
+    let admitted = AdmittedSuite::from_suite(&suite).unwrap_or_else(|error| panic!("{error}"));
+    let report = Runner::for_suite(&suite)
+        .run_admitted(&admitted, &Interpreted::for_model(model.clone()))
+        .into_report();
+    let [scenario] = report.scenarios.as_slice() else {
+        panic!("one scenario: {:#?}", report.scenarios);
+    };
+    scenario.status
+}
+
+/// An update mints as a creation does. `{generated: true}` into an `Optional<Timestamp>` lets the
+/// implementation leave it absent, and the interpreted target does, so a scenario claiming
+/// `defined(last_seen_at)` after the update fails there; `{generated: true, present: true}`
+/// stamps it, and the claim passes. A required `Timestamp` the update mints is present either way,
+/// and the synthesized suite, which claims no minted value, passes in both models.
+#[test]
+fn an_update_mints_an_optional_timestamp_present_only_when_it_says_present() {
+    for (mint, stamped) in [
+        ("{generated: true}", Status::Failed),
+        ("{generated: true, present: true}", Status::Passed),
+    ] {
+        let model = ir(&WATCH.replace("MINT", mint));
+        assert_eq!(
+            authored_status(&model, &touched_then("defined(last_seen_at)")),
+            stamped,
+            "{mint}"
+        );
+        assert_eq!(
+            authored_status(&model, &touched_then("defined(touched_at)")),
+            Status::Passed,
+            "{mint}"
+        );
+        let synthesis = synthesize(&model);
+        assert!(synthesis.refusals.is_empty(), "{:#?}", synthesis.refusals);
+        let statuses = run(&synthesis.suite, &Interpreted::for_model(model));
+        assert!(failing(&statuses).is_empty(), "{mint}: {statuses:#?}");
+    }
+}
