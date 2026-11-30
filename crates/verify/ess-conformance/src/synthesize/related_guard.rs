@@ -6030,9 +6030,15 @@ fn identity_cuts(
 /// `input`, its fields the refusals of `steer` read sent so that none of them is selected on the
 /// addressed row `addressed` holds: each comparison of a refusal with the input grounded on the
 /// values the row holds ([`subject_fact::grounded`]) and searched beside the command's input
-/// guards, and the first candidate taken whose fields leave every refusal refuted and, where the
-/// related row `row` is arranged, `outcome` selected on it. `input` itself where it already
+/// guards, and the first candidate taken whose fields leave every refusal refuted, every
+/// input-guarded refusal answered before `outcome` refuted ([`answered_first_claims`]) and, where
+/// the related row `row` is arranged, `outcome` selected on it. `input` itself where it already
 /// leaves every refusal refuted; `None` where no candidate does.
+///
+/// A field such a refusal reads beside the row (`reader != caller.party` beside
+/// `to != input.reader`) is sent as the candidate holds it: with no row arranged, as for an
+/// `exists: false` branch, nothing else decided that refusal on the new value, and a scenario of
+/// `unknown-turn` was sent with the reader the addressed row names, not the caller's party.
 fn past_refusals(
     ir: &EssIr,
     (command, outcome, entity): (&ResolvedCommand, &ResolvedOutcome, &EntityHandle),
@@ -6056,6 +6062,14 @@ fn past_refusals(
     );
     let mut guards: Vec<&Predicate> = command.outcomes.iter().filter_map(input_guard).collect();
     guards.extend(grounded.iter());
+    let first = answered_first_claims(ir, command, outcome);
+    let refutes_first = |next: &BTreeMap<String, Node>| {
+        flatten(ir, command, next).is_ok_and(|facts| {
+            first
+                .iter()
+                .all(|guard| matches!(facts.decide(guard), crate::decision::Decision::Refuted(_)))
+        })
+    };
     let mut tried = candidates(ir, command, &guards, distinction).unwrap_or_default();
     tried.extend(candidates(ir, command, &guards, retry(distinction)).unwrap_or_default());
     tried.into_iter().find_map(|candidate| {
@@ -6067,6 +6081,7 @@ fn past_refusals(
             };
         }
         (addressed.answers(ir, command, steer.refusals, &next) == Truth::False
+            && refutes_first(&next)
             && row.is_none_or(|row| chooses(ir, command, outcome, entity, (row, None), &next)))
         .then_some(next)
     })
