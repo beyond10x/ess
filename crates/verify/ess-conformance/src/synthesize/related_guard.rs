@@ -3745,9 +3745,12 @@ fn own_opening(ir: &EssIr, driver: &super::Driver<'_>) -> Option<OwnOpened> {
 /// scenario is ([`as_own_scenario`]), nested at most [`OWN_NESTING`] deep. A row beside whose guard
 /// reads the input holds for no input but some, and a link of the row the creation is filed under
 /// compared with the input naming another row needs both rows under one owner. The strict search
-/// admits neither, and the branch's own scenario arranges both. Where both fail, the strict
-/// search's refusal is the answer, so every run the strict search finds, and every refusal it
-/// gives, stays as it was.
+/// admits neither, and the branch's own scenario arranges both. Then the run with its Optional
+/// references left out ([`drive_left_out`]), and last, where the caller chose the input and a
+/// guard over a row tests the input's presence, the strict search with such rows beside arranged
+/// for that input ([`BesideFor::Chosen`]). Where all
+/// fail, the strict search's refusal is the answer, so every run the strict search finds, and
+/// every refusal it gives, stays as it was.
 // One argument per thing an arranging run is told, as [`drive`] takes them.
 #[allow(clippy::too_many_arguments)]
 fn drive_several(
@@ -3770,7 +3773,7 @@ fn drive_several(
         actors,
         distinction,
         (bound, known),
-        input,
+        (input, BesideFor::EveryInput),
         arranging,
     );
     match strict {
@@ -3808,6 +3811,74 @@ fn drive_several(
         )
         .map_err(|_| cause)
     })
+    .or_else(|cause| {
+        let Some(chosen) = input.filter(|_| {
+            rows(driver.command)
+                .into_iter()
+                .any(|(via, entity)| tests_input_presence(ir, driver.command, (via, entity)))
+        }) else {
+            return Err(cause);
+        };
+        drive_several_strict(
+            ir,
+            driver,
+            instance,
+            actors,
+            distinction,
+            (bound, known),
+            (input, BesideFor::Chosen(chosen)),
+            arranging,
+        )
+        .map_err(|_| cause)
+    })
+}
+
+/// Which input a row [`drive_several_strict`] arranges beside the driven one leaves the branch to
+/// answer.
+#[derive(Clone, Copy)]
+enum BesideFor<'i> {
+    /// Every input ([`beside_row`]): the row is searched before anything the caller chose is
+    /// read, and a refusal there is kept for every input ([`BesideRefusals`]).
+    EveryInput,
+    /// The input the caller chose ([`row_for`]), for a row whose guards test whether the input
+    /// holds a field ([`tests_input_presence`]); every other row for every input, as
+    /// [`Self::EveryInput`]. Without an input such a test is unknown, not false
+    /// ([`subject_fact`]'s `observed_presence`), so no row may leave the branch to answer every
+    /// input while one leaves it to answer the input sent: a folder guarded on the tenant, absent
+    /// matching absent, created under the tenant the send carries. Tried last, where every other
+    /// route of [`drive_several`] found no run, so every run they find stays as it was.
+    Chosen(&'i BTreeMap<String, Node>),
+}
+
+impl BesideFor<'_> {
+    /// A row of `entity`, which `via` of `driver`'s command names, that leaves its branch to
+    /// answer the inputs this names, arranged at the further witness `at`.
+    fn row(
+        self,
+        ir: &EssIr,
+        driver: &super::Driver<'_>,
+        (via, entity): (&ResolvedRelatedVia, &EntityHandle),
+        actors: &BTreeMap<QualifiedName, ActorRef>,
+        at: usize,
+    ) -> Option<Arrangement> {
+        let branch = (driver.command, driver.outcome);
+        match self {
+            Self::Chosen(chosen) if tests_input_presence(ir, driver.command, (via, entity)) => {
+                row_for(ir, branch, (via, entity), actors, (at, chosen))
+            }
+            _ => beside_row(ir, branch, (via, entity), actors, (at, true)),
+        }
+    }
+}
+
+/// Whether a guard of `command` over the row `via` names tests whether the input holds a field
+/// (`defined(input.tenant)`), which only a chosen input decides.
+fn tests_input_presence(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    (via, entity): (&ResolvedRelatedVia, &EntityHandle),
+) -> bool {
+    !subject_fact::input_presence(ir, entity, &predicates_over(command, via.field())).is_empty()
 }
 
 /// [`drive_several`] where neither the strict search nor the branch's own scenario found a run:
@@ -4010,7 +4081,8 @@ fn own_sent(
 
 /// [`drive`] on a command reading several rows (beyond10x/ess#283): the run driven around one of
 /// them, every other row arranged beside it first so that nothing answering before the driven
-/// branch can hold there, whatever the input.
+/// branch can hold there, whatever the input, or for the input the caller chose where `beside`
+/// says so ([`BesideFor`]).
 ///
 /// A row beside whose search reached a row beside already being searched for ([`opening`]) is one
 /// whose creation needs, somewhere along it, the row it is creating (beyond10x/ess#474): an
@@ -4029,16 +4101,20 @@ fn drive_several_strict(
         &BTreeMap<String, crate::scenario::InstanceName>,
         &[super::ScenarioStep],
     ),
-    input: Option<&BTreeMap<String, Node>>,
+    (input, beside): (Option<&BTreeMap<String, Node>>, BesideFor<'_>),
     arranging: &[&EntityHandle],
 ) -> Result<super::Invocation, RefusalCause> {
     own_worked(0, 1);
     let (via, _) = focus(ir, driver.command, driver.outcome).ok_or_else(unarranged)?;
     let projected = projection(driver.command, via.field());
     kept(&projected, driver.outcome)?;
-    // The rows beside are searched before anything the caller chose is read: a refusal there is
-    // the same for every input, row driven and bound row ([`BesideRefusals`]).
-    let memory = beside_refusals(ir, driver, actors, distinction);
+    // The rows beside every input are searched before anything the caller chose is read: a
+    // refusal there is the same for every input, row driven and bound row ([`BesideRefusals`]).
+    // Rows for the chosen input are not kept.
+    let memory = match beside {
+        BesideFor::EveryInput => beside_refusals(ir, driver, actors, distinction),
+        BesideFor::Chosen(_) => None,
+    };
     if let Some(cause) = kept_refusal(memory.as_ref()) {
         return Err(cause);
     }
@@ -4055,13 +4131,7 @@ fn drive_several_strict(
         }
         let at = block_start(BESIDE_DRIVEN + index, distinction);
         let before = cuts();
-        match beside_row(
-            ir,
-            (driver.command, driver.outcome),
-            (other, entity),
-            actors,
-            (at, true),
-        ) {
+        match beside.row(ir, driver, (other, entity), actors, at) {
             Some(row) => others.push(Beside {
                 via: other,
                 entity,
