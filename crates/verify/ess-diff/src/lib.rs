@@ -70,6 +70,7 @@
 //! | one comes to refuse them again | [`Narrowed`](SemanticRelation::Narrowed) | the same |
 //! | an `each:` entry comes to admit a list naming one row more than once, `repeated: last_wins` (ess/35), and nothing else of the branch's set effects moves | [`Expanded`](SemanticRelation::Expanded) | [`CommandChange::relation`] |
 //! | one stops admitting it | [`Narrowed`](SemanticRelation::Narrowed) | the same |
+//! | a newtype comes to wrap a chain that admits more values, or fewer (`ess-diff/25`) | [`Expanded`](SemanticRelation::Expanded), [`Narrowed`](SemanticRelation::Narrowed) | [`admits::Admits::relation`] |
 //! | anything else | [`Changed`](SemanticRelation::Changed) | the family's `relation` |
 //!
 //! Design §21 lists seven relations. Four of them — `Equivalent`, `Strengthened`, `Weakened`,
@@ -133,6 +134,7 @@
 //! same pair twice and compares bytes, and reads this crate's own sources for the tokens that would
 //! break the claim.
 
+pub mod admits;
 pub mod change;
 pub mod compatibility;
 pub mod delta;

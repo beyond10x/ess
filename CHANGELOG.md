@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `ess verify diff --compatibility` classes a newtype that comes to wrap another newtype by the values each revision admits, read through every newtype it wraps, in the new `ess-diff/25`: an alphabet reached through the new base narrows, and is breaking, as the same alphabet written on the type itself; the same values are compatible. It was `changed` and `unknown`, so `--fail-on breaking` passed the narrowing.
+
 ## [0.99.22] — 2026-11-29
 
 ### Fixed
