@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+## [0.99.26] — 2026-11-30
+
+### Added
+
+- Format `ess/40`: a guard reads one part of a text cut at a separator, `split_part(<text>, "<separator>", <position>)`, counted from `1` at the front and `-1` at the back, wherever a function of a fact is read and under `{expr: …}`: `split_part(input.unit_id, ":", 1) != input.plan_id` refuses a unit whose identity names another plan before its first colon. The first and last part are a `String`, any other an `Optional<String>` absent past the parts. Below `ess/40` the call is refused as `unsupported_format_version` naming `ess/40`.
+- Format `ess/40`: a `when_related:` predicate refuses a bare word that spells the related row's identity or an input field as `type_mismatch`, naming `input.<field>` to write; it was read as the text it spells. Below `ess/40` the word keeps that reading.
+- Synthesis witnesses a guard over one part of a text with a text composed around the value it is compared with, and a decoy holding that value at another part; in a `when_related:` predicate the related row is created under the part the identity holds, and the row the command acts on under an identity holding the separator, so a target reading the whole text or another part fails.
+- The generated Rust and Go behaviour decides `split_part` of a `String` with `str::split` and `strings.Split`; a part of a part stays an obligation named by the expression.
+
+### Fixed
+
+- Synthesis decides a `when_related:` predicate that reads the input naming the related row, or the input naming the row the command acts on, on the identities the send carries: an accepting scenario was asserted on an input whose `plan_id` equalled its `unit_id` and then sent naming a plan created under another identity, which the model refuses.
+- The generated Rust behaviour of a `when_related:` predicate that reads only the input compiles under `-D warnings`: it tested the related row's presence by binding a row it never read.
+- `ess verify conform synthesize` writes the scenarios of a command whose row-set guard sits beside a related row the input names and compares with the input (`when_related: {via: input.guild_id, predicate: {not: {exists: {in: kinds, as: k, that: k.name == input.name}}}}`), choosing the input on the values the arranged row holds, and decides a row-set selector testing `defined(subject.<field>)` on an `Optional` field no step wrote as absent; before, every branch of such a command was refused.
+- `ess verify conform synthesize` writes the scenarios a `when_related:` guard comparing a field of the related row with an `Optional` input (`when_related: {via: input.grant_id, predicate: delegate != input.poster}`) had cost: an accepting branch no related row can sit beside is reached with the optional references left out, and a refusal met at the bound of nested own scenarios is not replayed outside it. Under `all: [defined(input.poster), delegate != input.poster]` a row is no longer read as refuting the guard before the input is chosen, so no scenario is sent with an input that selects the refusal.
+- `ess verify conform synthesize` sends the input of a scenario beside a row-set refusal naming every related row it arranged: chosen on the values those rows hold, the input could leave an `Optional` reference out (`grant_id` beside `poster-unnamed: all: [defined(grant_id), …]`), and a refusal over the arranged row (`grant-not-active`) was expected where the target answers a later branch.
+- `ess verify conform synthesize` keeps an input steered past a `when_subject:` refusal (`to != input.reader`) refuting every input refusal answered before it (`reader != caller.party`): an `exists: false` branch (`unknown-turn`) was sent with the reader the addressed row names in place of the caller's party.
+- `ess verify conform synthesize` writes the scenario of a row-set refusal whose selector picks the row the input names by its identity and compares it with a field of the addressed subject that only the command itself writes (`where: {all: [plan_id == input.plan_id, defined(subject.step), exists: {in: steps, as: s, that: {all: [s.name == subject.step, s.terminal == true]}}]}`): the subject is first moved into a step by an earlier send, and the named row is arranged holding that step as the selector requires; before, the refusal had no scenario.
+- `ess verify conform synthesize` passes over a related row on which no input can select the branch it arranges for, because a `when_related:` predicate reading no input decides it there, before it searches and decides inputs on that row, and writes the same suite. One command of a downstream specification passes over 4,996 such rows, and its peak memory falls from 2.15 GB to 2.03 GB.
+
+Language: 0 general, 1 one-to-one, 0 part (general share 0%; cumulative 17%).
+
 ## [0.99.25] — 2026-11-30
 
 ### Added

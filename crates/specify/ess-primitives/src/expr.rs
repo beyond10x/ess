@@ -23,8 +23,10 @@
 //! `s`, `m` or `h` (`60s`, `5m`, `1h`), the elapsed-time grammar `now - 60s` already reads; a `text`
 //! is double-quoted with `\"` and `\\` escapes. A `path` is dotted segments of letters, digits and
 //! `_`. The functions are `round(x, digits, half_even | half_up | down)`, `abs(x)`, `min(a, b)`,
-//! `max(a, b)`, `coalesce(a, b)`, and the digest and encoding functions `sha256(x)`, `base64url(x)`
-//! and `ascii(x)` (beyond10x/ess#584).
+//! `max(a, b)`, `coalesce(a, b)`, the digest and encoding functions `sha256(x)`, `base64url(x)`
+//! and `ascii(x)` (beyond10x/ess#584), and `split_part(text, "<separator>", position)`, whose
+//! separator is a non-empty text literal and whose position a whole-number literal other than `0`
+//! (`docs/design/text-split-part.md`).
 //!
 //! # Values
 //!
@@ -174,11 +176,15 @@ pub enum Function {
     Base64Url,
     /// `ascii(x)`: a `String`'s bytes where every character is ASCII; unknown otherwise.
     Ascii,
+    /// `split_part(text, "<separator>", position)`: one part of a `String` cut at every occurrence
+    /// of a literal separator, counted from `1` at the front and from `-1` at the back; absent past
+    /// the parts (`docs/design/text-split-part.md`, [`text_part`]).
+    SplitPart,
 }
 
 impl Function {
     /// Every function, in the order a refusal lists them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Abs,
         Self::Min,
         Self::Max,
@@ -186,6 +192,7 @@ impl Function {
         Self::Sha256,
         Self::Base64Url,
         Self::Ascii,
+        Self::SplitPart,
     ];
 
     /// The name it is called by.
@@ -198,6 +205,7 @@ impl Function {
             Self::Sha256 => "sha256",
             Self::Base64Url => "base64url",
             Self::Ascii => "ascii",
+            Self::SplitPart => "split_part",
         }
     }
 
@@ -206,6 +214,7 @@ impl Function {
         match self {
             Self::Abs | Self::Sha256 | Self::Base64Url | Self::Ascii => 1,
             Self::Min | Self::Max | Self::Coalesce => 2,
+            Self::SplitPart => 3,
         }
     }
 
@@ -413,6 +422,22 @@ impl Expr {
         found
     }
 
+    /// `split_part(text, "<separator>", position)` as its three parts: the text it cuts, the
+    /// separator and the position; `None` for every other form (`docs/design/text-split-part.md`).
+    pub fn split_part(&self) -> Option<(&Self, &str, i64)> {
+        let Self::Call {
+            function: Function::SplitPart,
+            arguments,
+        } = self
+        else {
+            return None;
+        };
+        let [text, Self::Text(separator), position] = arguments.as_slice() else {
+            return None;
+        };
+        Some((text, separator, literal_position(position)?))
+    }
+
     /// Whether it divides anywhere, and so may be absent where a divisor is zero.
     pub fn divides(&self) -> bool {
         let mut found = false;
@@ -576,18 +601,27 @@ impl Expr {
                     .iter()
                     .map(|argument| argument.infer(read))
                     .collect::<Result<Vec<_>, _>>()?;
-                call_type(*function, &types).ok_or_else(|| {
-                    ExprError::new(format!(
-                        "`{self}` calls `{}` with {}; {}",
-                        function.name(),
-                        types
-                            .iter()
-                            .map(|typed| format!("a {}", typed.kind))
-                            .collect::<Vec<_>>()
-                            .join(" and "),
-                        call_rule(*function)
-                    ))
-                })
+                // Every text has a first and a last part; any other may be missing.
+                let missing = self
+                    .split_part()
+                    .is_some_and(|(_, _, position)| position.unsigned_abs() != 1);
+                call_type(*function, &types)
+                    .map(|typed| ExprType {
+                        kind: typed.kind,
+                        optional: typed.optional || missing,
+                    })
+                    .ok_or_else(|| {
+                        ExprError::new(format!(
+                            "`{self}` calls `{}` with {}; {}",
+                            function.name(),
+                            types
+                                .iter()
+                                .map(|typed| format!("a {}", typed.kind))
+                                .collect::<Vec<_>>()
+                                .join(" and "),
+                            call_rule(*function)
+                        ))
+                    })
             }
         }
     }
@@ -857,6 +891,25 @@ impl Value {
     }
 }
 
+/// The part of `text` at `position` when it is cut at every occurrence of `separator`, left to
+/// right and without overlap (`docs/design/text-split-part.md`): `1` is the first part, `-1` the
+/// last. Adjacent separators leave an empty part between them, and a text without the separator
+/// is one part, itself. `None` past the parts, at position `0` and for an empty separator, which
+/// cuts nothing.
+pub fn text_part<'t>(text: &'t str, separator: &str, position: i64) -> Option<&'t str> {
+    if separator.is_empty() {
+        return None;
+    }
+    let from_front = usize::try_from(position.unsigned_abs().checked_sub(1)?).ok()?;
+    if position > 0 {
+        return text.split(separator).nth(from_front);
+    }
+    // Cut left to right before counting from the back: `rsplit` cuts from the back, and a
+    // separator that overlaps itself (`--` in `a---b`) would be cut elsewhere.
+    let parts: Vec<&str> = text.split(separator).collect();
+    parts.len().checked_sub(from_front + 1).map(|at| parts[at])
+}
+
 /// Reads ISO 8601 elapsed time, `PT[<n>H][<n>M][<n>S]` in whole units with at least one part, as
 /// seconds; anything with days, months, years, weeks, a fraction or a sign is `None`.
 pub fn parse_elapsed(text: &str) -> Option<i64> {
@@ -1121,6 +1174,13 @@ fn call_type(function: Function, types: &[ExprType]) -> Option<ExprType> {
         }
         (Function::Base64Url, [value]) if value.kind == Kind::Bytes => Some(with(Kind::String)),
         (Function::Ascii, [value]) if value.kind == Kind::String => Some(with(Kind::Bytes)),
+        (Function::SplitPart, [text, separator, position])
+            if text.kind == Kind::String
+                && separator.kind == Kind::String
+                && position.kind == Kind::Integer =>
+        {
+            Some(with(Kind::String))
+        }
         _ => None,
     }
 }
@@ -1138,6 +1198,22 @@ fn call_rule(function: Function) -> &'static str {
         Function::Sha256 => "`sha256` takes a String (its UTF-8 bytes) or Bytes",
         Function::Base64Url => "`base64url` takes Bytes, such as `sha256(…)`",
         Function::Ascii => "`ascii` takes a String",
+        Function::SplitPart => {
+            "`split_part` takes a String, a text separator and a whole-number position"
+        }
+    }
+}
+
+/// The position a `split_part` call is written with: a whole-number literal, negated to count from
+/// the back.
+fn literal_position(expr: &Expr) -> Option<i64> {
+    match expr {
+        Expr::Integer(value) => i64::try_from(*value).ok(),
+        Expr::Negate(inner) => match inner.as_ref() {
+            Expr::Integer(value) => i64::try_from(*value).ok()?.checked_neg(),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -1254,6 +1330,16 @@ fn call(
         (Function::Base64Url, [Value::Bytes(bytes)]) => Value::String(digest::base64url(bytes)),
         (Function::Ascii, [Value::String(text)]) if text.is_ascii() => {
             Value::Bytes(text.as_bytes().to_vec())
+        }
+        (
+            Function::SplitPart,
+            [Value::String(text), Value::String(separator), Value::Integer(position)],
+        ) => {
+            let position = i64::try_from(*position).map_err(|_| Unknown)?;
+            match text_part(text, separator, position) {
+                Some(part) => Value::String(part.to_owned()),
+                None => return Ok(None),
+            }
         }
         _ => return Err(Unknown),
     }))
@@ -1665,6 +1751,29 @@ impl Parser<'_> {
                 arguments.len()
             )));
         }
+        if function == Function::SplitPart {
+            if !matches!(&arguments[1], Expr::Text(separator) if !separator.is_empty()) {
+                return Err(ExprError::new(
+                    "`split_part(text, separator, position)` takes a separator of at least one \
+                     character, written as a quoted text",
+                ));
+            }
+            match literal_position(&arguments[2]) {
+                Some(0) => {
+                    return Err(ExprError::new(
+                        "`split_part(text, separator, position)` counts its position from `1` at \
+                         the front and from `-1` at the back, never `0`",
+                    ))
+                }
+                Some(_) => {}
+                None => {
+                    return Err(ExprError::new(
+                        "`split_part(text, separator, position)` takes its position as a \
+                         whole-number literal, `1` for the first part and `-1` for the last",
+                    ))
+                }
+            }
+        }
         Ok(Expr::Call {
             function,
             arguments,
@@ -1951,6 +2060,151 @@ mod tests {
                 kind: Kind::Decimal,
                 optional: true
             })
+        );
+    }
+
+    /// `split_part` (`docs/design/text-split-part.md`): the parts are the text cut at every
+    /// occurrence of the separator, counted from one at the front and from minus one at the back;
+    /// a position past the parts is absent.
+    #[test]
+    fn split_part_reads_one_part_of_a_text_cut_at_a_separator() {
+        let part = |value: &str, written: &str| {
+            kinds(&parse(written), &[("id", Kind::String)]).evaluate(&with(&[("id", text(value))]))
+        };
+        let string = |value: &str| Evaluated::Value(Value::String(value.to_owned()));
+        for (value, written, expected) in [
+            (
+                "plan-7:unit-3",
+                "split_part(id, \":\", 1)",
+                string("plan-7"),
+            ),
+            (
+                "plan-7:unit-3",
+                "split_part(id, \":\", -1)",
+                string("unit-3"),
+            ),
+            (
+                "plan-7:unit-3",
+                "split_part(id, \":\", 2)",
+                string("unit-3"),
+            ),
+            (
+                "plan-7:unit-3",
+                "split_part(id, \":\", -2)",
+                string("plan-7"),
+            ),
+            (
+                "plan-7:unit-3",
+                "split_part(id, \":\", 3)",
+                Evaluated::Absent,
+            ),
+            (
+                "plan-7:unit-3",
+                "split_part(id, \":\", -3)",
+                Evaluated::Absent,
+            ),
+            ("unit-3", "split_part(id, \":\", 1)", string("unit-3")),
+            ("unit-3", "split_part(id, \":\", -1)", string("unit-3")),
+            ("unit-3", "split_part(id, \":\", 2)", Evaluated::Absent),
+            ("a::b", "split_part(id, \":\", 2)", string("")),
+            ("a::b", "split_part(id, \":\", 3)", string("b")),
+            (":a", "split_part(id, \":\", 1)", string("")),
+            ("a:", "split_part(id, \":\", -1)", string("")),
+            ("", "split_part(id, \":\", 1)", string("")),
+            ("a--b--c", "split_part(id, \"--\", 2)", string("b")),
+            ("a---b", "split_part(id, \"--\", 2)", string("-b")),
+            (
+                "x.y:z",
+                "split_part(split_part(id, \":\", 1), \".\", -1)",
+                string("y"),
+            ),
+            (
+                "caf\u{e9}\u{e9}t",
+                "split_part(id, \"\u{e9}\", 2)",
+                string(""),
+            ),
+            ("A:b", "split_part(id, \"a\", 1)", string("A:b")),
+        ] {
+            assert_eq!(part(value, written), expected, "{written} of {value:?}");
+        }
+        let id = kinds(&parse("split_part(id, \":\", 1)"), &[("id", Kind::String)]);
+        assert_eq!(id.evaluate(&with(&[])), Evaluated::Absent);
+        assert_eq!(
+            id.evaluate(&|_: &FactPath| Reading::Unknown),
+            Evaluated::Unknown
+        );
+        assert_eq!(
+            parse("coalesce(split_part(id, \".\", 2), \"none\")")
+                .evaluate(&with(&[("id", text("solo"))]))
+                .to_fact(),
+            Some(text("none"))
+        );
+    }
+
+    #[test]
+    fn split_part_takes_a_literal_separator_and_a_literal_position_and_reads_back() {
+        for written in [
+            "split_part(input.unit_id, \":\", 1)",
+            "split_part(id, \"::\", -1)",
+            "split_part(id, \"\\\"\", 12)",
+            "split_part(split_part(id, \":\", 1), \".\", -2)",
+        ] {
+            let tree = parse(written);
+            assert_eq!(tree.to_string(), written, "{written}");
+            assert_eq!(parse(&tree.to_string()), tree);
+        }
+        for (written, says) in [
+            (
+                "split_part(id, \"\", 1)",
+                "a separator of at least one character",
+            ),
+            (
+                "split_part(id, sep, 1)",
+                "a separator of at least one character",
+            ),
+            ("split_part(id, \":\", 0)", "never `0`"),
+            ("split_part(id, \":\", n)", "a whole-number literal"),
+            ("split_part(id, \":\", 1.5)", "a whole-number literal"),
+            ("split_part(id, \":\", 1 + 1)", "a whole-number literal"),
+            ("split_part(id, \":\")", "takes 3 arguments"),
+        ] {
+            let error = Expr::parse(written).expect_err(written);
+            assert!(error.message.contains(says), "{written}: {error}");
+        }
+    }
+
+    #[test]
+    fn split_part_is_a_string_and_optional_where_the_part_may_be_missing() {
+        let read = |path: &FactPath| {
+            Ok(ExprType {
+                kind: if path.to_string() == "n" {
+                    Kind::Integer
+                } else {
+                    Kind::String
+                },
+                optional: path.to_string() == "maybe",
+            })
+        };
+        let typed = |written: &str| parse(written).infer(&read);
+        let string = |optional| {
+            Ok(ExprType {
+                kind: Kind::String,
+                optional,
+            })
+        };
+        assert_eq!(typed("split_part(s, \":\", 1)"), string(false));
+        assert_eq!(typed("split_part(s, \":\", -1)"), string(false));
+        assert_eq!(typed("split_part(s, \":\", 2)"), string(true));
+        assert_eq!(typed("split_part(s, \":\", -2)"), string(true));
+        assert_eq!(typed("split_part(maybe, \":\", 1)"), string(true));
+        assert_eq!(
+            typed("coalesce(split_part(s, \":\", 2), \"\")"),
+            string(false)
+        );
+        let refused = typed("split_part(n, \":\", 1)").expect_err("an Integer has no parts");
+        assert!(
+            refused.message.contains("`split_part` takes a String"),
+            "{refused}"
         );
     }
 }

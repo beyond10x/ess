@@ -1397,7 +1397,7 @@ pub fn validate(spec: &Specification, types: &TypeRegistry) -> ValidationErrors 
                     command,
                     entity,
                     types,
-                    predicate,
+                    (via, predicate),
                     &site(command, outcome),
                 ));
             }
@@ -1839,6 +1839,41 @@ fn readable_fields(entity: &EntitySpec, types: &TypeRegistry) -> Vec<crate::type
     super::subject_fact::readable_fields(entity, admits_state(types))
 }
 
+/// The words a `when_related` predicate reads as the text they spell although they name something
+/// it reads under another spelling (ess/40, `docs/design/text-split-part.md`): the related row's
+/// identity, which is no stored field and which the input `via` names, and each input field that
+/// is no stored field, read as `input.<field>`. Such a word stays text below `ess/40`.
+fn respellings(
+    command: &CommandSpec,
+    entity: &EntitySpec,
+    readable: &[crate::types::Field],
+    via: &RelatedVia,
+) -> Vec<crate::expression::Respelling> {
+    use crate::expression::Respelling;
+    let stored = |name: &str| readable.iter().any(|field| field.name == name);
+    let mut found = Vec::new();
+    if let RelatedVia::Input(field) = via {
+        let identity = &entity.identity.name;
+        if !stored(identity) {
+            found.push(Respelling {
+                word: identity.clone(),
+                names: format!("the identity of the related `{}`", entity.name),
+                repair: format!("input.{field}"),
+            });
+        }
+    }
+    for input in &command.input {
+        if !stored(&input.name) && !found.iter().any(|known| known.word == input.name) {
+            found.push(Respelling {
+                word: input.name.clone(),
+                names: format!("the input field `{}`", input.name),
+                repair: format!("input.{}", input.name),
+            });
+        }
+    }
+    found
+}
+
 /// The expression checker, over the related entity's declared stored fields — from `ess/20` with
 /// its held state as `state` — and the command's input under `input.`: the environment a
 /// `when_subject` predicate is checked in, for another row.
@@ -1847,7 +1882,7 @@ fn check(
     command: &CommandSpec,
     entity: &EntitySpec,
     types: &TypeRegistry,
-    predicate: &Predicate,
+    (via, predicate): (&RelatedVia, &Predicate),
     site: &ConstructRef,
 ) -> ValidationErrors {
     let owner = site.render();
@@ -1887,6 +1922,14 @@ fn check(
     if reads_input {
         environment = environment.with_input(&command.input);
     }
+    let respellings = if reads_input
+        && spec.system().format.major() >= crate::system::FormatVersion::V40.major()
+    {
+        respellings(command, entity, &readable, via)
+    } else {
+        Vec::new()
+    };
+    environment = environment.with_respellings(&respellings);
     if let Some(attributes) = &caller {
         environment = environment.with_caller(attributes);
         errors.extend(super::caller_value::row_mismatches(
@@ -2197,7 +2240,7 @@ fn validate_several(
                 command,
                 entity,
                 types,
-                predicate,
+                (via, predicate),
                 &site(command, outcome),
             ));
         }

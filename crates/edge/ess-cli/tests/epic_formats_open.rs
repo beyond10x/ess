@@ -2,7 +2,8 @@
 //! pair `ess-conformance/64` (ordinary) and `/65` (coverage), and `ess-diff/24`. Opening them adds
 //! no construct, so a document at the new number reads exactly as at the one before it. Source
 //! `ess/38`, opened for the member-address feature, reads exactly as `ess/37`. Source
-//! `ess/39`, opened for the caller in row-reading guards, reads exactly as `ess/38`.
+//! `ess/39`, opened for the caller in row-reading guards, reads exactly as `ess/38`, and the ledger
+//! at `ess/40`, opened for one part of a text (`split_part`), reads exactly as at `ess/39`.
 
 use ess_cli::TemporaryDirectory;
 use ess_diff::{DeltaFormat, EssDelta, RawEssDelta};
@@ -132,7 +133,7 @@ fn ess_39_is_listed_released_in_0_99_25_and_reads_as_ess_38() {
         .find(|row| row["format"] == "ess/39")
         .unwrap_or_else(|| panic!("ess/39 is not listed: {rows}"));
     assert_eq!(row["release"], json!("0.99.25"), "{row}");
-    assert_eq!(row["newest"], json!(true), "{row}");
+    assert_eq!(row["newest"], json!(false), "{row}");
 
     let directory = TemporaryDirectory::create("ess-epic-formats-source-39").unwrap();
     let older = ledger_at(&directory, "older", "ess/38");
@@ -154,6 +155,44 @@ fn ess_39_is_listed_released_in_0_99_25_and_reads_as_ess_38() {
     let newer = String::from_utf8(compile(&newer)).unwrap();
     assert_eq!(
         older.replace("ess/38", "ess/39"),
+        newer,
+        "IR bytes differ apart from the format field"
+    );
+}
+
+#[test]
+fn ess_40_is_listed_released_in_0_99_26_as_the_newest_and_reads_as_ess_39() {
+    let listed = good(&["specify", "formats", "--format", "json"]);
+    let rows: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["format"] == "ess/40")
+        .unwrap_or_else(|| panic!("ess/40 is not listed: {rows}"));
+    assert_eq!(row["release"], json!("0.99.26"), "{row}");
+    assert_eq!(row["newest"], json!(true), "{row}");
+
+    let directory = TemporaryDirectory::create("ess-epic-formats-source-40").unwrap();
+    let older = ledger_at(&directory, "older", "ess/39");
+    let newer = ledger_at(&directory, "newer", "ess/40");
+    good(&["specify", "validate", "--path", older.to_str().unwrap()]);
+    good(&["specify", "validate", "--path", newer.to_str().unwrap()]);
+    let compile = |path: &Path| {
+        good(&[
+            "specify",
+            "compile",
+            "--path",
+            path.to_str().unwrap(),
+            "--format",
+            "json",
+        ])
+        .stdout
+    };
+    let older = String::from_utf8(compile(&older)).unwrap();
+    let newer = String::from_utf8(compile(&newer)).unwrap();
+    assert_eq!(
+        older.replace("ess/39", "ess/40"),
         newer,
         "IR bytes differ apart from the format field"
     );

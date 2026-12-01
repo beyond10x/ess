@@ -166,9 +166,22 @@ pub fn infer(
         Refusal::new(ValidationCode::UnparsablePredicate, error.message).with_hint(
             "an expression is written with paths, literals (`1`, `2.5`, `\"text\"`, `60s`), `+ - \
              * /`, parentheses and the functions `round`, `abs`, `min`, `max`, `coalesce`, \
-             `sha256`, `base64url` and `ascii`",
+             `sha256`, `base64url`, `ascii` and `split_part`",
         )
     })?;
+    if let Some((function, since)) = types
+        .format()
+        .and_then(|format| format.function_below(&parsed))
+    {
+        return Err(Refusal::new(
+            ValidationCode::UnsupportedFormatVersion,
+            format!(
+                "`{written}` calls `{}`, which requires specification format {since}",
+                function.name()
+            ),
+        )
+        .with_hint(since.declaration_hint()));
+    }
     if parsed.reads_now() {
         return Err(Refusal::new(
             ValidationCode::UnsupportedConstruct,

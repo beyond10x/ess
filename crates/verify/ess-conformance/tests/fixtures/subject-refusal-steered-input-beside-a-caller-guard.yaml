@@ -1,0 +1,133 @@
+format: ess/37
+system: inbox
+version: v1
+domain: inbox.p
+summary: A party sends a note; its recipient reads it in one of its own recorded turns.
+types:
+  - {name: inbox.p.PartyId, kind: newtype, of: Uuid}
+  - {name: inbox.p.SessionId, kind: newtype, of: Uuid}
+  - {name: inbox.p.TurnId, kind: newtype, of: Uuid}
+  - {name: inbox.p.NoteId, kind: newtype, of: Uuid}
+entities:
+  - name: inbox.p.Turn
+    identity: {name: turn_id, type: inbox.p.TurnId}
+    fields:
+      - {name: session_id, type: inbox.p.SessionId}
+    lifecycle: {initial: Recorded, states: [Recorded], terminal: [Recorded], transitions: []}
+  - name: inbox.p.Note
+    identity: {name: note_id, type: inbox.p.NoteId}
+    fields:
+      - {name: from, type: inbox.p.PartyId}
+      - {name: to, type: inbox.p.PartyId}
+      - {name: read_in, type: Optional<inbox.p.TurnId>}
+    lifecycle:
+      initial: Sent
+      states: [Sent, Read]
+      terminal: [Read]
+      transitions:
+        - {name: read, from: [Sent], to: Read}
+errors:
+  - {name: inbox.p.NotTheSender, summary: The sender is not the caller., fields: []}
+  - {name: inbox.p.NotTheReader, summary: The reader is not the caller., fields: []}
+  - {name: inbox.p.NotTheCallersSession, summary: The session is not the caller's., fields: []}
+  - {name: inbox.p.UnknownNote, summary: No such note., fields: []}
+  - {name: inbox.p.NotTheRecipient, summary: The reader is not the recipient., fields: []}
+  - {name: inbox.p.UnknownTurn, summary: No such turn., fields: []}
+  - {name: inbox.p.TurnNotTheReaders, summary: The turn is another session's., fields: []}
+  - {name: inbox.p.NoteStateConflict, summary: The note is read already., fields: []}
+events:
+  - name: inbox.p.TurnRecorded
+    fields: [{name: turn_id, type: inbox.p.TurnId}]
+  - name: inbox.p.NoteSent
+    fields: [{name: note_id, type: inbox.p.NoteId}]
+  - name: inbox.p.NoteRead
+    fields: [{name: note_id, type: inbox.p.NoteId}]
+actors:
+  - name: inbox.p.Member
+    attributes:
+      - {name: party, type: inbox.p.PartyId}
+    may: [inbox.p.RecordTurn, inbox.p.SendNote]
+  - name: inbox.p.Reader
+    attributes:
+      - {name: party, type: inbox.p.PartyId}
+      - {name: session, type: inbox.p.SessionId}
+    may: [inbox.p.ReadInTurn]
+commands:
+  - name: inbox.p.RecordTurn
+    input:
+      - {name: turn_id, type: inbox.p.TurnId}
+      - {name: session_id, type: inbox.p.SessionId}
+    outcomes:
+      - name: recorded
+        creates: inbox.p.Turn
+        instance: turn_id
+        sets: {session_id: input.session_id}
+        emits: [inbox.p.TurnRecorded]
+        payload: {inbox.p.TurnRecorded: {turn_id: input.turn_id}}
+  - name: inbox.p.SendNote
+    input:
+      - {name: from, type: inbox.p.PartyId}
+      - {name: to, type: inbox.p.PartyId}
+    outcomes:
+      - name: not-the-sender
+        when: from != caller.party
+        error: inbox.p.NotTheSender
+      - name: sent
+        creates: inbox.p.Note
+        instance: note_id
+        sets: {from: input.from, to: input.to}
+        emits: [inbox.p.NoteSent]
+        payload: {inbox.p.NoteSent: {note_id: {generated: true}}}
+  - name: inbox.p.ReadInTurn
+    input:
+      - {name: note_id, type: inbox.p.NoteId}
+      - {name: reader, type: inbox.p.PartyId}
+      - {name: reader_session, type: inbox.p.SessionId}
+      - {name: turn_id, type: inbox.p.TurnId}
+    outcomes:
+      - name: reader-not-the-caller
+        when: reader != caller.party
+        error: inbox.p.NotTheReader
+      - name: session-not-the-callers
+        when: reader_session != caller.session
+        error: inbox.p.NotTheCallersSession
+      - name: unknown
+        unknown_instance: true
+        error: inbox.p.UnknownNote
+      - name: not-the-recipient
+        when_subject:
+          predicate: to != input.reader
+        error: inbox.p.NotTheRecipient
+      - name: unknown-turn
+        when_related: {via: input.turn_id, exists: false}
+        error: inbox.p.UnknownTurn
+      - name: turn-not-the-readers
+        when_related:
+          via: input.turn_id
+          predicate: session_id != input.reader_session
+        error: inbox.p.TurnNotTheReaders
+      - name: read
+        moves: inbox.p.Note.read
+        instance: note_id
+        sets: {read_in: input.turn_id}
+        emits: [inbox.p.NoteRead]
+        payload: {inbox.p.NoteRead: {note_id: input.note_id}}
+      - name: wrong-state
+        wrong_state: true
+        error: inbox.p.NoteStateConflict
+views:
+  - name: inbox.p.Turns
+    source: inbox.p.Turn
+    consistency: read_your_writes
+    fields:
+      - {name: turn_id, type: inbox.p.TurnId}
+      - {name: session_id, type: inbox.p.SessionId}
+  - name: inbox.p.Notes
+    source: inbox.p.Note
+    consistency: read_your_writes
+    fields:
+      - {name: note_id, type: inbox.p.NoteId}
+      - {name: from, type: inbox.p.PartyId}
+      - {name: to, type: inbox.p.PartyId}
+      - {name: read_in, type: Optional<inbox.p.TurnId>}
+      - {name: state, type: inbox.p.Note.State}

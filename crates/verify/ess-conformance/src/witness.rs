@@ -1042,6 +1042,7 @@ fn search_with(
     equality_copies(&builder, &expanded, false, &mut ladders);
     offset_copies(&builder, &expanded, &mut ladders);
     text_copies(&builder, &expanded, &mut ladders);
+    part_copies(&builder, &expanded, &mut ladders);
     count_ladders(&builder, &expanded, &mut ladders);
     let mut ladders: Vec<(FactPath, Vec<Choice>)> = ladders.into_iter().collect();
 
@@ -5924,13 +5925,232 @@ fn text_copies(
     }
 }
 
+/// The farthest position a text is composed to hold a value at, exclusive ([`part_texts`]).
+const MAX_PART_POSITION: u64 = 64;
+
+/// What one part of a text is compared with ([`part_comparisons`]): a literal, or another fact.
+#[derive(Debug, Clone, PartialEq)]
+enum PartOf {
+    Literal(String),
+    Fact(FactPath),
+}
+
+/// One comparison of `split_part(<text>, <separator>, <position>)` with a text
+/// (`docs/design/text-split-part.md`): the text it cuts, how, and what the part is compared with.
+#[derive(Debug, Clone, PartialEq)]
+struct PartComparison {
+    text: FactPath,
+    separator: String,
+    position: i64,
+    other: PartOf,
+}
+
+/// Every comparison of one part of a text the guards make, in the order they write them. Only a
+/// part of a text read directly: a part of a part has no composition here, and the ladders alone
+/// look for its witness.
+fn part_comparisons(guards: &[&Predicate]) -> Vec<PartComparison> {
+    fn walk(predicate: &Predicate, found: &mut Vec<PartComparison>) {
+        match predicate {
+            Predicate::All(children) | Predicate::Any(children) => {
+                for child in children {
+                    walk(child, found);
+                }
+            }
+            Predicate::Not(inner) => walk(inner, found),
+            Predicate::Compare { left, right, .. } => {
+                for (part, other) in [(left, right), (right, left)] {
+                    let Operand::Derived(ess_primitives::predicate::Derived::Call(expr)) = part
+                    else {
+                        continue;
+                    };
+                    let Some((ess_primitives::expr::Expr::Read { path, .. }, separator, position)) =
+                        expr.split_part()
+                    else {
+                        continue;
+                    };
+                    let other = match other {
+                        Operand::Literal(FactValue::Text(text)) => PartOf::Literal(text.clone()),
+                        Operand::Fact(path) => PartOf::Fact(path.clone()),
+                        _ => continue,
+                    };
+                    let comparison = PartComparison {
+                        text: path.clone(),
+                        separator: separator.to_owned(),
+                        position,
+                        other,
+                    };
+                    if !found.contains(&comparison) {
+                        found.push(comparison);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for guard in guards {
+        walk(guard, &mut found);
+    }
+    found
+}
+
+/// A text of `|position| + 1` parts, each `filler` but the one at `position` (counted as
+/// `split_part` counts, from `1` at the front and `-1` at the back), which is `held`, joined by
+/// `separator`: `held:filler` at `1`, `filler:held` at `-1`. One part more than the position
+/// needs, so a target reading the whole text, or the part at the other end, reads another value.
+fn holding_part(separator: &str, position: i64, held: &str, filler: &str) -> String {
+    let reach =
+        usize::try_from(position.unsigned_abs()).expect("a position under MAX_PART_POSITION");
+    let count = reach + 1;
+    // From the front, part `reach` is index `reach - 1`; from the back, of `reach + 1` parts, it is
+    // index `1`.
+    let at = if position > 0 { reach - 1 } else { 1 };
+    let mut parts = vec![filler; count];
+    parts[at] = held;
+    parts.join(separator)
+}
+
+/// The text a comparison of one of its parts is decided at, and the text that holds the compared
+/// value at a neighbouring position only ([`part_comparisons`]). `None` where the compared value or
+/// the filler cannot stand as one part: it holds the separator, either is empty, or they are one
+/// text.
+fn part_texts(comparison: &PartComparison, held: &str, filler: &str) -> Option<(String, String)> {
+    let separator = comparison.separator.as_str();
+    let position = comparison.position;
+    // A position is a literal of the model; a text of more parts than this is no witness worth
+    // composing, and the ladders alone look for one.
+    if held.contains(separator)
+        || filler.contains(separator)
+        || held.is_empty()
+        || filler.is_empty()
+        || filler == held
+        || position.unsigned_abs() >= MAX_PART_POSITION
+    {
+        return None;
+    }
+    let beside = if position > 0 {
+        position + 1
+    } else {
+        position - 1
+    };
+    Some((
+        holding_part(separator, position, held, filler),
+        holding_part(separator, beside, held, filler),
+    ))
+}
+
+/// What one comparison of a part composes its text from ([`part_comparisons`]): the text's base,
+/// the value its part is to hold, and the value of every other part. A literal or another text of
+/// the input is held at the position, the text's own base around it. A part compared with its own
+/// text (`split_part(id, ":", 1) != id`) is decided by whether the text holds the separator at
+/// all: the base is held at the position and the leaf's next instance's witness around it, so the
+/// two parts differ. `None` where the text or the other side is no text leaf of the input.
+fn part_values(
+    builder: &Builder<'_>,
+    comparison: &PartComparison,
+) -> Option<(String, String, String)> {
+    let Some((Leaf::Text, Node::Text(base))) = builder.leaves.get(&comparison.text) else {
+        return None;
+    };
+    let separator = comparison.separator.as_str();
+    let own = base.replace(separator, "");
+    match &comparison.other {
+        PartOf::Literal(text) => Some((base.clone(), text.clone(), own)),
+        PartOf::Fact(path) if *path == comparison.text => {
+            let next = Distinction::further(builder.distinction.get() + 1);
+            let Node::Text(next) = primitive_value(Primitive::String, path, next) else {
+                return None;
+            };
+            Some((base.clone(), own, next.replace(separator, "")))
+        }
+        PartOf::Fact(path) => match builder.leaves.get(path) {
+            Some((Leaf::Text, Node::Text(other))) => Some((base.clone(), other.clone(), own)),
+            _ => None,
+        },
+    }
+}
+
+/// For each comparison of one part of a text of the input with a literal, another text of the
+/// input or the text itself (`docs/design/text-split-part.md`), the text tried at a text holding
+/// that value at the position and another value as every further part ([`part_values`]), which
+/// decides the comparison as equal while the whole text and the part at the other end differ; and
+/// another text compared tried at the part the text's base holds. The decoy holding the value at
+/// another position is the refutation tried first ([`part_refutations_at`]). A command with no
+/// such comparison keeps its ladders.
+fn part_copies(
+    builder: &Builder<'_>,
+    guards: &[&Predicate],
+    ladders: &mut BTreeMap<FactPath, Vec<Choice>>,
+) {
+    for comparison in part_comparisons(guards) {
+        let Some((base, held, filler)) = part_values(builder, &comparison) else {
+            continue;
+        };
+        let mut tried: Vec<(&FactPath, String)> = Vec::new();
+        if let Some((holding, _)) = part_texts(&comparison, &held, &filler) {
+            tried.push((&comparison.text, holding));
+        }
+        match &comparison.other {
+            PartOf::Fact(other) if *other != comparison.text => {
+                if let Some(part) = ess_primitives::expr::text_part(
+                    &base,
+                    &comparison.separator,
+                    comparison.position,
+                ) {
+                    tried.push((other, part.to_owned()));
+                }
+            }
+            PartOf::Fact(_) | PartOf::Literal(_) => {}
+        }
+        for (to, value) in tried {
+            let Some((_, at_base)) = builder.leaves.get(to) else {
+                continue;
+            };
+            let ladder = ladders.entry(to.clone()).or_default();
+            let choice = Choice::Value(Node::Text(value));
+            if Choice::Value(at_base.clone()) != choice && !ladder.contains(&choice) {
+                ladder.push(choice);
+            }
+            if ladder.is_empty() {
+                ladders.remove(to);
+            }
+        }
+    }
+}
+
+/// Per comparison of one part of a text of the input with another value ([`part_comparisons`]),
+/// the text holding the compared value at a neighbouring position only, every other leaf at its
+/// base: the input the refusing side is sent first, on which a target reading the wrong part
+/// decides the other way. A part compared with its own text has none: its refusing side is a
+/// text without the separator, the base.
+fn part_refutations_at(builder: &Builder<'_>, guards: &[&Predicate]) -> Vec<(FactPath, String)> {
+    let mut found = Vec::new();
+    for comparison in part_comparisons(guards) {
+        if comparison.other == PartOf::Fact(comparison.text.clone()) {
+            continue;
+        }
+        let Some((_, held, filler)) = part_values(builder, &comparison) else {
+            continue;
+        };
+        if let Some((_, beside)) = part_texts(&comparison, &held, &filler) {
+            let refutation = (comparison.text.clone(), beside);
+            if !found.contains(&refutation) {
+                found.push(refutation);
+            }
+        }
+    }
+    found
+}
+
 /// The refuting inputs tried first: each case-insensitive guard's literal with one character
-/// changed ([`fold_refutations_at`]), and each string operator against another input refuted by its
+/// changed ([`fold_refutations_at`]), each string operator against another input refuted by its
 /// operand changed at the deciding character (beyond10x/ess#200,
-/// [`text_operand_refutations_at`]).
+/// [`text_operand_refutations_at`]), and each part of a text compared with a value held at another
+/// position ([`part_refutations_at`]).
 fn refutations_at(builder: &Builder<'_>, guards: &[&Predicate]) -> Vec<(FactPath, String)> {
     let mut found = fold_refutations_at(guards);
     found.extend(text_operand_refutations_at(builder, guards));
+    found.extend(part_refutations_at(builder, guards));
     found
 }
 

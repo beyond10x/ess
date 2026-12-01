@@ -888,6 +888,15 @@ pub(crate) enum Step {
     /// How many bytes the UTF-8 encoding of a `String` takes (`docs/design/expression-family-source22.md`,
     /// decision 11): `str::len` in Rust, `len` of a string that is UTF-8 in Go.
     Utf8Bytes,
+    /// One part of a `String` cut at a separator, `split_part(<text>, "<separator>", <position>)`
+    /// (`docs/design/text-split-part.md`): counted from `1` at the front and `-1` at the back,
+    /// absent past the parts there are. `str::split` in Rust, `strings.Split` in Go.
+    Part {
+        /// The separator, at least one character.
+        separator: String,
+        /// The position, never `0`.
+        position: i64,
+    },
 }
 
 /// What a path reads, as a guard compares it.
@@ -1214,6 +1223,25 @@ pub(crate) fn resolve_derived(
             return Ok(resolved);
         }
     }
+    // `split_part(<text>, "<separator>", <position>)` (ess/40, `docs/design/text-split-part.md`)
+    // of a `String` read directly is that text and one [`Step::Part`] past it, compared as text.
+    // A part of a computed text stays owed with every other function.
+    if let Derived::Call(expr) = derived {
+        if let Some((ess_primitives::expr::Expr::Read { path, .. }, separator, position)) =
+            expr.split_part()
+        {
+            let mut resolved = resolve(ir, env, path)?;
+            if resolved.kind == Kind::Text
+                && leaf_primitive(ir, &resolved) == Some(Primitive::String)
+            {
+                resolved.steps.push(Step::Part {
+                    separator: separator.to_owned(),
+                    position,
+                });
+                return Ok(resolved);
+            }
+        }
+    }
     let parent = match derived {
         Derived::Utf8Bytes(parent) => parent,
         Derived::Call(expr) => {
@@ -1241,11 +1269,13 @@ pub(crate) fn reads_utf8_bytes(ir: &EssIr) -> bool {
     serde_json::to_string(ir).is_ok_and(|text| text.contains("{\"utf8_bytes\":\""))
 }
 
-/// The primitive a resolved path ends in, under its newtypes and `Optional`s.
+/// The primitive a resolved path ends in, under its newtypes and `Optional`s. A part of a `String`
+/// is a `String`.
 pub(crate) fn leaf_primitive(ir: &EssIr, resolved: &Resolved) -> Option<Primitive> {
     let mut current = resolved.root_type.clone();
     for step in &resolved.steps {
         current = match (step, &current) {
+            (Step::Part { .. }, ResolvedTypeRef::Primitive { .. }) => current.clone(),
             (Step::Optional, ResolvedTypeRef::Optional { of }) => (**of).clone(),
             (Step::Newtype, ResolvedTypeRef::Declared { name }) => {
                 match &ir.named_type(name).body {

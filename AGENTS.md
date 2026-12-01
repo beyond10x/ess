@@ -287,8 +287,13 @@ red there):
   `adversary_related_values_all_bytes`, `external_beside_held_guard`;
 - `ess-synth`: `served_codec_names`, `go`;
 - `ess-openapi`: `adversary_ess_issues_2_u6`;
-- `ess-compiler`: `string_alphabet_and_length`;
+- `ess-compiler`: `string_alphabet_and_length`, `selection_precedence_table`;
+- `ess-entity-runtime`: `lowered_definitions_table`;
 - `ess-cli`: `tutorial_page`.
+
+A new model fixture anywhere in the tree moves `selection_precedence_table` and
+`lowered_definitions_table`: each walks every model of the tree (0.99.26's pull-request run found
+both red).
 
 Re-pin a moved row only where the change claims it, and name the cause beside the pin.
 

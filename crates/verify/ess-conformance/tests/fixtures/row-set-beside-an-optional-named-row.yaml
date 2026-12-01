@@ -1,0 +1,186 @@
+format: ess/37
+system: proxyrs
+version: v1
+domain: proxyrs.p
+summary: A member posts on a board, directly or for an active grant whose delegate the poster names.
+types:
+  - {name: proxyrs.p.GrantId, kind: newtype, of: Uuid}
+  - {name: proxyrs.p.BoardId, kind: newtype, of: Uuid}
+  - {name: proxyrs.p.NoteId, kind: newtype, of: Uuid}
+  - {name: proxyrs.p.MemberId, kind: newtype, of: Uuid}
+  - {name: proxyrs.p.PrincipalId, kind: newtype, of: Uuid}
+entities:
+  - name: proxyrs.p.Grant
+    identity: {name: grant_id, type: proxyrs.p.GrantId}
+    fields:
+      - {name: delegate, type: proxyrs.p.PrincipalId}
+    lifecycle:
+      initial: Active
+      states: [Active, Revoked]
+      terminal: [Revoked]
+      transitions:
+        - {name: revoke, from: [Active], to: Revoked}
+  - name: proxyrs.p.Board
+    identity: {name: board_id, type: proxyrs.p.BoardId}
+    fields: []
+    lifecycle: {initial: Open, states: [Open], terminal: [Open], transitions: []}
+  - name: proxyrs.p.Member
+    identity: {name: member_id, type: proxyrs.p.MemberId}
+    fields:
+      - {name: board_id, type: proxyrs.p.BoardId}
+      - {name: party, type: proxyrs.p.PrincipalId}
+    lifecycle: {initial: Active, states: [Active], terminal: [Active], transitions: []}
+  - name: proxyrs.p.Note
+    identity: {name: note_id, type: proxyrs.p.NoteId}
+    fields:
+      - {name: board_id, type: proxyrs.p.BoardId}
+      - {name: grant_id, type: Optional<proxyrs.p.GrantId>}
+    lifecycle: {initial: Posted, states: [Posted], terminal: [Posted], transitions: []}
+errors:
+  - {name: proxyrs.p.NotTheSender, summary: The sender is not the caller., fields: []}
+  - {name: proxyrs.p.UnknownGrant, summary: No such grant., fields: []}
+  - {name: proxyrs.p.UnknownBoard, summary: No such board., fields: []}
+  - {name: proxyrs.p.UnknownMember, summary: No such member., fields: []}
+  - {name: proxyrs.p.NotTheDelegate, summary: The poster is not the grant's delegate., fields: []}
+  - {name: proxyrs.p.GrantNotActive, summary: The grant is revoked., fields: []}
+  - {name: proxyrs.p.NotAMember, summary: The sender is not a member of the board., fields: []}
+  - {name: proxyrs.p.GrantStateConflict, summary: The grant is not active., fields: []}
+events:
+  - name: proxyrs.p.GrantMade
+    fields: [{name: grant_id, type: proxyrs.p.GrantId}]
+  - name: proxyrs.p.GrantRevoked
+    fields: [{name: grant_id, type: proxyrs.p.GrantId}]
+  - name: proxyrs.p.BoardOpened
+    fields: [{name: board_id, type: proxyrs.p.BoardId}]
+  - name: proxyrs.p.MemberJoined
+    fields: [{name: member_id, type: proxyrs.p.MemberId}]
+  - name: proxyrs.p.NotePosted
+    fields: [{name: note_id, type: proxyrs.p.NoteId}]
+actors:
+  - name: proxyrs.p.Clerk
+    attributes:
+      - {name: principal, type: proxyrs.p.PrincipalId}
+    may: [proxyrs.p.MakeGrant, proxyrs.p.RevokeGrant, proxyrs.p.OpenBoard, proxyrs.p.Join, proxyrs.p.PostNote]
+commands:
+  - name: proxyrs.p.MakeGrant
+    input:
+      - {name: grant_id, type: proxyrs.p.GrantId}
+      - {name: delegate, type: proxyrs.p.PrincipalId}
+    outcomes:
+      - name: made
+        creates: proxyrs.p.Grant
+        instance: grant_id
+        sets: {delegate: input.delegate}
+        emits: [proxyrs.p.GrantMade]
+        payload: {proxyrs.p.GrantMade: {grant_id: input.grant_id}}
+  - name: proxyrs.p.RevokeGrant
+    input:
+      - {name: grant_id, type: proxyrs.p.GrantId}
+    outcomes:
+      - name: unknown
+        unknown_instance: true
+        error: proxyrs.p.UnknownGrant
+      - name: revoked
+        moves: proxyrs.p.Grant.revoke
+        instance: grant_id
+        emits: [proxyrs.p.GrantRevoked]
+        payload: {proxyrs.p.GrantRevoked: {grant_id: input.grant_id}}
+      - name: wrong-state
+        wrong_state: true
+        error: proxyrs.p.GrantStateConflict
+  - name: proxyrs.p.OpenBoard
+    input: []
+    outcomes:
+      - name: opened
+        creates: proxyrs.p.Board
+        instance: board_id
+        emits: [proxyrs.p.BoardOpened]
+        payload: {proxyrs.p.BoardOpened: {board_id: {generated: true}}}
+  - name: proxyrs.p.Join
+    input:
+      - {name: board_id, type: proxyrs.p.BoardId}
+      - {name: party, type: proxyrs.p.PrincipalId}
+    outcomes:
+      - name: unknown-board
+        when_related: {via: input.board_id, exists: false}
+        error: proxyrs.p.UnknownBoard
+      - name: joined
+        creates: proxyrs.p.Member
+        instance: member_id
+        sets: {board_id: input.board_id, party: input.party}
+        emits: [proxyrs.p.MemberJoined]
+        payload: {proxyrs.p.MemberJoined: {member_id: {generated: true}}}
+  - name: proxyrs.p.PostNote
+    input:
+      - {name: board_id, type: proxyrs.p.BoardId}
+      - {name: from, type: proxyrs.p.PrincipalId}
+      - {name: grant_id, type: Optional<proxyrs.p.GrantId>}
+      - {name: poster, type: Optional<proxyrs.p.PrincipalId>}
+    outcomes:
+      - name: not-the-sender
+        when: from != caller.principal
+        error: proxyrs.p.NotTheSender
+      - name: poster-unnamed
+        when:
+          all:
+            - defined(grant_id)
+            - any: [not defined(poster), poster != caller.principal]
+        error: proxyrs.p.NotTheDelegate
+      - name: unknown-board
+        when_related: {via: input.board_id, exists: false}
+        error: proxyrs.p.UnknownBoard
+      - name: unknown-grant
+        when_related: {via: input.grant_id, exists: false}
+        error: proxyrs.p.UnknownGrant
+      - name: not-the-delegate
+        when_related:
+          via: input.grant_id
+          predicate: delegate != input.poster
+        error: proxyrs.p.NotTheDelegate
+      - name: grant-not-active
+        when_related:
+          via: input.grant_id
+          predicate: state != Active
+        error: proxyrs.p.GrantNotActive
+      - name: not-a-member
+        when_related:
+          entity: proxyrs.p.Member
+          where:
+            all:
+              - board_id == input.board_id
+              - party == input.from
+          exists: false
+        error: proxyrs.p.NotAMember
+      - name: posted
+        creates: proxyrs.p.Note
+        instance: note_id
+        sets: {board_id: input.board_id, grant_id: input.grant_id}
+        emits: [proxyrs.p.NotePosted]
+        payload: {proxyrs.p.NotePosted: {note_id: {generated: true}}}
+views:
+  - name: proxyrs.p.Grants
+    source: proxyrs.p.Grant
+    consistency: read_your_writes
+    fields:
+      - {name: grant_id, type: proxyrs.p.GrantId}
+      - {name: delegate, type: proxyrs.p.PrincipalId}
+      - {name: state, type: proxyrs.p.Grant.State}
+  - name: proxyrs.p.Boards
+    source: proxyrs.p.Board
+    consistency: read_your_writes
+    fields:
+      - {name: board_id, type: proxyrs.p.BoardId}
+  - name: proxyrs.p.Members
+    source: proxyrs.p.Member
+    consistency: read_your_writes
+    fields:
+      - {name: member_id, type: proxyrs.p.MemberId}
+      - {name: board_id, type: proxyrs.p.BoardId}
+      - {name: party, type: proxyrs.p.PrincipalId}
+  - name: proxyrs.p.Notes
+    source: proxyrs.p.Note
+    consistency: read_your_writes
+    fields:
+      - {name: note_id, type: proxyrs.p.NoteId}
+      - {name: board_id, type: proxyrs.p.BoardId}
+      - {name: grant_id, type: Optional<proxyrs.p.GrantId>}

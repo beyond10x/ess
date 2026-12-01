@@ -81,16 +81,18 @@ fn ess_38_keeps_its_row_released_in_0_99_18_and_ess_37_keeps_its_released_row() 
     );
 }
 
-/// `ess/39` is the newest, released in 0.99.25, and its row says what it admits: the caller in every
-/// guard that reads rows (beyond10x/ess#636).
+/// `ess/39` is released in 0.99.25, and its row says what it admits: the caller in every guard that
+/// reads rows (beyond10x/ess#636).
 #[test]
-fn ess_39_is_the_newest_and_released_in_0_99_25_and_admits_the_caller_in_row_reading_guards() {
-    assert_eq!(SUPPORTED_FORMATS.last(), Some(&39));
-    let last = FORMAT_HISTORY.last().unwrap();
-    assert_eq!((last.major, last.release), (39, Some("0.99.25")));
-    assert!(last.stricter.is_empty());
-    let [added] = last.added else {
-        panic!("ess/39 adds one construct: {:?}", last.added);
+fn ess_39_is_released_in_0_99_25_and_admits_the_caller_in_row_reading_guards() {
+    let row = FORMAT_HISTORY
+        .iter()
+        .find(|entry| entry.major == 39)
+        .unwrap();
+    assert_eq!(row.release, Some("0.99.25"));
+    assert!(row.stricter.is_empty());
+    let [added] = row.added else {
+        panic!("ess/39 adds one construct: {:?}", row.added);
     };
     for needle in [
         "caller.<attribute>",
@@ -104,6 +106,33 @@ fn ess_39_is_the_newest_and_released_in_0_99_25_and_admits_the_caller_in_row_rea
         "beyond10x/ess#636",
     ] {
         assert!(added.contains(needle), "{needle:?} is not in: {added}");
+    }
+}
+
+/// `ess/40` is the newest, released in 0.99.26; it admits `split_part` and refuses, in a
+/// `when_related:` predicate, a word that spells the related identity or an input field
+/// (`docs/design/text-split-part.md`).
+#[test]
+fn ess_40_is_the_newest_and_released_in_0_99_26_and_admits_split_part() {
+    assert_eq!(SUPPORTED_FORMATS.last(), Some(&40));
+    let last = FORMAT_HISTORY.last().unwrap();
+    assert_eq!((last.major, last.release), (40, Some("0.99.26")));
+    let ([added], [stricter]) = (last.added, last.stricter) else {
+        panic!("ess/40 adds one construct and one rule: {last:?}");
+    };
+    for needle in [
+        "split_part(<text>, \"<separator>\", <position>)",
+        "`Optional<String>`",
+        "unsupported_format_version",
+        "`ess/40`",
+    ] {
+        assert!(added.contains(needle), "{needle:?} is not in: {added}");
+    }
+    for needle in ["when_related:", "identity", "input.<field>", "`ess/40`"] {
+        assert!(
+            stricter.contains(needle),
+            "{needle:?} is not in: {stricter}"
+        );
     }
 }
 

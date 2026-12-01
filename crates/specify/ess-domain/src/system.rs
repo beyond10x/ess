@@ -53,7 +53,7 @@ use crate::types::{NamedType, TypeBody, TypeRef, TypeRegistry};
 /// Specification format major versions this build implements.
 pub const SUPPORTED_FORMATS: &[u32] = &[
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-    27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
+    27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
 ];
 
 /// What one specification format admits that the format before it did not.
@@ -414,6 +414,16 @@ pub const FORMAT_HISTORY: &[FormatHistoryEntry] = &[
         ],
         stricter: &[],
     },
+    FormatHistoryEntry {
+        major: 40,
+        release: Some("0.99.26"),
+        added: &[
+            "An expression may read one part of a text cut at a separator, `split_part(<text>, \"<separator>\", <position>)`, wherever a function of a fact is admitted: a command outcome's guards, `when_related: {via: input.plan_id, predicate: split_part(input.unit_id, \":\", 1) != plan_id}`, and an `{expr: …}` value. The text is a `String` or a newtype of one; the separator a quoted text of at least one character; the position a whole number counted from `1` at the front and from `-1` at the back, never `0`. The parts are cut left to right without overlap, adjacent separators leave an empty part, and a text without the separator is its own only part. Positions `1` and `-1` give a `String`; any other an `Optional<String>`, absent past the parts. An empty or computed separator, a computed position, position `0` and a text of another type are refused by name. Below `ess/40` the call is refused as `unsupported_format_version` naming `ess/40`; a model without it keeps its IR bytes.",
+        ],
+        stricter: &[
+            "In a `when_related:` predicate a word that spells the related row's identity or an input field, which are no stored field of the row and which the predicate read as the text the word spells, is refused as `type_mismatch` on the right of a comparison and as the operand of a text operator, naming the spelling that reads it, `input.<field>`, as a word spelling a stored field is; below `ess/40` it keeps its reading as text.",
+        ],
+    },
 ];
 
 // `FORMAT_HISTORY` and `SUPPORTED_FORMATS` name the same majors in the same order, and every row
@@ -576,6 +586,10 @@ impl FormatVersion {
     /// `caller.<attribute>` with a field, as `when_subject:` does from `ess/16`
     /// (`story:caller-attributes-are-readable-in-a-when-related-predicate`, beyond10x/ess#636).
     pub const V39: Self = Self(39);
+    /// One part of a text cut at a separator, `split_part(<text>, "<separator>", <position>)`,
+    /// wherever a function of a fact is admitted (`docs/design/text-split-part.md`,
+    /// `story:a-text-is-split-at-a-separator-and-its-parts-are-read`).
+    pub const V40: Self = Self(40);
 
     /// How a format version is written.
     pub const PREFIX: &'static str = "ess/";
@@ -618,6 +632,36 @@ impl FormatVersion {
     /// `true` when this build implements it.
     pub fn is_supported(self) -> bool {
         is_supported_format(self)
+    }
+
+    /// The format that introduced `function`, where a format after the one that introduced
+    /// function calls did: `split_part` from `ess/40` (`docs/design/text-split-part.md`). `None`
+    /// for the functions of `ess/27`, which the gate of calls itself holds.
+    pub fn of_function(function: ess_primitives::expr::Function) -> Option<Self> {
+        use ess_primitives::expr::Function;
+        match function {
+            Function::SplitPart => Some(Self::V40),
+            Function::Abs
+            | Function::Min
+            | Function::Max
+            | Function::Coalesce
+            | Function::Sha256
+            | Function::Base64Url
+            | Function::Ascii => None,
+        }
+    }
+
+    /// The first function `expr` calls, in the order written, that a format after `self`
+    /// introduced, with that format ([`Self::of_function`]); `None` where `self` admits every one.
+    pub fn function_below(
+        self,
+        expr: &ess_primitives::expr::Expr,
+    ) -> Option<(ess_primitives::expr::Function, Self)> {
+        expr.functions().into_iter().find_map(|function| {
+            Self::of_function(function)
+                .filter(|since| self.major() < since.major())
+                .map(|since| (function, since))
+        })
     }
 
     /// Parses `ess/1`.

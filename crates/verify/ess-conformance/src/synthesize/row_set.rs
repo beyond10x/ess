@@ -712,6 +712,93 @@ fn listed(ir: &EssIr, selections: &[&ResolvedRowSelection]) -> Listing {
     listing
 }
 
+/// `predicate` as the addressed subject `subject` decides it, past the comparisons [`written_in`]
+/// writes its values into: each value it holds written into a quantifier's body too, and each
+/// `defined(subject.<field>)` read as `always` where it holds a value there and as `never` where
+/// the field is one of `absent`, which no step wrote. An `all` holding a `never`, an `any`
+/// holding an `always` and a `not` of either are folded, as the interpreter decides them whatever
+/// the rest reads: `defined(subject.f)` beside a comparison with `subject.f` selects no row while
+/// the subject holds nothing there. Everything else is kept.
+fn subject_decided(
+    predicate: &Predicate,
+    subject: &BTreeMap<String, Determined>,
+    absent: &BTreeSet<String>,
+) -> Predicate {
+    let subject_ns = ess_domain::command::set_effects::SUBJECT_NAMESPACE;
+    let each = |children: &[Predicate]| {
+        children
+            .iter()
+            .map(|child| subject_decided(child, subject, absent))
+            .collect::<Vec<_>>()
+    };
+    match predicate {
+        Predicate::Defined(path) if path.namespace() == subject_ns => match path.segments() {
+            [_, field] if absent.contains(field) => Predicate::Never,
+            [_, field] => match subject.get(field).map(|held| held.value.as_literal()) {
+                Some(Some(Node::Null)) => Predicate::Never,
+                Some(_) => Predicate::Always,
+                None => predicate.clone(),
+            },
+            _ => predicate.clone(),
+        },
+        Predicate::All(children) => {
+            let children = each(children);
+            if children.contains(&Predicate::Never) {
+                Predicate::Never
+            } else {
+                Predicate::All(children)
+            }
+        }
+        Predicate::Any(children) => {
+            let children = each(children);
+            if children.contains(&Predicate::Always) {
+                Predicate::Always
+            } else {
+                Predicate::Any(children)
+            }
+        }
+        Predicate::Not(inner) => match subject_decided(inner, subject, absent) {
+            Predicate::Always => Predicate::Never,
+            Predicate::Never => Predicate::Always,
+            inner => Predicate::Not(Box::new(inner)),
+        },
+        Predicate::Exists(quantified) | Predicate::Forall(quantified)
+            if quantified.bind != subject_ns =>
+        {
+            let body = written_in(&quantified.body, &|path| subject_value(path, subject));
+            let quantified = Box::new(ess_primitives::predicate::Quantified {
+                over: quantified.over.clone(),
+                bind: quantified.bind.clone(),
+                body: subject_decided(&body, subject, absent),
+            });
+            if matches!(predicate, Predicate::Exists(_)) {
+                Predicate::Exists(quantified)
+            } else {
+                Predicate::Forall(quantified)
+            }
+        }
+        other => other.clone(),
+    }
+}
+
+/// Whether `predicate` tests `defined(subject.<field>)` anywhere, which [`subject_decided`] reads
+/// on the subject's absent fields.
+fn tests_subject_presence(predicate: &Predicate) -> bool {
+    match predicate {
+        Predicate::Defined(path) => {
+            path.namespace() == ess_domain::command::set_effects::SUBJECT_NAMESPACE
+        }
+        Predicate::All(children) | Predicate::Any(children) => {
+            children.iter().any(tests_subject_presence)
+        }
+        Predicate::Not(inner) => tests_subject_presence(inner),
+        Predicate::Exists(quantified) | Predicate::Forall(quantified) => {
+            tests_subject_presence(&quantified.body)
+        }
+        _ => false,
+    }
+}
+
 /// `predicate` with every quantifier over an input list the send holds written out element by
 /// element, each element's value in place of the name the body reads it under: `exists` as `any`,
 /// `forall` as `all`. A row's truth then reads no input. A quantifier whose body reads an element
@@ -985,6 +1072,85 @@ fn reaches(
     Ok(holds && refuted)
 }
 
+/// The input `outcome`'s scenario sends beside the rows `named` arranged
+/// ([`super::related_guard::named_rows`]): `input` where every row it left to the input
+/// ([`super::related_guard::NamedRows::steered`]) leaves `outcome` to answer for it
+/// ([`super::related_guard::serves_input`]); else the first candidate, steered on the values the
+/// rows hold ([`super::related_guard::grounded_on`]), that reaches `outcome` and on which every
+/// named row does, the identity `kept` names carried over. Refused where no candidate does.
+///
+/// A candidate names every row `named` arranged, by the identity `input` gave it: the search is
+/// steered to hold each such field, and the value is carried over. Chosen anew, a candidate could
+/// leave an `Optional` reference out, where that refuted an earlier refusal most simply
+/// (`all: [defined(grant_id), …]`); the row then stood arranged beside a send that names no row,
+/// and a refusal over it was expected where the target answers a later branch.
+fn input_beside(
+    ir: &EssIr,
+    (command, outcome): (&ResolvedCommand, &ResolvedOutcome),
+    named: &super::related_guard::NamedRows<'_>,
+    (input, kept): (BTreeMap<String, Node>, Option<&str>),
+) -> Result<BTreeMap<String, Node>, RefusalCause> {
+    let serves = |field: &str, candidate: &BTreeMap<String, Node>| {
+        named.named.iter().any(|(via, row)| {
+            *via == field
+                && super::related_guard::serves_input(ir, (command, outcome), (via, row), candidate)
+        })
+    };
+    if named.steered.iter().all(|field| serves(field, &input)) {
+        return Ok(input);
+    }
+    let hints: Vec<Predicate> = named
+        .named
+        .iter()
+        .flat_map(|(via, row)| super::related_guard::grounded_on(ir, command, (via, row)))
+        .collect();
+    let naming: Vec<&str> = named
+        .named
+        .iter()
+        .map(|(via, _)| *via)
+        .filter(|via| input.contains_key(*via))
+        .collect();
+    let held: Vec<Predicate> = naming
+        .iter()
+        .map(|via| Predicate::Defined(FactPath::from_segments([*via])))
+        .collect();
+    let (own, refute) = input_guards(ir, command, outcome);
+    let mut guards: Vec<&Predicate> = own.into_iter().collect();
+    guards.extend(refute.iter().copied());
+    guards.extend(&hints);
+    guards.extend(&held);
+    let candidates =
+        candidates(ir, command, &guards, Distinction::PLAIN).map_err(RefusalCause::NoWitness)?;
+    let tried = candidates.len();
+    for mut candidate in candidates {
+        for field in kept.into_iter().chain(naming.iter().copied()) {
+            if let Some(value) = input.get(field) {
+                candidate.insert(field.to_owned(), value.clone());
+            }
+        }
+        if reaches(ir, command, outcome, &candidate, &[])?
+            && named.named.iter().all(|(via, _)| serves(via, &candidate))
+        {
+            return Ok(candidate);
+        }
+    }
+    Err(RefusalCause::GuardUnsatisfiable {
+        predicate: format!(
+            "an input of `{}` that selects `{}` beside the rows {} name",
+            command.name,
+            outcome.name,
+            named
+                .steered
+                .iter()
+                .map(|field| format!("`input.{field}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        tried,
+        cut: 0,
+    })
+}
+
 /// The input of a [`Arranging::LISTED`] attempt: one whose lists hold the literals [`listed`]
 /// names, each list then given the elements none of them is that an input holding such an element
 /// carries, where the input still reaches the branch with them.
@@ -1134,6 +1300,8 @@ struct Reading<'a> {
     supplied: BTreeMap<String, ScenarioValue>,
     input: BTreeMap<String, Node>,
     subject: Option<BTreeMap<String, Determined>>,
+    /// The `Optional` fields the addressed subject holds nothing in: no step wrote them.
+    subject_absent: BTreeSet<String>,
     rows: &'a Rows,
     /// The branch whose values a selector reading a published value reads (ess/27,
     /// beyond10x/ess#549); `None` where only guards are read.
@@ -1221,18 +1389,15 @@ impl<'a> Reading<'a> {
             rows.of(&selection.entity)?;
         }
         let subject = addressed(command, supplied).and_then(|(entity, named)| {
-            rows.held
-                .iter()
-                .find(|row| {
-                    row.entity == *entity
-                        && match named {
-                            ScenarioValue::Instance { instance } => {
-                                row.instance.as_ref() == Some(instance)
-                            }
-                            other => row.identity.as_ref() == Some(other),
+            rows.held.iter().find(|row| {
+                row.entity == *entity
+                    && match named {
+                        ScenarioValue::Instance { instance } => {
+                            row.instance.as_ref() == Some(instance)
                         }
-                })
-                .map(|row| row.settled.clone())
+                        other => row.identity.as_ref() == Some(other),
+                    }
+            })
         });
         Ok(Self {
             ir,
@@ -1243,7 +1408,8 @@ impl<'a> Reading<'a> {
             } else {
                 literals(supplied)
             },
-            subject,
+            subject: subject.map(|row| row.settled.clone()),
+            subject_absent: subject.map(|row| row.unwritten.clone()).unwrap_or_default(),
             rows,
             outcome: None,
             depth: std::cell::Cell::new(0),
@@ -1255,7 +1421,9 @@ impl<'a> Reading<'a> {
         self.rows.of(&selection.entity).map_err(str::to_owned)
     }
 
-    /// `predicate` with the subject's values written in, where it reads any.
+    /// `predicate` with the subject's values written in, where it reads any: in a quantifier's body
+    /// too, and each `defined(subject.<field>)` decided by whether the subject holds the field
+    /// ([`subject_decided`]).
     fn closed(&self, predicate: &Predicate) -> Result<Predicate, String> {
         let empty = BTreeMap::new();
         let subject = self.subject.as_ref().unwrap_or(&empty);
@@ -1276,6 +1444,7 @@ impl<'a> Reading<'a> {
                     .flatten()
             })
         });
+        let written = subject_decided(&written, subject, &self.subject_absent);
         if written.fact_paths().iter().any(|path| {
             path.segments().len() > 1
                 && path.namespace() == ess_domain::command::set_effects::SUBJECT_NAMESPACE
@@ -3802,33 +3971,153 @@ pub(super) struct Preparing<'p> {
 /// ([`super::related_guard::without_optional_references`]). An absent Optional reference reads no
 /// row and selects no `when_related` branch over it, so the `when:` guards over it are met with it
 /// absent: weft's `CreateSecret/created` in the `Account` scope beside `name-taken` (2026-11-26).
+/// Where that stands with none either, once more with the addressed subject holding the fields
+/// the branch's own selector tests for presence ([`prepared_holding_subject`]).
 fn prepared(preparing: &Preparing<'_>) -> Result<Prepared, RefusalCause> {
     let refused = match prepared_with_every_reference(preparing) {
         Err(refused) => refused,
         prepared => return prepared,
     };
-    let Some(reduced) = super::related_guard::uses(preparing.command)
+    prepared_without_optional_references(preparing)
+        .or_else(|| prepared_holding_subject(preparing))
+        .ok_or(refused)
+}
+
+/// [`prepared_with_every_reference`] with every Optional input reference left out, where the
+/// command has one; `None` where it has none or no arrangement stands.
+fn prepared_without_optional_references(preparing: &Preparing<'_>) -> Option<Prepared> {
+    let reduced = super::related_guard::uses(preparing.command)
         .then(|| {
             super::related_guard::without_optional_references(preparing.command, preparing.outcome)
         })
-        .flatten()
-    else {
-        return Err(refused);
-    };
-    let Some(own) = reduced
+        .flatten()?;
+    let own = reduced
         .outcomes
         .iter()
-        .find(|branch| branch.name == preparing.outcome.name)
-    else {
-        return Err(refused);
-    };
+        .find(|branch| branch.name == preparing.outcome.name)?;
     prepared_with_every_reference(&Preparing {
         arrangement: preparing.arrangement,
         command: &reduced,
         outcome: own,
         actors: preparing.actors,
     })
-    .map_err(|_| refused)
+    .ok()
+}
+
+/// The branch arranged on an addressed subject searched for holding every field its own selector
+/// tests `defined(subject.<field>)` on ([`held_presence`]), the selector selecting a row there:
+/// `in-terminal-step` over `defined(subject.step)`, where `step` is written only by the
+/// command's own accepting branch, needs a subject an earlier send of it moved into a step.
+/// `None` where the selector tests no such field or no such arrangement stands.
+fn prepared_holding_subject(preparing: &Preparing<'_>) -> Option<Prepared> {
+    if held_presence(preparing.outcome).is_empty() {
+        return None;
+    }
+    let models = &super::caller::InvocationModels::plain(preparing.arrangement);
+    [Arranging::SUBJECT_HELD, Arranging::SUBJECT_HELD_LINKED]
+        .into_iter()
+        .find_map(|arranging| {
+            match prepare_with(
+                models,
+                preparing.command,
+                preparing.outcome,
+                preparing.actors,
+                arranging,
+            ) {
+                Ok((prepared, true)) => Some(prepared),
+                _ => None,
+            }
+        })
+}
+
+/// `defined(<field>)` for every field `f` of the addressed subject the branch's own selector tests
+/// `defined(subject.f)` on, outside a `not`: the presence its rows are selected beside.
+fn held_presence(outcome: &ResolvedOutcome) -> Vec<Predicate> {
+    fn walk(predicate: &Predicate, out: &mut Vec<Predicate>) {
+        match predicate {
+            Predicate::Defined(path)
+                if path.namespace() == ess_domain::command::set_effects::SUBJECT_NAMESPACE =>
+            {
+                if let [_, field] = path.segments() {
+                    let held = Predicate::Defined(FactPath::from_segments([field.as_str()]));
+                    if !out.contains(&held) {
+                        out.push(held);
+                    }
+                }
+            }
+            Predicate::All(children) | Predicate::Any(children) => {
+                for child in children {
+                    walk(child, out);
+                }
+            }
+            Predicate::Exists(quantified) | Predicate::Forall(quantified) => {
+                walk(&quantified.body, out);
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    if let ResolvedCondition::RelatedSet { selection, .. } = &outcome.condition {
+        walk(&selection.filter, &mut out);
+    }
+    out
+}
+
+/// The input field naming a row (`via`) that `outcome`'s own selector selects by comparing the
+/// selected entity's identity with it, and the rest of that selector as the addressed subject
+/// `setup` arranged decides it ([`subject_decided`]): for `all: [plan_id == input.plan_id,
+/// defined(subject.step), exists: {in: steps, as: s, that: s.name == subject.step}]` on a subject
+/// holding step `a`, `plan_id` and `all: [exists: {in: steps, as: s, that: s.name == "a"}]`. The
+/// row so named is the one record selected ([`pins_identity`]), so it is arranged holding that.
+/// `None` where the selector compares no such identity, or the identity has several members.
+fn pinned_named<'c>(
+    ir: &EssIr,
+    command: &'c ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    setup: &Setup,
+) -> Option<(&'c str, Predicate)> {
+    let ResolvedCondition::RelatedSet { selection, .. } = &outcome.condition else {
+        return None;
+    };
+    let identity = &ir.entity(&selection.entity).identity.name;
+    let conjuncts = match &selection.filter {
+        Predicate::All(children) => children.as_slice(),
+        other => std::slice::from_ref(other),
+    };
+    let equates = |conjunct: &Predicate, field: &str| {
+        let Predicate::Compare {
+            left: Operand::Fact(left),
+            op: CompareOp::Eq,
+            right: Operand::Fact(right),
+            ..
+        } = conjunct
+        else {
+            return false;
+        };
+        let pair = |row: &FactPath, sent: &FactPath| {
+            row.segments() == std::slice::from_ref(identity) && input_field(sent) == Some(field)
+        };
+        pair(left, right) || pair(right, left)
+    };
+    let field = super::related_guard::rows(command)
+        .into_iter()
+        .filter(|(_, entity)| **entity == selection.entity)
+        .map(|(via, _)| via.field())
+        .find(|field| conjuncts.iter().any(|conjunct| equates(conjunct, field)))?;
+    let rest: Vec<Predicate> = conjuncts
+        .iter()
+        .filter(|conjunct| !equates(conjunct, field))
+        .cloned()
+        .collect();
+    let absent = reading(command, outcome)
+        .zip(setup.instance.as_ref())
+        .and_then(|(subject, instance)| walked_row(ir, &setup.steps, &subject.entity, instance))
+        .map(|(_, _, unwritten)| unwritten)
+        .unwrap_or_default();
+    let written = written_in(&Predicate::All(rest), &|path| {
+        subject_value(path, &setup.settled)
+    });
+    Some((field, subject_decided(&written, &setup.settled, &absent)))
 }
 
 /// [`prepared`] with the command as `preparing` names it.
@@ -4010,6 +4299,21 @@ struct Arranging {
     others: Others,
     /// What the send's input lists hold.
     lists: Lists,
+    /// How the addressed subject is arranged.
+    subject: Subject,
+}
+
+/// How the addressed subject is arranged in one arrangement of [`prepare_with`].
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Subject {
+    /// As the branch, or the sibling addressing it, arranges it ([`subject_setup`]).
+    #[default]
+    Plain,
+    /// Searched for holding every field the branch's own selector tests `defined(subject.<field>)`
+    /// on ([`held_presence`]), and the row the selector selects by the identity an input names
+    /// sought holding the rest of the selector on it ([`pinned_named`]). Tried after every other
+    /// arrangement refused ([`prepared_holding_subject`]).
+    Holding,
 }
 
 /// What the send's input lists hold in one arrangement of [`prepare_with`].
@@ -4054,6 +4358,7 @@ impl Arranging {
         held_under: false,
         others: Others::Own,
         lists: Lists::Plain,
+        subject: Subject::Plain,
     };
 
     /// The plain arrangement, the send's input lists filled toward a selector's literals.
@@ -4072,6 +4377,20 @@ impl Arranging {
     /// [`Self::LINKED`], the creator's other rows the send's own.
     const SEND_ROWS: Self = Self {
         others: Others::Sent,
+        ..Self::LINKED
+    };
+
+    /// The plain arrangement, the addressed subject holding the fields the branch's own selector
+    /// tests for presence ([`prepared_holding_subject`]).
+    const SUBJECT_HELD: Self = Self {
+        link: false,
+        subject: Subject::Holding,
+        ..Self::LINKED
+    };
+
+    /// [`Self::SUBJECT_HELD`], the related rows the selectors link arranged first.
+    const SUBJECT_HELD_LINKED: Self = Self {
+        subject: Subject::Holding,
         ..Self::LINKED
     };
 }
@@ -4099,6 +4418,7 @@ fn beside_attempts(
             held_under: false,
             others: Others::Own,
             lists: Lists::Plain,
+            subject: Subject::Plain,
         }));
     }
     if outcome.error.is_some() && matches!(outcome.condition, ResolvedCondition::RelatedSet { .. })
@@ -4112,6 +4432,7 @@ fn beside_attempts(
                 held_under: false,
                 others: Others::Own,
                 lists: Lists::Plain,
+                subject: Subject::Plain,
             }));
             attempts.push(Arranging {
                 later,
@@ -4286,18 +4607,38 @@ fn prepare_with(
     } else {
         input_for(ir, command, outcome, Distinction::PLAIN)?
     };
-    let mut setup = subject_setup(ir, command, outcome, actors)?;
+    let held = if attempt.subject == Subject::Holding {
+        held_presence(outcome)
+    } else {
+        Vec::new()
+    };
+    let mut setup = subject_setup(ir, command, outcome, actors, &held)?;
     // A row the branch refuses as missing is named by an identity no row carries (ess/32).
-    if let Some(via) =
-        super::related_guard::missing_named(outcome).filter(|_| super::related_guard::uses(command))
-    {
+    let missing = super::related_guard::missing_named(outcome)
+        .filter(|_| super::related_guard::uses(command));
+    if let Some(via) = missing {
         let fresh = super::fresh_identity(ir, command, via, Some(&input))?;
         input.insert(via.to_owned(), fresh);
     }
     // The rows the input names beside the row set (ess/32, beyond10x/ess#554), arranged first so
-    // no branch over them answers before this one, and the send naming them.
+    // no branch over them answers before this one, and the send naming them: chosen on the values
+    // a row holds where only some inputs leave this branch to answer there.
     let named = if super::related_guard::uses(command) {
-        let named = super::related_guard::named_rows(ir, command, outcome, actors, attempt.later)?;
+        // On a subject held for the selector, the row it selects by the identity an input names
+        // is that named row, sought holding the selector on that subject.
+        let pinned = (attempt.subject == Subject::Holding)
+            .then(|| pinned_named(ir, command, outcome, &setup))
+            .flatten();
+        let selected = pinned.as_ref().map(|(field, selects)| (*field, selects));
+        let named = super::related_guard::named_rows(
+            ir,
+            command,
+            outcome,
+            actors,
+            (attempt.later, selected),
+        )?;
+        input = input_beside(ir, (command, outcome), &named, (input, missing))?;
+        let named = named.named;
         for (via, row) in &named {
             // A row two inputs name is arranged once.
             if !setup.bound.values().any(|bound| *bound == row.instance) {
@@ -4364,17 +4705,30 @@ fn prepare_with(
     if !sends_when(ir, command, outcome, &input, &supplied) {
         return Err(gap(at(), WHEN_UNSENT));
     }
-    // As the reader decides the send ([`Reader::closed`]), from `ess/23`.
+    // As the reader decides the send ([`Reader::closed`]), from `ess/23`: the subject's `Optional`
+    // fields no step wrote are absent there too ([`subject_decided`]).
     let elementwise = subject_fact::identity_selectors(ir);
+    let subject_absent = selections
+        .iter()
+        .any(|selection| tests_subject_presence(&selection.filter))
+        .then(|| {
+            addressed(command, &supplied)
+                .zip(setup.instance.as_ref())
+                .and_then(|((entity, _), instance)| walked_row(ir, &setup.steps, entity, instance))
+        })
+        .flatten()
+        .map(|(_, _, unwritten)| unwritten)
+        .unwrap_or_default();
     let closed = |predicate: &Predicate| {
         let predicate = &if elementwise {
             elementwise_input(predicate, &input)
         } else {
             predicate.clone()
         };
-        written_in(predicate, &|path| {
+        let written = written_in(predicate, &|path| {
             input_value(path, &input).or_else(|| subject_value(path, &setup.settled))
-        })
+        });
+        subject_decided(&written, &setup.settled, &subject_absent)
     };
     // The addressed subject is held while those rows are arranged, so their own commands read it
     // as the steps leave it; every such selector names the same subject.
@@ -5612,12 +5966,15 @@ pub(super) fn reading<'c>(
 
 /// The subject a branch of a row-set command is sent for, arranged: the branch's own; for a
 /// refusal naming none, the one its siblings address through the input, left where it was
-/// arranged; nothing for a creation, beyond what its own arrangement needs (an owner).
+/// arranged; nothing for a creation, beyond what its own arrangement needs (an owner). An
+/// addressed subject is searched for holding every predicate of `held` where it names any
+/// ([`super::prepare_steered`]).
 fn subject_setup(
     ir: &EssIr,
     command: &ResolvedCommand,
     outcome: &ResolvedOutcome,
     actors: &BTreeMap<QualifiedName, ActorRef>,
+    held: &[Predicate],
 ) -> Result<Setup, RefusalCause> {
     let own = outcome
         .subject
@@ -5642,6 +5999,9 @@ fn subject_setup(
         })
     };
     let mut setup = match (addressing, &outcome.subject) {
+        (Some(branch), _) if !held.is_empty() => {
+            super::prepare_steered(ir, branch, actors, Distinction::PLAIN, held)?
+        }
         (Some(branch), _) => prepare_in(ir, branch, actors, None, Distinction::PLAIN)?,
         (None, Some(_)) => prepare_in(ir, outcome, actors, None, Distinction::PLAIN)?,
         (None, None) => Setup::none(),

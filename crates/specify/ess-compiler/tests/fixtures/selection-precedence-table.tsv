@@ -1,4 +1,4 @@
-#	models=429	commands=927
+#	models=433	commands=944
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	ir=c87449d062a2da60a227a5a4fe21bf6e78c1108f81fca3463834272ed4c44788:14663
 crates/edge/ess-cli/tests/fixtures/adversary-shorthand-binary64/spec.yaml	tracker.ops.Record	default: recorded
 crates/edge/ess-cli/tests/fixtures/bounded-accessor.yaml	ir=d47970055f083eda582673dfe528f0af87f902defa07339aa014f6c8d50be57f:5099
@@ -1058,6 +1058,12 @@ crates/verify/ess-conformance/tests/fixtures/related-refusal-shadowed.yaml	ir=33
 crates/verify/ess-conformance/tests/fixtures/related-refusal-shadowed.yaml	parcels.locker.CloseLocker	existence: no-such-locker | default: closed
 crates/verify/ess-conformance/tests/fixtures/related-refusal-shadowed.yaml	parcels.locker.DropParcel	related_row: no-locker | accepting: staff-closed, locker-closed, locker-shut, locker-full, at-depot | default: dropped
 crates/verify/ess-conformance/tests/fixtures/related-refusal-shadowed.yaml	parcels.locker.InstallLocker	default: installed
+crates/verify/ess-conformance/tests/fixtures/related-row-field-compared-with-input.yaml	ir=e211a7e398f8cf29150045fed2837c1fec6a25735e6de69f6e6ca72204cf0211:29954
+crates/verify/ess-conformance/tests/fixtures/related-row-field-compared-with-input.yaml	proxy.p.AddPerson	default: added
+crates/verify/ess-conformance/tests/fixtures/related-row-field-compared-with-input.yaml	proxy.p.ArchiveNote	existence: unknown | default: archived
+crates/verify/ess-conformance/tests/fixtures/related-row-field-compared-with-input.yaml	proxy.p.MakeGrant	default: made
+crates/verify/ess-conformance/tests/fixtures/related-row-field-compared-with-input.yaml	proxy.p.OpenBoard	present_related: unknown-sponsor, unknown-grant, grant-not-from-sponsor | default: opened
+crates/verify/ess-conformance/tests/fixtures/related-row-field-compared-with-input.yaml	proxy.p.PostNote	input_refusal: poster-unnamed | present_related: unknown-board, unknown-grant, not-the-delegate | default: posted
 crates/verify/ess-conformance/tests/fixtures/related-rows-quantifier.yaml	ir=d7645e18ee4f85edee06d1d7be71285d7aca9e27fd1afd32043fb5de45136890:33785
 crates/verify/ess-conformance/tests/fixtures/related-rows-quantifier.yaml	demo.slots.CloseSlot	default: closed
 crates/verify/ess-conformance/tests/fixtures/related-rows-quantifier.yaml	demo.slots.Finish	default: finished
@@ -1084,6 +1090,12 @@ crates/verify/ess-conformance/tests/fixtures/retained-commit.yaml	retained.core.
 crates/verify/ess-conformance/tests/fixtures/retained-commit.yaml	retained.core.Validate	held_state: refused | default: validated
 crates/verify/ess-conformance/tests/fixtures/retained-replay.yaml	ir=efc7dbb71d6ef6cd0830c2ebcfd4a530cdf0688d8806c69a6b845c9a8439432e:6978
 crates/verify/ess-conformance/tests/fixtures/retained-replay.yaml	retained.core.Seed	accepting: replayed | default: seeded
+crates/verify/ess-conformance/tests/fixtures/row-set-beside-an-optional-named-row.yaml	ir=81cc84666f164c3e4bb6e930f7876ade8c3147d8187c177999eef948c3f1f67c:30442
+crates/verify/ess-conformance/tests/fixtures/row-set-beside-an-optional-named-row.yaml	proxyrs.p.Join	present_related: unknown-board | default: joined
+crates/verify/ess-conformance/tests/fixtures/row-set-beside-an-optional-named-row.yaml	proxyrs.p.MakeGrant	default: made
+crates/verify/ess-conformance/tests/fixtures/row-set-beside-an-optional-named-row.yaml	proxyrs.p.OpenBoard	default: opened
+crates/verify/ess-conformance/tests/fixtures/row-set-beside-an-optional-named-row.yaml	proxyrs.p.PostNote	input_refusal: not-the-sender, poster-unnamed | present_related: unknown-board, unknown-grant, not-the-delegate, grant-not-active, not-a-member | default: posted
+crates/verify/ess-conformance/tests/fixtures/row-set-beside-an-optional-named-row.yaml	proxyrs.p.RevokeGrant	existence: unknown | held_state: wrong-state | default: revoked
 crates/verify/ess-conformance/tests/fixtures/row-set-creator-predicate-guard.yaml	ir=8ac026b20c78ca4077e7dec9499f9db26c9e0657715826d16618743f04368fe8:15914
 crates/verify/ess-conformance/tests/fixtures/row-set-creator-predicate-guard.yaml	demo.items.CreateChild	present_related: parent-not-found, other-tenant | default: created
 crates/verify/ess-conformance/tests/fixtures/row-set-creator-predicate-guard.yaml	demo.items.CreateParent	default: created
@@ -1224,6 +1236,10 @@ crates/verify/ess-conformance/tests/fixtures/subject-history.yaml	calls.core.Ans
 crates/verify/ess-conformance/tests/fixtures/subject-history.yaml	calls.core.Close	held_state: gone | default: closed
 crates/verify/ess-conformance/tests/fixtures/subject-history.yaml	calls.core.Open	default: opened
 crates/verify/ess-conformance/tests/fixtures/subject-history.yaml	calls.core.Report	held_state: gone | default: observed
+crates/verify/ess-conformance/tests/fixtures/subject-refusal-steered-input-beside-a-caller-guard.yaml	ir=b0a4fc63026bc00fc6bfddb0efa50f2a8e88a8b6fc89ec68966fa9e8b9b74386:20983
+crates/verify/ess-conformance/tests/fixtures/subject-refusal-steered-input-beside-a-caller-guard.yaml	inbox.p.ReadInTurn	input_refusal: reader-not-the-caller, session-not-the-callers | existence: unknown | held_state: not-the-recipient, wrong-state | present_related: unknown-turn, turn-not-the-readers | default: read
+crates/verify/ess-conformance/tests/fixtures/subject-refusal-steered-input-beside-a-caller-guard.yaml	inbox.p.RecordTurn	default: recorded
+crates/verify/ess-conformance/tests/fixtures/subject-refusal-steered-input-beside-a-caller-guard.yaml	inbox.p.SendNote	input_refusal: not-the-sender | default: sent
 crates/verify/ess-conformance/tests/fixtures/subject-state-source.yaml	ir=f2e31f78853952a8f5e05e5d9e3f3b4d335b5826f7c611102543f11df4156f73:17301
 crates/verify/ess-conformance/tests/fixtures/subject-state-source.yaml	demo.docs.ArchiveDoc	existence: missing | held_state: conflict | default: archived
 crates/verify/ess-conformance/tests/fixtures/subject-state-source.yaml	demo.docs.CreateDoc	default: created
@@ -1245,6 +1261,11 @@ crates/verify/ess-conformance/tests/fixtures/system-narrowed-external-guard.yaml
 crates/verify/ess-conformance/tests/fixtures/system-narrowed-external-guard.yaml	upkeep.batch.Seal	held_state: expired, not-checked | default: sealed
 crates/verify/ess-conformance/tests/fixtures/system-narrowed-external-guard.yaml	upkeep.batch.SealChecked	held_state: expired, not-checked | default: sealed
 crates/verify/ess-conformance/tests/fixtures/system-narrowed-external-guard.yaml	upkeep.batch.SealLate	held_state: held, expired, not-checked | default: sealed
+crates/verify/ess-conformance/tests/fixtures/text-split-part.yaml	ir=719ad020d1aacc6c2934d968459aade3700d9936c4df862e53513747b0499f84:19178
+crates/verify/ess-conformance/tests/fixtures/text-split-part.yaml	scoped.stage.AddPlan	existence: taken | default: added
+crates/verify/ess-conformance/tests/fixtures/text-split-part.yaml	scoped.stage.AddUnit	existence: taken | default: added
+crates/verify/ess-conformance/tests/fixtures/text-split-part.yaml	scoped.stage.EnterStep	existence: no-unit | present_related: no-plan, other-plan | default: entered
+crates/verify/ess-conformance/tests/fixtures/text-split-part.yaml	scoped.stage.Tag	input_refusal: reserved | default: tagged
 crates/verify/ess-conformance/tests/fixtures/two-related-selectors.yaml	ir=d3d3f32082b2b471847deca786e723e094da5ee0ca25b0c1e54f223d1597be0f:15832
 crates/verify/ess-conformance/tests/fixtures/two-related-selectors.yaml	demo.seats.AddMember	default: added
 crates/verify/ess-conformance/tests/fixtures/two-related-selectors.yaml	demo.seats.AddSeat	default: added

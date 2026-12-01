@@ -1,0 +1,174 @@
+format: ess/37
+system: proxy
+version: v1
+domain: proxy.p
+summary: A note is posted on a board, directly or for a grant whose delegate the poster names; a posted note is archived.
+types:
+  - {name: proxy.p.GrantId, kind: newtype, of: Uuid}
+  - {name: proxy.p.BoardId, kind: newtype, of: Uuid}
+  - {name: proxy.p.NoteId, kind: newtype, of: Uuid}
+  - {name: proxy.p.PrincipalId, kind: newtype, of: Uuid}
+entities:
+  - name: proxy.p.Person
+    identity: {name: principal_id, type: proxy.p.PrincipalId}
+    fields: []
+    lifecycle: {initial: Active, states: [Active], terminal: [Active], transitions: []}
+  - name: proxy.p.Grant
+    identity: {name: grant_id, type: proxy.p.GrantId}
+    fields:
+      - {name: grantor, type: proxy.p.PrincipalId}
+      - {name: delegate, type: proxy.p.PrincipalId}
+    lifecycle: {initial: Active, states: [Active], terminal: [Active], transitions: []}
+  - name: proxy.p.Board
+    identity: {name: board_id, type: proxy.p.BoardId}
+    fields:
+      - {name: sponsor, type: Optional<proxy.p.PrincipalId>}
+    lifecycle: {initial: Open, states: [Open], terminal: [Open], transitions: []}
+  - name: proxy.p.Note
+    identity: {name: note_id, type: proxy.p.NoteId}
+    fields:
+      - {name: board_id, type: proxy.p.BoardId}
+      - {name: grant_id, type: Optional<proxy.p.GrantId>}
+    lifecycle:
+      initial: Posted
+      states: [Posted, Archived]
+      terminal: [Archived]
+      transitions:
+        - {name: archive, from: [Posted], to: Archived}
+errors:
+  - {name: proxy.p.UnknownPerson, summary: No such person., fields: []}
+  - {name: proxy.p.UnknownGrant, summary: No such grant., fields: []}
+  - {name: proxy.p.UnknownBoard, summary: No such board., fields: []}
+  - {name: proxy.p.NotTheDelegate, summary: The poster is not the grant's delegate., fields: []}
+  - {name: proxy.p.NotTheGrantor, summary: The grant is not the sponsor's., fields: []}
+  - {name: proxy.p.UnknownNote, summary: No such note., fields: []}
+events:
+  - name: proxy.p.PersonAdded
+    fields: [{name: principal_id, type: proxy.p.PrincipalId}]
+  - name: proxy.p.GrantMade
+    fields: [{name: grant_id, type: proxy.p.GrantId}]
+  - name: proxy.p.BoardOpened
+    fields: [{name: board_id, type: proxy.p.BoardId}]
+  - name: proxy.p.NotePosted
+    fields: [{name: note_id, type: proxy.p.NoteId}]
+  - name: proxy.p.NoteArchived
+    fields: [{name: note_id, type: proxy.p.NoteId}]
+actors:
+  - name: proxy.p.Clerk
+    attributes:
+      - {name: principal, type: proxy.p.PrincipalId}
+    may: [proxy.p.AddPerson, proxy.p.MakeGrant, proxy.p.OpenBoard, proxy.p.PostNote, proxy.p.ArchiveNote]
+commands:
+  - name: proxy.p.AddPerson
+    input:
+      - {name: principal_id, type: proxy.p.PrincipalId}
+    outcomes:
+      - name: added
+        creates: proxy.p.Person
+        instance: principal_id
+        emits: [proxy.p.PersonAdded]
+        payload: {proxy.p.PersonAdded: {principal_id: input.principal_id}}
+  - name: proxy.p.MakeGrant
+    input:
+      - {name: grant_id, type: proxy.p.GrantId}
+      - {name: grantor, type: proxy.p.PrincipalId}
+      - {name: delegate, type: proxy.p.PrincipalId}
+    outcomes:
+      - name: made
+        creates: proxy.p.Grant
+        instance: grant_id
+        sets: {grantor: input.grantor, delegate: input.delegate}
+        emits: [proxy.p.GrantMade]
+        payload: {proxy.p.GrantMade: {grant_id: input.grant_id}}
+  - name: proxy.p.OpenBoard
+    input:
+      - {name: sponsored, type: Boolean}
+      - {name: sponsor, type: Optional<proxy.p.PrincipalId>}
+      - {name: grant_id, type: Optional<proxy.p.GrantId>}
+    outcomes:
+      - name: unknown-sponsor
+        when_related: {via: input.sponsor, exists: false}
+        error: proxy.p.UnknownPerson
+      - name: unknown-grant
+        when_related: {via: input.grant_id, exists: false}
+        error: proxy.p.UnknownGrant
+      - name: grant-not-from-sponsor
+        when: sponsored == true
+        when_related:
+          via: input.grant_id
+          predicate: grantor != input.sponsor
+        error: proxy.p.NotTheGrantor
+      - name: opened
+        creates: proxy.p.Board
+        instance: board_id
+        sets: {sponsor: input.sponsor}
+        emits: [proxy.p.BoardOpened]
+        payload: {proxy.p.BoardOpened: {board_id: {generated: true}}}
+  - name: proxy.p.PostNote
+    input:
+      - {name: board_id, type: proxy.p.BoardId}
+      - {name: grant_id, type: Optional<proxy.p.GrantId>}
+      - {name: poster, type: Optional<proxy.p.PrincipalId>}
+    outcomes:
+      - name: poster-unnamed
+        when:
+          all:
+            - defined(grant_id)
+            - any: [not defined(poster), poster != caller.principal]
+        error: proxy.p.NotTheDelegate
+      - name: unknown-board
+        when_related: {via: input.board_id, exists: false}
+        error: proxy.p.UnknownBoard
+      - name: unknown-grant
+        when_related: {via: input.grant_id, exists: false}
+        error: proxy.p.UnknownGrant
+      - name: not-the-delegate
+        when_related:
+          via: input.grant_id
+          predicate: delegate != input.poster
+        error: proxy.p.NotTheDelegate
+      - name: posted
+        creates: proxy.p.Note
+        instance: note_id
+        sets: {board_id: input.board_id, grant_id: input.grant_id}
+        emits: [proxy.p.NotePosted]
+        payload: {proxy.p.NotePosted: {note_id: {generated: true}}}
+  - name: proxy.p.ArchiveNote
+    input:
+      - {name: note_id, type: proxy.p.NoteId}
+    outcomes:
+      - name: unknown
+        unknown_instance: true
+        error: proxy.p.UnknownNote
+      - name: archived
+        moves: proxy.p.Note.archive
+        instance: note_id
+        emits: [proxy.p.NoteArchived]
+        payload: {proxy.p.NoteArchived: {note_id: input.note_id}}
+views:
+  - name: proxy.p.People
+    source: proxy.p.Person
+    consistency: read_your_writes
+    fields:
+      - {name: principal_id, type: proxy.p.PrincipalId}
+  - name: proxy.p.Grants
+    source: proxy.p.Grant
+    consistency: read_your_writes
+    fields:
+      - {name: grant_id, type: proxy.p.GrantId}
+      - {name: grantor, type: proxy.p.PrincipalId}
+      - {name: delegate, type: proxy.p.PrincipalId}
+  - name: proxy.p.Boards
+    source: proxy.p.Board
+    consistency: read_your_writes
+    fields:
+      - {name: board_id, type: proxy.p.BoardId}
+      - {name: sponsor, type: Optional<proxy.p.PrincipalId>}
+  - name: proxy.p.Notes
+    source: proxy.p.Note
+    consistency: read_your_writes
+    fields:
+      - {name: note_id, type: proxy.p.NoteId}
+      - {name: board_id, type: proxy.p.BoardId}
+      - {name: grant_id, type: Optional<proxy.p.GrantId>}
+      - {name: state, type: proxy.p.Note.State}

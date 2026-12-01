@@ -391,6 +391,7 @@ const HELPER_NAMES: &[&str] = &[
     "average",
     "compareOffsetIntegers",
     "compareOffsetInstants",
+    "textPart",
 ];
 
 /// Each helper whose name is an imported package's, with the name [`rename_helpers`] moves it to.
@@ -1690,6 +1691,24 @@ func average(present int, units *big.Int, scale int) (*string, bool) {
 	}
 	text := spell(quotient, 6)
 	return &text, true
+}
+"),
+    ("textPart", &["strings"], "
+// textPart is one part of text cut at separator, counted from 1 at the front and -1 at the
+// back (split_part, ess/40): nil past the parts there are.
+func textPart(text *string, separator string, position int) *string {
+	if text == nil {
+		return nil
+	}
+	parts := strings.Split(*text, separator)
+	index := position - 1
+	if position < 0 {
+		index = len(parts) + position
+	}
+	if index < 0 || index >= len(parts) {
+		return nil
+	}
+	return &parts[index]
 }
 "),
     ("compareOffsetIntegers", &["math/big"], "
@@ -4656,7 +4675,7 @@ impl Guards<'_, '_> {
                         }
                     }
                 }
-                Step::Count => {}
+                Step::Count | Step::Part { .. } => {}
                 // A string that is no UTF-8 — the bytes a lone surrogate leaves — has no byte
                 // length: Unknown, never the count of its bytes.
                 Step::Utf8Bytes => {
@@ -4685,6 +4704,18 @@ impl Guards<'_, '_> {
     /// A path as a pointer to what its kind compares — a decimal rendering for a number, the text
     /// of a string, identity, enum or state, a Boolean — nil where it is not read.
     fn read(&mut self, resolved: &Resolved) -> String {
+        // One part of a text (ess/40): the text read, then cut, nil past the parts there are.
+        if let Some(Step::Part {
+            separator,
+            position,
+        }) = resolved.steps.last()
+        {
+            let mut text = resolved.clone();
+            text.steps.pop();
+            let read = self.read(&text);
+            self.uses.helpers.insert("textPart");
+            return format!("textPart({read}, {}, {position})", go_string(separator));
+        }
         self.uses.helpers.insert("some");
         let (guards, expression, current) = self.reference(resolved);
         let leaf = self.leaf(resolved, &expression, &current);

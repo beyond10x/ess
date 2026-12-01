@@ -87,6 +87,7 @@ field** take any expression over their row (G3).
 | `lower` `upper` `trim` | n/a | n/a | n/a | n/a | n/a | no | n/a | n/a | n/a | n/a | absent from `Predicate` (`prim/predicate.rs:1278-1367`) |
 | `defined()` | Optional of any type | | | | | | | | | Optional aggregate from `ess/16` | `dom/expression.rs:3087-3121` |
 | `coalesce(x, d)` | yes | yes | no | yes | yes | yes | no | yes | no | no | a value from `ess/27`; a command guard's operand, structured from `ess/27` and on the left of a compact comparison from `ess/29`, an absent `x` reading as `d` (beyond10x/ess#620); `prim/expr.rs` `Function::Coalesce`, `prim/predicate.rs` `Derived::value` |
+| `split_part(s, "sep", n)` | no | no | no | no | no | yes (`ess/40`) | no | no | a newtype of String | no | a command guard's operand on either side and a value under `{expr: …}` from `ess/40`; `1` and `-1` a String, any other position an `Optional<String>` absent past the parts (`docs/design/text-split-part.md`); `prim/expr.rs` `text_part` |
 | `forall` `exists` `distinct` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | yes | `dom/expression.rs:2470-2471` |
 | measure `sum` `avg` | yes | yes | no | no | yes (`ess/36`; `avg` a Decimal of seconds) | no | no | no | no | no | `dom/view.rs` `result_type` |
 | measure `min` `max` | yes | yes | no | yes | yes (`ess/36`) | yes | with `ordered: true` (`ess/36`) | no | no | no | `dom/view.rs` `result_type` |

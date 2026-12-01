@@ -1654,15 +1654,19 @@ pub(super) fn open_key() -> String {
     open_key_of(|_| true)
 }
 
-/// [`open_key`] of only the searches and setup runs open for a command in `commands`. A
-/// computation that sends no command outside `commands` opens no other search, so these are the
-/// only open ones [`opening`] and [`own_opening`] can cut inside it; one open for another command
-/// decides nothing there.
+/// [`open_key`] of only the searches and setup runs open for a command in `commands`, and how many
+/// setup runs are open as their own scenario in all. A computation that sends no command outside
+/// `commands` opens no other search, so these are the only open ones [`opening`] and
+/// [`own_opening`] can cut inside it. A setup run open for another command still counts toward
+/// [`OWN_NESTING`], which decides whether a run inside may be arranged as its own scenario: a
+/// creation refused under that bound, inside a send arranged as its own scenario, was answered from
+/// memory where the bound did not apply, and refused there too.
 pub(super) fn open_key_within(commands: &BTreeSet<QualifiedName>) -> String {
     open_key_of(|command| commands.contains(command))
 }
 
-/// [`open_key`] of the open searches and setup runs whose command `keeps` takes.
+/// [`open_key`] of the open searches and setup runs whose command `keeps` takes, and the number of
+/// setup runs open as their own scenario.
 fn open_key_of(keeps: impl Fn(&QualifiedName) -> bool) -> String {
     let beside = BESIDE_OPEN.with(|open| {
         open.borrow()
@@ -1674,16 +1678,16 @@ fn open_key_of(keeps: impl Fn(&QualifiedName) -> bool) -> String {
             .join(",")
     });
     OWN_OPEN.with(|open| {
+        let open = open.borrow();
         let own: Vec<String> = open
-            .borrow()
             .iter()
             .filter(|(_, command, _)| keeps(command))
             .map(|(model, command, outcome)| format!("{model:p}:{command}/{outcome}"))
             .collect();
-        if own.is_empty() {
+        if open.is_empty() {
             beside
         } else {
-            format!("{beside}|own:{}", own.join(","))
+            format!("{beside}|own:{}|{}", own.join(","), open.len())
         }
     })
 }
@@ -1813,14 +1817,25 @@ fn beside<'c>(
 /// Where bit `index` of `later` is set, the `index`th row is first sought among those on which a
 /// refusal over it the precedence order answers after `outcome` holds ([`later_row`]), so a target
 /// answering that refusal first fails the scenario.
+///
+/// A row is sought that serves whatever the input. Where a branch over it compares its stored
+/// fields with the input, no such row may exist: one is then taken on which nothing that serves is
+/// known to fail without the input, and its input field is listed in [`NamedRows::steered`], for
+/// the input sent to be chosen on the values it holds (`row_set::input_beside`), as the
+/// input of a scenario arranged around one row is.
+///
+/// Where `selected` names an input field, the row it names is the one `outcome`'s own row set
+/// selects by its identity, and is sought holding the rest of that selector, the predicate beside
+/// the field, as a refusal's row holds its predicate ([`refused_over`]).
 pub(super) fn named_rows<'c>(
     ir: &EssIr,
     command: &'c ResolvedCommand,
     outcome: &ResolvedOutcome,
     actors: &BTreeMap<QualifiedName, ActorRef>,
-    later: u8,
-) -> Result<Vec<(&'c str, Arrangement)>, RefusalCause> {
+    (later, selected): (u8, Option<(&str, &Predicate)>),
+) -> Result<NamedRows<'c>, RefusalCause> {
     let mut named: Vec<(&'c str, Arrangement)> = Vec::new();
+    let mut steered: Vec<&'c str> = Vec::new();
     let mut read: Vec<&EntityHandle> = Vec::new();
     let own = equated(outcome);
     let before: BTreeSet<&ess_domain::command::OutcomeName> =
@@ -1855,27 +1870,7 @@ pub(super) fn named_rows<'c>(
                 ..
             } if own.field() == via.field() && also.is_empty() && outcome.error.is_some() => {
                 let _open = opening(ir, command, via.field()).ok_or_else(unarranged)?;
-                let truth = |node: &Arrangement| {
-                    subject_fact::guard_truth_with(
-                        ir,
-                        entity,
-                        &node.settled,
-                        &node.unwritten,
-                        Some(&node.state),
-                        predicate,
-                        None,
-                    ) == Truth::True
-                        && leaves_to(ir, (command, outcome), (via.field(), entity, node), None)
-                            .is_ok_and(|leaves| leaves == Truth::True)
-                };
-                search_rows(
-                    ir,
-                    entity,
-                    actors,
-                    (at, None),
-                    &predicates_over(command, via.field()),
-                    |node| Ok(truth(node)),
-                )
+                refused_over(ir, (command, outcome, predicate), (via, entity), actors, at)
             }
             // The missing row is named by an identity no row carries ([`missing_named`]).
             ResolvedCondition::Related {
@@ -1887,32 +1882,189 @@ pub(super) fn named_rows<'c>(
             ResolvedCondition::Related { via: own, .. } if own.field() == via.field() => {
                 return Err(unarranged());
             }
+            // The row `outcome`'s own row set selects by the identity this field names.
+            _ if selected.is_some_and(|(field, _)| field == via.field()) => {
+                let (_, selects) = selected.ok_or_else(unarranged)?;
+                refused_over(ir, (command, outcome, selects), (via, entity), actors, at)
+            }
             // A row a refusal answered after `outcome` holds on, where `later` asks for one.
-            _ if later & (1 << index) != 0 => Some(
+            _ if later & (1 << index) != 0 => Some((
                 later_row(ir, (command, outcome), (via, entity), actors, at)
                     .ok_or_else(unarranged)?,
-            ),
-            // A row every branch over it passes, where one leaves `outcome` to answer, so the
-            // command creating the row set's rows can be sent naming it too; else one on which
-            // nothing over it answers before `outcome`.
-            _ => command
-                .outcomes
-                .iter()
-                .filter(|accepting| accepting.error.is_none())
-                .find_map(|accepting| {
-                    beside_row(ir, (command, accepting), (via, entity), actors, (at, true))
-                })
-                .filter(|row| {
-                    leaves_to(ir, (command, outcome), (via.field(), entity, row), None)
-                        .is_ok_and(|leaves| leaves == Truth::True)
-                })
-                .or_else(|| beside_row(ir, (command, outcome), (via, entity), actors, (at, true))),
+                false,
+            )),
+            _ => serving_beside(ir, (command, outcome), (via, entity), actors, at),
         };
-        let row = row.ok_or_else(|| beside_refused((command, outcome), (via, entity)))?;
+        let (row, left_to_input) =
+            row.ok_or_else(|| beside_refused((command, outcome), (via, entity)))?;
+        if left_to_input {
+            steered.push(via.field());
+        }
         named.push((via.field(), row));
         read.push(entity);
     }
-    Ok(named)
+    Ok(NamedRows { named, steered })
+}
+
+/// Whether a branch of `command` over the row `field` names compares its stored fields with the
+/// input, so the row that leaves a branch to answer depends on the input sent.
+fn reads_input_over(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    (field, entity): (&str, &EntityHandle),
+) -> bool {
+    predicates_over(command, field)
+        .iter()
+        .any(|predicate| subject_fact::reads_input(ir, entity, predicate))
+}
+
+/// The row [`named_rows`] names through `via` for `outcome`, which refuses with `predicate` over
+/// that row's stored fields, or whose own row set selects that row on `predicate`: one on which the
+/// predicate holds and no branch over the row answering before `outcome` does, whatever the input;
+/// else, where a branch over it reads the input, one on which neither is known to fail without it,
+/// `true` beside it, for the input to decide. The search is steered toward the predicate too.
+fn refused_over(
+    ir: &EssIr,
+    (command, outcome, predicate): (&ResolvedCommand, &ResolvedOutcome, &Predicate),
+    (via, entity): (&ResolvedRelatedVia, &EntityHandle),
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+    at: usize,
+) -> Option<(Arrangement, bool)> {
+    let truth = |node: &Arrangement| {
+        subject_fact::guard_truth_with(
+            ir,
+            entity,
+            &node.settled,
+            &node.unwritten,
+            Some(&node.state),
+            predicate,
+            None,
+        )
+        .and(
+            leaves_to(ir, (command, outcome), (via.field(), entity, node), None)
+                .unwrap_or(Truth::False),
+        )
+    };
+    let mut predicates = predicates_over(command, via.field());
+    if !predicates.contains(predicate) {
+        predicates.push(predicate.clone());
+    }
+    let search = |takes: &dyn Fn(Truth) -> bool| {
+        search_rows(ir, entity, actors, (at, None), &predicates, |node| {
+            Ok(takes(truth(node)))
+        })
+    };
+    search(&|truth| truth == Truth::True)
+        .map(|row| (row, false))
+        .or_else(|| {
+            reads_input_over(ir, command, (via.field(), entity))
+                .then(|| search(&|truth| truth != Truth::False))
+                .flatten()
+                .map(|row| (row, true))
+        })
+}
+
+/// The row [`named_rows`] names through `via` for `outcome` where no branch over it decides the
+/// scenario: one every branch over it passes, where it leaves `outcome` to answer, so the command
+/// creating the row set's rows can be sent naming it too; else one on which nothing over it
+/// answers before `outcome`. Each whatever the input; else, where a branch over the row reads the
+/// input, each on which nothing is known to fail without it, `true` beside it, for the input to
+/// decide.
+fn serving_beside(
+    ir: &EssIr,
+    (command, outcome): (&ResolvedCommand, &ResolvedOutcome),
+    (via, entity): (&ResolvedRelatedVia, &EntityHandle),
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+    at: usize,
+) -> Option<(Arrangement, bool)> {
+    let serving = |strict: bool| {
+        command
+            .outcomes
+            .iter()
+            .filter(|accepting| accepting.error.is_none())
+            .find_map(|accepting| {
+                beside_row(
+                    ir,
+                    (command, accepting),
+                    (via, entity),
+                    actors,
+                    (at, strict),
+                )
+            })
+            .filter(|row| {
+                leaves_to(ir, (command, outcome), (via.field(), entity, row), None)
+                    .is_ok_and(|leaves| leaves == Truth::True || !strict && leaves != Truth::False)
+            })
+            .or_else(|| beside_row(ir, (command, outcome), (via, entity), actors, (at, strict)))
+    };
+    serving(true).map(|row| (row, false)).or_else(|| {
+        reads_input_over(ir, command, (via.field(), entity))
+            .then(|| serving(false))
+            .flatten()
+            .map(|row| (row, true))
+    })
+}
+
+/// The rows [`named_rows`] arranged for a scenario beside a row set.
+pub(super) struct NamedRows<'c> {
+    /// Each row by the input field naming it.
+    pub(super) named: Vec<(&'c str, Arrangement)>,
+    /// The input fields naming a row that leaves the branch to answer only for some inputs: the
+    /// input sent is chosen on the values those rows hold (`row_set::input_beside`).
+    pub(super) steered: Vec<&'c str>,
+}
+
+/// Whether, sent with `input`, the row `row` that `field` of `command` names leaves `outcome` to
+/// answer ([`leaves_to`]), and, where `outcome` refuses over that row's stored fields, its
+/// predicate holds there: the input [`named_rows`] leaves to be chosen on such a row.
+pub(super) fn serves_input(
+    ir: &EssIr,
+    (command, outcome): (&ResolvedCommand, &ResolvedOutcome),
+    (field, row): (&str, &Arrangement),
+    input: &BTreeMap<String, Node>,
+) -> bool {
+    let Some((_, entity)) = rows(command)
+        .into_iter()
+        .find(|(via, _)| via.field() == field)
+    else {
+        return false;
+    };
+    let own = match &outcome.condition {
+        ResolvedCondition::Related {
+            via,
+            test: ResolvedRelatedTest::Holds { predicate },
+            ..
+        } if via.field() == field => subject_fact::guard_truth_with(
+            ir,
+            entity,
+            &row.settled,
+            &row.unwritten,
+            Some(&row.state),
+            predicate,
+            Some((command, input)),
+        ),
+        _ => Truth::True,
+    };
+    own == Truth::True
+        && leaves_to(ir, (command, outcome), (field, entity, row), Some(input))
+            .is_ok_and(|leaves| leaves == Truth::True)
+}
+
+/// Every comparison a branch over the row `field` of `command` names makes with the input,
+/// grounded on the values `row` holds ([`subject_fact::grounded`]): literals the input search
+/// tries, as [`Around::hints`] are for a row arranged beside another.
+pub(super) fn grounded_on(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    (field, row): (&str, &Arrangement),
+) -> Vec<Predicate> {
+    rows(command)
+        .into_iter()
+        .find(|(via, _)| via.field() == field)
+        .map(|(_, entity)| {
+            subject_fact::grounded(ir, entity, &row.settled, &predicates_over(command, field))
+        })
+        .unwrap_or_default()
 }
 
 /// The inputs a `when:` equates ([`named_again`]): the refusal's own pairs, each later refusal's
@@ -2445,37 +2597,7 @@ fn selects<'c>(
     };
     let facts = flatten(ir, command, input).map_err(RefusalCause::WitnessRejected)?;
     let mut selected = Vec::new();
-    for branch in command.outcomes.iter().filter(|branch| {
-        !state_default(branch)
-            && !matches!(
-                branch.condition,
-                ResolvedCondition::External { .. }
-                    | ResolvedCondition::ExternalWhen { .. }
-                    | ResolvedCondition::ExternalSubject { .. }
-                    | ResolvedCondition::ExistingInstance
-                    // Selected from the addressed row's held state, before this row is read.
-                    | ResolvedCondition::WrongState
-                    // Selected from the addressed row's existence (ess/27), before this row's
-                    // predicates are read.
-                    | ResolvedCondition::UnknownInstance
-                    // Under the one rule (ess/27) selected by the addressed row's held state, or
-                    // by a request with no input document, before this row is read; the
-                    // arrangement leaves them unselected.
-                    | ResolvedCondition::SubjectState { .. }
-                    | ResolvedCondition::StateChange { .. }
-                    | ResolvedCondition::SubjectField { .. }
-                    | ResolvedCondition::SubjectPredicate { .. }
-                    | ResolvedCondition::InputAbsent
-            )
-            // A row-set refusal is decided by the rows the scenario's steps leave, not by this
-            // row. The run arranges rows of its own, which its selector selects none of, so a
-            // refusal its test refutes over no rows (`exists: true`, a name already taken) is
-            // passed over here; one that holds over no rows (`exists: false`) still answers.
-            // Counted as selected, a uniqueness refusal answered every input, so a creator beside
-            // it was never driven (weft's catalog, 2026-11-26). The row-set walk of every finished
-            // scenario checks the rows its steps leave (`row_set::contradictions`).
-            && !refuted_over_no_rows(branch)
-    }) {
+    for branch in command.outcomes.iter().filter(|branch| read_on_row(branch)) {
         if let ResolvedCondition::Related { test, .. } = &branch.condition {
             match test {
                 ResolvedRelatedTest::Absent => continue,
@@ -2515,6 +2637,90 @@ fn selects<'c>(
         [only] => Some(*only),
         _ => None,
     })
+}
+
+/// Whether [`selects`] reads `branch` on a present related row: not a fallback, nor a branch
+/// another family selects before the row is read.
+fn read_on_row(branch: &ResolvedOutcome) -> bool {
+    !state_default(branch)
+        && !matches!(
+            branch.condition,
+            ResolvedCondition::External { .. }
+                | ResolvedCondition::ExternalWhen { .. }
+                | ResolvedCondition::ExternalSubject { .. }
+                | ResolvedCondition::ExistingInstance
+                // Selected from the addressed row's held state, before this row is read.
+                | ResolvedCondition::WrongState
+                // Selected from the addressed row's existence (ess/27), before this row's
+                // predicates are read.
+                | ResolvedCondition::UnknownInstance
+                // Under the one rule (ess/27) selected by the addressed row's held state, or
+                // by a request with no input document, before this row is read; the
+                // arrangement leaves them unselected.
+                | ResolvedCondition::SubjectState { .. }
+                | ResolvedCondition::StateChange { .. }
+                | ResolvedCondition::SubjectField { .. }
+                | ResolvedCondition::SubjectPredicate { .. }
+                | ResolvedCondition::InputAbsent
+        )
+        // A row-set refusal is decided by the rows the scenario's steps leave, not by this
+        // row. The run arranges rows of its own, which its selector selects none of, so a
+        // refusal its test refutes over no rows (`exists: true`, a name already taken) is
+        // passed over here; one that holds over no rows (`exists: false`) still answers.
+        // Counted as selected, a uniqueness refusal answered every input, so a creator beside
+        // it was never driven (a downstream catalog, 2026-11-26). The row-set walk of every
+        // finished scenario checks the rows its steps leave (`row_set::contradictions`).
+        && !refuted_over_no_rows(branch)
+}
+
+/// Whether no input selects `outcome` on the present row `row` ([`chooses`]), whatever it holds
+/// (`docs/design/synthesis-related-row-search-bound.md`, option D): `outcome`'s own predicate over
+/// the row is false there, or another branch [`selects`] reads holds there under no input guard
+/// while `outcome` is no refusal [`answering_refusal`] could take before it.
+///
+/// Only a predicate that reads no input is read, as the guard [`selects`] reads it: the row alone
+/// decides it, so it reads the same beside every input. One reading the input is never decided
+/// here, even where the row seems to settle it: without an input `defined(input.<field>)` reads
+/// as false, not unknown. An external branch, which [`leaves_external`] decides, is never refused
+/// here.
+fn refused_whatever_input(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    entity: &EntityHandle,
+    row: &Arrangement,
+) -> bool {
+    if is_external(outcome) {
+        return false;
+    }
+    let held = |branch: &ResolvedOutcome| match &branch.condition {
+        ResolvedCondition::Related {
+            test: ResolvedRelatedTest::Holds { predicate },
+            ..
+        } if !subject_fact::reads_input(ir, entity, predicate) => {
+            Some(subject_fact::guard_truth_with(
+                ir,
+                entity,
+                &row.settled,
+                &row.unwritten,
+                Some(&row.state),
+                predicate,
+                None,
+            ))
+        }
+        _ => None,
+    };
+    if held(outcome) == Some(Truth::False) {
+        return true;
+    }
+    let answers_first = super::is_input_guarded_refusal(outcome) || is_related_refusal(outcome);
+    !answers_first
+        && command.outcomes.iter().any(|branch| {
+            branch.name != outcome.name
+                && read_on_row(branch)
+                && input_guard(branch).is_none()
+                && held(branch) == Some(Truth::True)
+        })
 }
 
 /// Of the branches `selected` for one request, in declaration order, the refusal that answers it
@@ -2911,7 +3117,9 @@ fn beside_acting_on(
 ) -> Option<Result<(Setup, Addressed), RefusalCause>> {
     let (sibling, named) = acting(command)?;
     let entity = sibling.subject.as_ref()?.entity.clone();
-    let steered = steer.and_then(|steer| steered_subject(ir, sibling, actors, distinction, steer));
+    let steered = steer
+        .and_then(|steer| steered_subject(ir, sibling, actors, distinction, steer))
+        .or_else(|| parted_subject(ir, command, sibling, actors, distinction));
     let arranged = match steered {
         Some(steered) => super::related::arrange(ir, sibling, actors, distinction, steered),
         None => prepare_in(ir, sibling, actors, None, distinction),
@@ -3537,9 +3745,12 @@ fn own_opening(ir: &EssIr, driver: &super::Driver<'_>) -> Option<OwnOpened> {
 /// scenario is ([`as_own_scenario`]), nested at most [`OWN_NESTING`] deep. A row beside whose guard
 /// reads the input holds for no input but some, and a link of the row the creation is filed under
 /// compared with the input naming another row needs both rows under one owner. The strict search
-/// admits neither, and the branch's own scenario arranges both. Where both fail, the strict
-/// search's refusal is the answer, so every run the strict search finds, and every refusal it
-/// gives, stays as it was.
+/// admits neither, and the branch's own scenario arranges both. Then the run with its Optional
+/// references left out ([`drive_left_out`]), and last, where the caller chose the input and a
+/// guard over a row tests the input's presence, the strict search with such rows beside arranged
+/// for that input ([`BesideFor::Chosen`]). Where all
+/// fail, the strict search's refusal is the answer, so every run the strict search finds, and
+/// every refusal it gives, stays as it was.
 // One argument per thing an arranging run is told, as [`drive`] takes them.
 #[allow(clippy::too_many_arguments)]
 fn drive_several(
@@ -3562,7 +3773,7 @@ fn drive_several(
         actors,
         distinction,
         (bound, known),
-        input,
+        (input, BesideFor::EveryInput),
         arranging,
     );
     match strict {
@@ -3587,6 +3798,145 @@ fn drive_several(
         }
         other => other,
     }
+    .or_else(|cause| {
+        drive_left_out(
+            ir,
+            driver,
+            instance,
+            actors,
+            distinction,
+            (bound, known),
+            input,
+            arranging,
+        )
+        .map_err(|_| cause)
+    })
+    .or_else(|cause| {
+        let Some(chosen) = input.filter(|_| {
+            rows(driver.command)
+                .into_iter()
+                .any(|(via, entity)| tests_input_presence(ir, driver.command, (via, entity)))
+        }) else {
+            return Err(cause);
+        };
+        drive_several_strict(
+            ir,
+            driver,
+            instance,
+            actors,
+            distinction,
+            (bound, known),
+            (input, BesideFor::Chosen(chosen)),
+            arranging,
+        )
+        .map_err(|_| cause)
+    })
+}
+
+/// Which input a row [`drive_several_strict`] arranges beside the driven one leaves the branch to
+/// answer.
+#[derive(Clone, Copy)]
+enum BesideFor<'i> {
+    /// Every input ([`beside_row`]): the row is searched before anything the caller chose is
+    /// read, and a refusal there is kept for every input ([`BesideRefusals`]).
+    EveryInput,
+    /// The input the caller chose ([`row_for`]), for a row whose guards test whether the input
+    /// holds a field ([`tests_input_presence`]); every other row for every input, as
+    /// [`Self::EveryInput`]. Without an input such a test is unknown, not false
+    /// ([`subject_fact`]'s `observed_presence`), so no row may leave the branch to answer every
+    /// input while one leaves it to answer the input sent: a folder guarded on the tenant, absent
+    /// matching absent, created under the tenant the send carries. Tried last, where every other
+    /// route of [`drive_several`] found no run, so every run they find stays as it was.
+    Chosen(&'i BTreeMap<String, Node>),
+}
+
+impl BesideFor<'_> {
+    /// A row of `entity`, which `via` of `driver`'s command names, that leaves its branch to
+    /// answer the inputs this names, arranged at the further witness `at`.
+    fn row(
+        self,
+        ir: &EssIr,
+        driver: &super::Driver<'_>,
+        (via, entity): (&ResolvedRelatedVia, &EntityHandle),
+        actors: &BTreeMap<QualifiedName, ActorRef>,
+        at: usize,
+    ) -> Option<Arrangement> {
+        let branch = (driver.command, driver.outcome);
+        match self {
+            Self::Chosen(chosen) if tests_input_presence(ir, driver.command, (via, entity)) => {
+                row_for(ir, branch, (via, entity), actors, (at, chosen))
+            }
+            _ => beside_row(ir, branch, (via, entity), actors, (at, true)),
+        }
+    }
+}
+
+/// Whether a guard of `command` over the row `via` names tests whether the input holds a field
+/// (`defined(input.tenant)`), which only a chosen input decides.
+fn tests_input_presence(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    (via, entity): (&ResolvedRelatedVia, &EntityHandle),
+) -> bool {
+    !subject_fact::input_presence(ir, entity, &predicates_over(command, via.field())).is_empty()
+}
+
+/// [`drive_several`] where neither the strict search nor the branch's own scenario found a run:
+/// the run sent with every `Optional` input reference the branch reads no row through left out
+/// ([`without_optional_references`]), which reads no row there and selects no `when_related`
+/// branch over it, as the branch's own scenario is sent where no arrangement with a row for every
+/// reference stands ([`optional_left_out`]). Refused where the branch reads every such reference,
+/// where the caller bound one, and where no row is read once they are left out.
+///
+/// A row beside whose guard compares it with the input (`delegate != input.poster`) holds for no
+/// input but some, so the strict search finds none, and the branch's own scenario is nested at
+/// most [`OWN_NESTING`] deep: a note arranged for a later run, posted on a board whose creator
+/// reads a row of its own beside another, was refused as reached by no input, though a note
+/// posted with no grant needs neither.
+// One argument per thing an arranging run is told, as [`drive`] takes them.
+#[allow(clippy::too_many_arguments)]
+fn drive_left_out(
+    ir: &EssIr,
+    driver: &super::Driver<'_>,
+    instance: Option<&crate::scenario::InstanceName>,
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+    distinction: Distinction,
+    (bound, known): (
+        &BTreeMap<String, crate::scenario::InstanceName>,
+        &[super::ScenarioStep],
+    ),
+    input: Option<&BTreeMap<String, Node>>,
+    arranging: &[&EntityHandle],
+) -> Result<super::Invocation, RefusalCause> {
+    let left = optional_references(driver.command, driver.outcome);
+    if left.iter().any(|field| bound.contains_key(*field)) {
+        return Err(unarranged());
+    }
+    let reduced =
+        without_optional_references(driver.command, driver.outcome).ok_or_else(unarranged)?;
+    if rows(&reduced).is_empty() {
+        return Err(unarranged());
+    }
+    let chosen = input.map(|chosen| {
+        let mut chosen = chosen.clone();
+        chosen.retain(|field, _| !left.contains(&field.as_str()));
+        chosen
+    });
+    let around = super::Driver {
+        command: &reduced,
+        outcome: kept(&reduced, driver.outcome)?,
+        effect: driver.effect,
+    };
+    drive(
+        ir,
+        &around,
+        instance,
+        actors,
+        distinction,
+        (bound, known),
+        chosen.as_ref(),
+        arranging,
+    )
 }
 
 /// Whether a setup run of `driver` may be arranged as its own scenario: a creating branch,
@@ -3731,7 +4081,8 @@ fn own_sent(
 
 /// [`drive`] on a command reading several rows (beyond10x/ess#283): the run driven around one of
 /// them, every other row arranged beside it first so that nothing answering before the driven
-/// branch can hold there, whatever the input.
+/// branch can hold there, whatever the input, or for the input the caller chose where `beside`
+/// says so ([`BesideFor`]).
 ///
 /// A row beside whose search reached a row beside already being searched for ([`opening`]) is one
 /// whose creation needs, somewhere along it, the row it is creating (beyond10x/ess#474): an
@@ -3750,16 +4101,20 @@ fn drive_several_strict(
         &BTreeMap<String, crate::scenario::InstanceName>,
         &[super::ScenarioStep],
     ),
-    input: Option<&BTreeMap<String, Node>>,
+    (input, beside): (Option<&BTreeMap<String, Node>>, BesideFor<'_>),
     arranging: &[&EntityHandle],
 ) -> Result<super::Invocation, RefusalCause> {
     own_worked(0, 1);
     let (via, _) = focus(ir, driver.command, driver.outcome).ok_or_else(unarranged)?;
     let projected = projection(driver.command, via.field());
     kept(&projected, driver.outcome)?;
-    // The rows beside are searched before anything the caller chose is read: a refusal there is
-    // the same for every input, row driven and bound row ([`BesideRefusals`]).
-    let memory = beside_refusals(ir, driver, actors, distinction);
+    // The rows beside every input are searched before anything the caller chose is read: a
+    // refusal there is the same for every input, row driven and bound row ([`BesideRefusals`]).
+    // Rows for the chosen input are not kept.
+    let memory = match beside {
+        BesideFor::EveryInput => beside_refusals(ir, driver, actors, distinction),
+        BesideFor::Chosen(_) => None,
+    };
     if let Some(cause) = kept_refusal(memory.as_ref()) {
         return Err(cause);
     }
@@ -3776,13 +4131,7 @@ fn drive_several_strict(
         }
         let at = block_start(BESIDE_DRIVEN + index, distinction);
         let before = cuts();
-        match beside_row(
-            ir,
-            (driver.command, driver.outcome),
-            (other, entity),
-            actors,
-            (at, true),
-        ) {
+        match beside.row(ir, driver, (other, entity), actors, at) {
             Some(row) => others.push(Beside {
                 via: other,
                 entity,
@@ -5583,18 +5932,7 @@ fn steered_subject(
     steer: &Steer<'_>,
 ) -> Option<Setup> {
     let subject = branch.subject.as_ref()?;
-    let lifecycle = &ir.entity(&subject.entity).lifecycle;
-    let (states, after): (Vec<&super::StateName>, Option<&super::StateName>) = match &subject.effect
-    {
-        ResolvedEffect::Creates => return None,
-        ResolvedEffect::Moves { transition } => {
-            (transition.from.iter().collect(), Some(&transition.to))
-        }
-        ResolvedEffect::Updates | ResolvedEffect::Preserves => {
-            (vec![&lifecycle.initial], Some(&lifecycle.initial))
-        }
-        ResolvedEffect::Deletes => (vec![&lifecycle.initial], None),
-    };
+    let (states, after) = acted_from(ir, subject)?;
     let steering: Vec<Predicate> = steer
         .predicates(ir, &subject.entity, false)
         .into_iter()
@@ -5606,26 +5944,171 @@ fn steered_subject(
     states.into_iter().find_map(|state| {
         let arrangement =
             super::steered_row(ir, &subject.entity, state, actors, distinction, &steering).ok()?;
-        Some(Setup {
-            related_row: BTreeMap::new(),
-            steps: arrangement.steps.into(),
-            instance: Some(arrangement.instance),
-            bound: BTreeMap::new(),
-            source: arrangement.source,
-            after: after.cloned(),
-            before: Some(arrangement.state),
-            settled: arrangement.settled,
-            unobserved: arrangement.unobserved,
-        })
+        Some(acted_on(arrangement, after))
     })
+}
+
+/// The states an existing `subject` is acted on from, and the state the branch leaves it in.
+/// `None` for a branch creating its row.
+fn acted_from<'ir>(
+    ir: &'ir EssIr,
+    subject: &'ir ess_compiler::ir::ResolvedSubject,
+) -> Option<(Vec<&'ir super::StateName>, Option<&'ir super::StateName>)> {
+    let lifecycle = &ir.entity(&subject.entity).lifecycle;
+    Some(match &subject.effect {
+        ResolvedEffect::Creates => return None,
+        ResolvedEffect::Moves { transition } => {
+            (transition.from.iter().collect(), Some(&transition.to))
+        }
+        ResolvedEffect::Updates | ResolvedEffect::Preserves => {
+            (vec![&lifecycle.initial], Some(&lifecycle.initial))
+        }
+        ResolvedEffect::Deletes => (vec![&lifecycle.initial], None),
+    })
+}
+
+/// The setup of the addressed row `arrangement` left, acted on into `after`. It holds no
+/// `{related: …}` row yet: the caller arranges those.
+fn acted_on(arrangement: Arrangement, after: Option<&super::StateName>) -> Setup {
+    Setup {
+        related_row: BTreeMap::new(),
+        steps: arrangement.steps.into(),
+        instance: Some(arrangement.instance),
+        bound: BTreeMap::new(),
+        source: arrangement.source,
+        after: after.cloned(),
+        before: Some(arrangement.state),
+        settled: arrangement.settled,
+        unobserved: arrangement.unobserved,
+    }
+}
+
+/// The addressed row `branch` acts on, created under an identity that holds every separator a
+/// predicate over a related row of `command` cuts that identity at, read through the input naming
+/// the row (`split_part(input.unit_id, ":", 1) != input.plan_id`): its creators are steered by
+/// `split_part(<identity>, ":", 1) != <identity>`, the part read is not the whole text, so the
+/// row is created under a text of parts, its base at the position read and another value beside
+/// it. The related row is then steered onto the part the predicate reads, or beside it
+/// ([`subject_fact::grounded_on_identity`]), and a target reading the whole text or another part
+/// decides the branch the other way (`docs/design/text-split-part.md`). The setup holds no
+/// `{related: …}` row yet: the caller arranges those, as for the plain
+/// [`super::prepare_subject`]. `None` where no predicate cuts the identity, for a branch creating
+/// its row, and where no bounded search finds one.
+fn parted_subject(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    branch: &ResolvedOutcome,
+    actors: &BTreeMap<QualifiedName, ActorRef>,
+    distinction: Distinction,
+) -> Option<Setup> {
+    let subject = branch.subject.as_ref()?;
+    let ResolvedInstance::Supplied { field } = &subject.instance else {
+        return None;
+    };
+    let (states, after) = acted_from(ir, subject)?;
+    let identity = FactPath::from_segments(vec![ir.entity(&subject.entity).identity.name.clone()]);
+    let cuts = identity_cuts(&predicates(command), &field.name);
+    if cuts.is_empty() {
+        return None;
+    }
+    let steering: Vec<Predicate> = cuts
+        .iter()
+        .map(|(derived, _)| Predicate::Compare {
+            left: ess_primitives::predicate::Operand::Derived(
+                derived.with_parent(identity.clone()),
+            ),
+            op: ess_primitives::predicate::CompareOp::Ne,
+            right: ess_primitives::predicate::Operand::Fact(identity.clone()),
+            kind: ess_primitives::predicate::CompareKind::Value,
+        })
+        .collect();
+    states.into_iter().find_map(|state| {
+        let (arrangement, ()) = subject_fact::search_within(
+            ir,
+            &subject.entity,
+            actors,
+            &steering,
+            distinction,
+            "subject",
+            &[],
+            |node| {
+                let parted =
+                    created_identity(ir, &node.steps, &node.instance).is_some_and(|created| {
+                        match created {
+                            Node::Text(text) => cuts
+                                .iter()
+                                .all(|(_, separator)| text.contains(separator.as_str())),
+                            _ => false,
+                        }
+                    });
+                Ok((node.state == *state && parted).then_some(()))
+            },
+        )
+        .ok()?;
+        Some(acted_on(arrangement, after))
+    })
+}
+
+/// Every `split_part` of the input field `field` one of `predicates` compares, with the separator
+/// it cuts at: the call itself, read through `input.<field>`.
+fn identity_cuts(
+    predicates: &[Predicate],
+    field: &str,
+) -> Vec<(ess_primitives::predicate::Derived, String)> {
+    fn walk(
+        predicate: &Predicate,
+        field: &str,
+        found: &mut Vec<(ess_primitives::predicate::Derived, String)>,
+    ) {
+        match predicate {
+            Predicate::All(children) | Predicate::Any(children) => {
+                for child in children {
+                    walk(child, field, found);
+                }
+            }
+            Predicate::Not(inner) => walk(inner, field, found),
+            Predicate::Compare { left, right, .. } => {
+                for operand in [left, right] {
+                    let ess_primitives::predicate::Operand::Derived(
+                        derived @ ess_primitives::predicate::Derived::Call(expr),
+                    ) = operand
+                    else {
+                        continue;
+                    };
+                    let Some((ess_primitives::expr::Expr::Read { path, .. }, separator, _)) =
+                        expr.split_part()
+                    else {
+                        continue;
+                    };
+                    let named = guard_input(path) == Some(field) && path.segments().len() == 2;
+                    let cut = (derived.clone(), separator.to_owned());
+                    if named && !found.contains(&cut) {
+                        found.push(cut);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for predicate in predicates {
+        walk(predicate, field, &mut found);
+    }
+    found
 }
 
 /// `input`, its fields the refusals of `steer` read sent so that none of them is selected on the
 /// addressed row `addressed` holds: each comparison of a refusal with the input grounded on the
 /// values the row holds ([`subject_fact::grounded`]) and searched beside the command's input
-/// guards, and the first candidate taken whose fields leave every refusal refuted and, where the
-/// related row `row` is arranged, `outcome` selected on it. `input` itself where it already
+/// guards, and the first candidate taken whose fields leave every refusal refuted, every
+/// input-guarded refusal answered before `outcome` refuted ([`answered_first_claims`]) and, where
+/// the related row `row` is arranged, `outcome` selected on it. `input` itself where it already
 /// leaves every refusal refuted; `None` where no candidate does.
+///
+/// A field such a refusal reads beside the row (`reader != caller.party` beside
+/// `to != input.reader`) is sent as the candidate holds it: with no row arranged, as for an
+/// `exists: false` branch, nothing else decided that refusal on the new value, and a scenario of
+/// `unknown-turn` was sent with the reader the addressed row names, not the caller's party.
 fn past_refusals(
     ir: &EssIr,
     (command, outcome, entity): (&ResolvedCommand, &ResolvedOutcome, &EntityHandle),
@@ -5649,6 +6132,14 @@ fn past_refusals(
     );
     let mut guards: Vec<&Predicate> = command.outcomes.iter().filter_map(input_guard).collect();
     guards.extend(grounded.iter());
+    let first = answered_first_claims(ir, command, outcome);
+    let refutes_first = |next: &BTreeMap<String, Node>| {
+        flatten(ir, command, next).is_ok_and(|facts| {
+            first
+                .iter()
+                .all(|guard| matches!(facts.decide(guard), crate::decision::Decision::Refuted(_)))
+        })
+    };
     let mut tried = candidates(ir, command, &guards, distinction).unwrap_or_default();
     tried.extend(candidates(ir, command, &guards, retry(distinction)).unwrap_or_default());
     tried.into_iter().find_map(|candidate| {
@@ -5660,6 +6151,7 @@ fn past_refusals(
             };
         }
         (addressed.answers(ir, command, steer.refusals, &next) == Truth::False
+            && refutes_first(&next)
             && row.is_none_or(|row| chooses(ir, command, outcome, entity, (row, None), &next)))
         .then_some(next)
     })
@@ -5838,6 +6330,7 @@ fn arranged_at_on(
             &setup.bound,
         );
         let mut fixed = subject_identity(ir, outcome, &setup);
+        fixed.extend(subject_read(ir, command, outcome, &setup));
         // The values a caller chose for the row this branch creates are fixed too, but for a field
         // naming a row — the arrangement owns those — and one already decided.
         if let Some(around) = around {
@@ -5920,6 +6413,39 @@ fn arranged_at_on(
     setup.source.insert(entity_ref(entity));
     prepend_beside(&mut setup, others);
     Ok(((setup, input, lonely), addressed))
+}
+
+/// The input field naming the row the branch acts on — `outcome`'s subject, or the one a sibling
+/// acts on where `outcome` names none — with the identity the arrangement created that row under,
+/// scalar or struct, where a predicate over a related row reads that input as `input.<field>`:
+/// the send names the row, so the predicate is decided on that identity and never on a value
+/// chosen apart from it (`docs/design/text-split-part.md`). Empty where no predicate reads it,
+/// and where the target mints the identity.
+fn subject_read(
+    ir: &EssIr,
+    command: &ResolvedCommand,
+    outcome: &ResolvedOutcome,
+    setup: &Setup,
+) -> BTreeMap<String, Node> {
+    let named = match &outcome.subject {
+        Some(subject) => match (&subject.instance, &setup.instance) {
+            (ResolvedInstance::Supplied { field }, Some(instance)) => {
+                Some((field.name.as_str(), instance))
+            }
+            _ => None,
+        },
+        None => acting(command)
+            .and_then(|(_, named)| setup.bound.get(named).map(|instance| (named, instance))),
+    };
+    let Some((field, instance)) = named else {
+        return BTreeMap::new();
+    };
+    if !reads_as_input(&predicates(command), field) {
+        return BTreeMap::new();
+    }
+    created_identity(ir, &setup.steps, instance)
+        .map(|identity| BTreeMap::from([(field.to_owned(), identity)]))
+        .unwrap_or_default()
 }
 
 /// The input field naming `outcome`'s subject, with the struct identity the arrangement created
@@ -6022,7 +6548,8 @@ fn own_arrangement_on(
             });
             let steered = steer
                 .zip(existing)
-                .and_then(|(steer, _)| steered_subject(ir, outcome, actors, distinction, steer));
+                .and_then(|(steer, _)| steered_subject(ir, outcome, actors, distinction, steer))
+                .or_else(|| parted_subject(ir, command, outcome, actors, distinction));
             let setup = match steered {
                 Some(steered) => steered,
                 None => super::prepare_subject(ir, outcome, actors, None, distinction)?,
@@ -7307,10 +7834,12 @@ fn with_row_where(
     // The input field this row is sent through, where an input guard reads it: the send names the
     // row, so the guard reads the identity the row was created under (beyond10x/ess#693). So does a
     // guard over a row beside reading that field: `tools` of a second row must name the identity
-    // this row is sent under, not one chosen before it.
-    let own_via = read(command)
-        .map(|(via, _)| via)
-        .filter(|via| guards_read(&guards, via) || beside_reads(around, via));
+    // this row is sent under, not one chosen before it. So does a predicate over this row reading
+    // that input as `input.<field>` (`split_part(input.unit_id, ":", 1) != input.plan_id`): it is
+    // decided on the identity the row is sent under, `docs/design/text-split-part.md`.
+    let own_via = read(command).map(|(via, _)| via).filter(|via| {
+        guards_read(&guards, via) || beside_reads(around, via) || reads_own_via(&predicates, via)
+    });
     let first = block_start(base, distinction);
     // The rows beside this one (beyond10x/ess#283): their comparisons with the input are tried
     // too, and an input is taken only where each leaves the branch to answer.
@@ -7387,10 +7916,16 @@ fn with_row_where(
         }
         Ok(inputs)
     };
+    // The rows passed over unsearched because no input selects `outcome` on them, while
+    // `passing` holds; see `found` below.
+    let passing = std::cell::Cell::new(true);
+    let passed_over: RefCell<Vec<Arrangement>> = RefCell::new(Vec::new());
     // On a row `admits` takes, the first input tried that selects `outcome` there — and, `strict`,
-    // witnesses every quantifier over a stored collection element by element.
+    // witnesses every quantifier over a stored collection element by element. `pass` lets a row
+    // on which no input selects `outcome` be passed over before its inputs are searched.
     let selecting_on = |node: &Arrangement,
-                        strict: bool|
+                        strict: bool,
+                        pass: bool|
      -> Result<Option<BTreeMap<String, Node>>, RefusalCause> {
         if !admits(node) {
             return Ok(None);
@@ -7407,6 +7942,14 @@ fn with_row_where(
             .collect();
         let literal = literal_instances(ir, node, &beside_steps);
         let node = literal.as_ref().unwrap_or(node);
+        // Every input tried would be refused here (design option D): the row is never the one
+        // found, and only its input search could have answered, with a failure.
+        if pass && passing.get() && refused_whatever_input(ir, command, outcome, entity, node) {
+            if chosen.is_none() {
+                passed_over.borrow_mut().push(node.clone());
+            }
+            return Ok(None);
+        }
         let picks = row_picks(ir, command, entity, node);
         // The input as it is sent: every field naming a row whose identity a guard reads holds
         // that row's identity — this row's, and each row's beside it (beyond10x/ess#693).
@@ -7515,9 +8058,10 @@ fn with_row_where(
         .collect();
     let passed: RefCell<Option<rewritten::Rewrite>> = RefCell::new(None);
     let selecting = |node: &Arrangement,
-                     strict: bool|
+                     strict: bool,
+                     pass: bool|
      -> Result<Option<BTreeMap<String, Node>>, RefusalCause> {
-        let found = selecting_on(node, strict)?;
+        let found = selecting_on(node, strict, pass)?;
         if found.is_some() {
             if let Some(rewrite) = rewritten::rewriting(ir, entity, &read, node, &before) {
                 passed.borrow_mut().get_or_insert(rewrite);
@@ -7534,6 +8078,12 @@ fn with_row_where(
         predicates.clone(),
         subject_fact::grounded_on_input(ir, entity, fixed, &predicates),
         own_via.map_or_else(Vec::new, |via| on_identity(ir, entity, &guards, via)),
+        // A predicate over this row reading the input it is sent through is carried onto the
+        // row's identity too, every other input held where the arrangement fixed it
+        // (`docs/design/text-split-part.md`).
+        own_via.map_or_else(Vec::new, |via| {
+            subject_fact::grounded_on_identity(ir, entity, fixed, &predicates, via.field())
+        }),
     ]
     .concat();
     // A search that finds no row meeting the guards decided on the identities sent — this row's,
@@ -7563,11 +8113,13 @@ fn with_row_where(
         )
     };
     // A row the deployment provides and no outcome creates is resolved as an entity fixture in
-    // each of its states (ess/33); one an outcome creates is arranged by it, as before.
+    // each of its states (ess/33); one an outcome creates is arranged by it, as before. That search
+    // stops at the first row whose input search fails, so it passes no row over unsearched: one
+    // row per state.
     let search = |hints: &[Predicate], strict: bool, under: subject_fact::Under<'_>| {
         if under.is_none() && super::provided::serves(ir, entity) {
             return super::provided::search(ir, entity, Distinction::further(first), |node| {
-                selecting(node, strict)
+                selecting(node, strict, false)
             });
         }
         subject_fact::search_under(
@@ -7578,7 +8130,7 @@ fn with_row_where(
             (Distinction::further(first), label.as_str()),
             arranging,
             under,
-            |node| selecting(node, strict),
+            |node| selecting(node, strict, true),
         )
     };
     // Where a quantifier over a stored collection of the row compares its elements with the input,
@@ -7619,10 +8171,24 @@ fn with_row_where(
     // Where no pin speaks for one, a row of an owned entity is searched for under the row a search
     // is advancing that owns it ([`subject_fact::holding`], beyond10x/ess#553): the review a seal
     // stores, filed under the incident it seals, whose own commands read that incident.
-    let found = match run(None) {
+    let attempt = || match run(None) {
         Ok(found) => Ok(found),
         Err(cause) => retry_under(ir, entity, (pins, known), cause, run),
     };
+    // A row passed over unsearched is never the one found, and a search of rows keeps a failed
+    // input search only as its cause where it finds no row: a row found is the row found trying
+    // every row. Where none is found and the input search of a row passed over fails, the cause
+    // could be that row's, so the search runs again trying every row.
+    let mut found = attempt();
+    if found.is_err()
+        && passed_over
+            .take()
+            .iter()
+            .any(|row| searched_inputs(row, &[]).is_err())
+    {
+        passing.set(false);
+        found = attempt();
+    }
     let (row, input) = found.map_err(|cause| match passed.take() {
         Some(rewrite) => rewritten::refused(command, outcome, entity, &rewrite, &cause),
         None => cause,
@@ -7654,27 +8220,42 @@ fn beside_reads(around: Option<Around<'_>>, via: &ResolvedRelatedVia) -> bool {
     let (Some(around), ResolvedRelatedVia::Input { field, .. }) = (around, via) else {
         return false;
     };
-    around.rows.iter().any(|row| {
-        predicates_over(around.command, row.via.field())
-            .iter()
-            .any(|predicate| {
-                predicate.fact_paths().iter().any(|path| {
-                    let segments: Vec<&str> = path.segments().iter().map(String::as_str).collect();
-                    match segments.split_first() {
-                        Some((root, rest))
-                            if *root == ess_domain::command::subject_fact::INPUT_NAMESPACE =>
-                        {
-                            if ess_domain::command::input_path::is_path(field) {
-                                ess_domain::command::input_path::reads_member(rest, field)
-                            } else {
-                                rest.first() == Some(&field.as_str())
-                            }
-                        }
-                        _ => false,
+    around
+        .rows
+        .iter()
+        .any(|row| reads_as_input(&predicates_over(around.command, row.via.field()), field))
+}
+
+/// Whether one of `predicates` over a row reads the input field `field` as `input.<field>`, whole
+/// or a member of it.
+fn reads_as_input(predicates: &[Predicate], field: &str) -> bool {
+    predicates.iter().any(|predicate| {
+        predicate.fact_paths().iter().any(|path| {
+            let segments: Vec<&str> = path.segments().iter().map(String::as_str).collect();
+            match segments.split_first() {
+                Some((root, rest))
+                    if *root == ess_domain::command::subject_fact::INPUT_NAMESPACE =>
+                {
+                    if ess_domain::command::input_path::is_path(field) {
+                        ess_domain::command::input_path::reads_member(rest, field)
+                    } else {
+                        rest.first() == Some(&field)
                     }
-                })
-            })
+                }
+                _ => false,
+            }
+        })
     })
+}
+
+/// Whether one of `predicates` over the row sent through `via` reads that input itself as
+/// `input.<field>`: the input names the row, so the predicate reads the identity the row was
+/// created under, never a value chosen apart from it (`docs/design/text-split-part.md`).
+fn reads_own_via(predicates: &[Predicate], via: &ResolvedRelatedVia) -> bool {
+    match via {
+        ResolvedRelatedVia::Input { field, .. } => reads_as_input(predicates, field),
+        ResolvedRelatedVia::Subject { .. } => false,
+    }
 }
 
 /// `input` with the field `via` reads holding the identity `row` was created under, as the send
