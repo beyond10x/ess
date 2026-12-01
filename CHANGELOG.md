@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `ess verify conform synthesize` no longer drives a run again with its `Optional` references left out where the caller chose a value for one of them, and writes the same suite. A row-set refusal steering a creator through one chosen input after another drove that run after each, and a downstream specification took 3.6 times as long as on 0.99.25.
+
 ## [0.99.26] — 2026-11-30
 
 ### Added
