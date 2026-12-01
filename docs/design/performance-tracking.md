@@ -84,13 +84,24 @@ with that label.
 
 ## The lane
 
-`.github/workflows/perf.yml` runs nightly, on a dispatch, on the pull request of every `queue/`
-head (a release candidate), on a pull request labelled `perf`, and from `release.yml` on the
-tagged commit. The release preparation waits for it. It is not part of `Gate` and runs no test.
+`.github/workflows/perf.yml` runs nightly, on a dispatch, on a pull request labelled `perf`, on
+every release candidate before it merges, and from `release.yml` on the tagged commit. A release
+candidate is a pull request that moves the workspace version (the `version` line of
+`[workspace.package]` in `Cargo.toml`), whatever its head is named: `ci.yml`'s `diff` job decides
+it from the merge commit against its base, a decision it cannot read counts as moved, and its
+`perf` job calls the lane on that merge commit with the inputs the release passes, so the
+benchmarks and thresholds are the same. `Gate` carries that job: it passes it only on success, or
+skipped on a pull request that keeps the version or on a run that is no pull request. Release run
+46548927353 (0.99.26) is why: the lane ran only after the merge, and it failed there. The release
+preparation waits for the lane too. It runs no test.
 
 On one runner it builds the commit's `ess`, then names the releases with `cargo xtask perf
-releases`. The last release is the newest version tag merged into `HEAD` that does not point at
-`HEAD`. The floors are those of the gate inputs. It downloads each release's Linux archive, checks
+releases`. The last release is the newest version tag merged into `HEAD^1`, the first parent of
+the commit under test: on a tag, the release before it; on a pull request's merge commit, the
+newest release of the base, never a tag the head carries (a hotfix is tagged before its pull
+request runs, and its release is not published yet), among the tags whose release is published: the lane
+lists them with the API first (`--published`), because a release run that failed leaves its tag on `main` and no archive
+(0.99.26). The floors are those of the gate inputs. It downloads each release's Linux archive, checks
 it against `SHA256SUMS`, and measures:
 
 1. each floor on its gate inputs;

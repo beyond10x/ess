@@ -1390,7 +1390,13 @@ fn the_gate_check_aggregates_every_lane_and_cannot_be_skipped() {
         2 * ARCHIVE_ATTEMPTS as u64 * ARCHIVE_ATTEMPT_MINUTES,
         "the shards' downloads are not {ARCHIVE_ATTEMPTS} {ARCHIVE_ATTEMPT_MINUTES}-minute attempts per archive"
     );
-    for id in gated_jobs(&ci) {
+    // A job that calls a reusable workflow takes no `timeout-minutes`; the called workflow's jobs
+    // carry their own (`perf.yml`'s, held by
+    // `the_synthesis_performance_lane_holds_release_candidates_and_nightly_runs_to_the_last_release`).
+    for id in gated_jobs(&ci)
+        .into_iter()
+        .filter(|id| ci["jobs"][id.as_str()]["uses"].is_null())
+    {
         let bound = if id == "test" { downloads + 45 } else { 30 };
         assert_eq!(
             ci["jobs"][id.as_str()]["timeout-minutes"].as_u64(),
@@ -5002,16 +5008,21 @@ fn a_plan_only_pull_request_skips_exactly_the_test_archives_and_the_test_shards(
 
 /// Whether the deciding job may decide at all for a run of `ci.yml` in `context`.
 fn plan_only_candidate(ci: &Value, context: &BTreeMap<&str, &str>) -> bool {
+    deciding_job_flag(ci, "PLAN_ONLY_CANDIDATE", context)
+}
+
+/// The deciding job's environment flag `variable` for a run of `ci.yml` in `context`.
+fn deciding_job_flag(ci: &Value, variable: &str, context: &BTreeMap<&str, &str>) -> bool {
     let job = &ci["jobs"][PLAN_ONLY_JOB];
-    let candidate = text(&job["env"]["PLAN_ONLY_CANDIDATE"]);
+    let candidate = text(&job["env"][variable]);
     assert!(
         !candidate.is_empty(),
-        "`{PLAN_ONLY_JOB}` sets no PLAN_ONLY_CANDIDATE"
+        "`{PLAN_ONLY_JOB}` sets no {variable}"
     );
     match evaluate(candidate, context) {
         ExpressionValue::Flag(flag) => flag,
         ExpressionValue::Text(other) => {
-            panic!("PLAN_ONLY_CANDIDATE `{candidate}` is `{other}`, not true or false")
+            panic!("{variable} `{candidate}` is `{other}`, not true or false")
         }
     }
 }
@@ -5166,7 +5177,11 @@ fn no_run_that_must_test_everything_or_stands_in_for_a_release_can_skip_for_a_pl
         steps.iter().any(|step| text(&step["id"]) == "plan-only"),
         "`{PLAN_ONLY_JOB}` has no `plan-only` step"
     );
-    for step in &steps {
+    // The checkout serves the `version` decision too, which every pull request makes
+    // (`a_pull_request_that_moves_the_version_runs_the_performance_lane_of_a_release`).
+    for step in steps.iter().filter(|step| {
+        text(&step["id"]) != "version" && !text(&step["uses"]).starts_with("actions/checkout@")
+    }) {
         assert_eq!(
             text(&step["if"]),
             PLAN_ONLY_STEP_IF,
@@ -5225,12 +5240,14 @@ fn no_run_that_must_test_everything_or_stands_in_for_a_release_can_skip_for_a_pl
 }
 
 /// Runs `Gate`'s step with the results `results` gives each job it needs, and `plan_only` as the
-/// deciding job's output, `slow` as its `slow` output. Returns whether it passed, and its log.
+/// deciding job's output, `slow` as its `slow` output and `version` as its `version` output.
+/// Returns whether it passed, and its log.
 fn run_gate(
     case: &Path,
     results: &BTreeMap<String, String>,
     plan_only: &str,
     slow: &str,
+    version: &str,
 ) -> (bool, String) {
     let ci = yaml(".github/workflows/ci.yml");
     let gate = &ci["jobs"]["gate"];
@@ -5250,6 +5267,8 @@ fn run_gate(
             plan_only.to_owned()
         } else if value == "${{ needs.diff.outputs.slow }}" {
             slow.to_owned()
+        } else if value == "${{ needs.diff.outputs.version }}" {
+            version.to_owned()
         } else {
             let need = value
                 .strip_prefix("${{ needs.")
@@ -5306,7 +5325,8 @@ fn the_gate_passes_skipped_test_jobs_only_for_a_plan_only_diff() {
     let mut wrong = Vec::new();
     let mut expect =
         |name: String, results: BTreeMap<String, String>, plan_only: &str, pass: bool| {
-            let (passed, log) = run_gate(&case.0, &results, plan_only, "");
+            // A pull request that moves the version, so a skipped `perf` has no reason either.
+            let (passed, log) = run_gate(&case.0, &results, plan_only, "", "true");
             if passed != pass {
                 wrong.push(format!("{name}: passed {passed}, expected {pass}\n{log}"));
             }
@@ -6596,7 +6616,7 @@ fn the_gate_passes_a_skipped_slow_job_only_when_the_diff_said_so() {
     };
     let mut wrong = Vec::new();
     let mut expect = |name: &str, changes: &[(&str, &str)], slow: &str, pass: bool| {
-        let (passed, log) = run_gate(&case.0, &with(changes), "", slow);
+        let (passed, log) = run_gate(&case.0, &with(changes), "", slow, "true");
         if passed != pass {
             wrong.push(format!("{name}: passed {passed}, expected {pass}\n{log}"));
         }
@@ -6641,6 +6661,402 @@ fn the_gate_passes_a_skipped_slow_job_only_when_the_diff_said_so() {
             "false",
             false,
         );
+    }
+    assert!(
+        wrong.is_empty(),
+        "Gate decides wrongly:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// The condition of `ci.yml`'s `perf` job: it runs only when the deciding job said the pull request
+/// moves the workspace version.
+const PERF_IF: &str = "${{ needs.diff.outputs.version == 'true' }}";
+
+/// The condition of the deciding job's `version` step: it decides on every pull request.
+const VERSION_STEP_IF: &str = "${{ env.VERSION_CANDIDATE == 'true' }}";
+
+fn version_decision_step(ci: &Value) -> &Value {
+    job_steps(&ci["jobs"][PLAN_ONLY_JOB])
+        .into_iter()
+        .find(|step| text(&step["id"]) == "version")
+        .expect("the deciding job has no `version` step")
+}
+
+/// The keys of a mapping.
+fn keys_of(value: &Value) -> BTreeSet<String> {
+    value
+        .as_mapping()
+        .into_iter()
+        .flatten()
+        .map(|(key, _)| text(key).to_owned())
+        .collect()
+}
+
+/// A pull request that moves the workspace version is a release candidate, whatever its head is
+/// named, and runs the synthesis performance lane before it merges (release run 46548927353 of
+/// 0.99.26 found a regression only after its pull request had merged green). `ci.yml`'s `perf`
+/// job calls `perf.yml` with the inputs the release's call passes, set to the merge commit the
+/// pull request tests, and with nothing else: the lane reads the same benchmarks and thresholds
+/// from `perf/benchmarks.yaml`. It waits for the deciding job, runs only on its `true`, and `Gate`
+/// carries it. The decision is made on every pull request, a `queue/` head's and a fork's
+/// included, and on no other run: a `main` push, the nightly run, a merge group and a call from
+/// `release.yml`, whose own `perf` job measures the tag.
+#[test]
+// One lane's wiring: the call, its condition, the decision's runs and the checkout it reads.
+#[allow(clippy::too_many_lines)]
+fn a_pull_request_that_moves_the_version_runs_the_performance_lane_of_a_release() {
+    let ci = yaml(".github/workflows/ci.yml");
+    let release = yaml(".github/workflows/release.yml");
+    let job = &ci["jobs"]["perf"];
+    assert!(job.is_mapping(), "ci.yml has no `perf` job");
+    assert_eq!(
+        text(&job["uses"]),
+        "./.github/workflows/perf.yml",
+        "the `perf` job calls something besides the performance lane"
+    );
+    assert_eq!(
+        keys_of(job),
+        BTreeSet::from(["if", "needs", "uses", "with"].map(str::to_owned)),
+        "the call sets something besides its condition, its wait and its inputs"
+    );
+    let inputs = |job: &Value| -> BTreeMap<String, String> {
+        job["with"]
+            .as_mapping()
+            .into_iter()
+            .flatten()
+            .map(|(name, value)| (text(name).to_owned(), scalar(value)))
+            .collect()
+    };
+    let ours = inputs(job);
+    let theirs = inputs(&release["jobs"]["perf"]);
+    assert_eq!(
+        ours.keys().collect::<Vec<_>>(),
+        theirs.keys().collect::<Vec<_>>(),
+        "a pull request passes the lane other inputs than the release does"
+    );
+    assert_eq!(
+        ours,
+        BTreeMap::from([("checkout-ref".to_owned(), "${{ github.sha }}".to_owned())]),
+        "the lane measures something besides the merge commit the pull request tests"
+    );
+    assert_eq!(
+        needs_of(job),
+        BTreeSet::from([PLAN_ONLY_JOB.to_owned()]),
+        "the `perf` job does not wait for the version decision alone"
+    );
+    assert_eq!(text(&job["if"]), PERF_IF);
+    for (output, runs) in [("true", true), ("false", false), ("", false)] {
+        let context = BTreeMap::from([("needs.diff.outputs.version", output)]);
+        assert_eq!(
+            evaluate(PERF_IF, &context).truthy(),
+            runs,
+            "a version decision of `{output}` runs the lane {}",
+            !runs
+        );
+    }
+    assert!(
+        needs_of(&ci["jobs"]["gate"]).contains("perf"),
+        "Gate does not carry the performance lane"
+    );
+
+    let diff = &ci["jobs"][PLAN_ONLY_JOB];
+    assert_eq!(
+        text(&diff["outputs"]["version"]),
+        "${{ steps.version.outputs.version }}",
+        "`{PLAN_ONLY_JOB}` reports a `version` decision its `version` step did not make"
+    );
+    assert_eq!(
+        text(&version_decision_step(&ci)["if"]),
+        VERSION_STEP_IF,
+        "the `version` step decides on something besides the version candidate"
+    );
+    let (_, checkout) = step_using(diff, "actions/checkout").expect("the deciding job checks out");
+    let checkout_if = text(&checkout["if"]);
+
+    let (own, commit) = (RUN_OWN, RUN_COMMIT);
+    let runs = [
+        ("push", "", "", "", false),
+        ("schedule", "", "", "", false),
+        ("merge_group", "", "", "", false),
+        ("push", "", "", commit, false),
+        ("workflow_dispatch", "", "", commit, false),
+        ("workflow_dispatch", "", "", "", false),
+        ("pull_request", "feat/x", own, commit, false),
+        ("pull_request", "integration/0.99.26", own, "", true),
+        ("pull_request", "hotfix/0.99.27", own, "", true),
+        ("pull_request", "queue/pr-119", own, "", true),
+        ("pull_request", "queue/pr-119", "fork/repository", "", true),
+        ("pull_request", "main", "fork/repository", "", true),
+    ];
+    let mut wrong = Vec::new();
+    for (event, head_ref, repository, checkout, expected) in runs {
+        let mut context = ci_context(event, head_ref, repository, checkout);
+        let decides = deciding_job_flag(&ci, "VERSION_CANDIDATE", &context);
+        if decides != expected {
+            wrong.push(format!(
+                "{event} {head_ref} {repository} `{checkout}`: decides {decides}, expected {expected}"
+            ));
+        }
+        let plan_only = plan_only_candidate(&ci, &context);
+        context.insert(
+            "env.PLAN_ONLY_CANDIDATE",
+            if plan_only { "true" } else { "false" },
+        );
+        context.insert(
+            "env.VERSION_CANDIDATE",
+            if decides { "true" } else { "false" },
+        );
+        if evaluate(checkout_if, &context).truthy() != (plan_only || decides) {
+            wrong.push(format!(
+                "{event} {head_ref} {repository} `{checkout}`: the checkout does not run exactly \
+                 when a decision does"
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the version decision runs wrongly:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// The version decision is `true` when the workspace version of the merge commit — the one
+/// `version = "…"` line of the root `Cargo.toml` — differs from its first parent's, the base the
+/// pull request merges into. Another line of the manifest, a member's version and any other path
+/// leave it `false`. Anything the step cannot read decides `true`: an error runs the lane.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn the_version_decision_is_the_workspace_version_of_the_merge_commit_against_its_base() {
+    fn manifest(version: &str, rust_version: &str, extra: &str) -> String {
+        format!(
+            "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.package]\nversion = \
+             \"{version}\"\nedition = \"2021\"\nlicense = \"MIT\"\nrepository = \
+             \"https://example.org/ess\"\nrust-version = \"{rust_version}\"\n\n\
+             [workspace.dependencies]\nserde = \"1\"\n{extra}"
+        )
+    }
+    let case = Scratch::new("version-decision");
+    let origin = case.0.join("origin");
+    fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "--quiet", "--initial-branch=main"]);
+    let write = |path: &str, contents: &str| {
+        let file = origin.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, contents).unwrap();
+    };
+    let member = |version: &str| format!("[package]\nname = \"a\"\nversion = \"{version}\"\n");
+    write("Cargo.toml", &manifest("0.9.0", "1.85", ""));
+    write("crates/a/Cargo.toml", &member("1.0.0"));
+    write("docs/x.md", "docs");
+    git(&origin, &["add", "--all"]);
+    git(&origin, &["commit", "--quiet", "--message", "base"]);
+    let base = git(&origin, &["rev-parse", "HEAD"]);
+    write("crates/b.rs", "b");
+    git(&origin, &["add", "--all"]);
+    git(
+        &origin,
+        &["commit", "--quiet", "--message", "main moves on"],
+    );
+
+    let cases: Vec<(&str, PlanChange<'_>, &str)> = vec![
+        (
+            "the version bumped",
+            Box::new(|| write("Cargo.toml", &manifest("0.10.0", "1.85", ""))),
+            "true",
+        ),
+        (
+            "a patch release",
+            Box::new(|| write("Cargo.toml", &manifest("0.9.1", "1.85", ""))),
+            "true",
+        ),
+        (
+            "the rust-version only",
+            Box::new(|| write("Cargo.toml", &manifest("0.9.0", "1.86", ""))),
+            "false",
+        ),
+        (
+            "a dependency of the manifest",
+            Box::new(|| write("Cargo.toml", &manifest("0.9.0", "1.85", "toml = \"1\"\n"))),
+            "false",
+        ),
+        (
+            "a member's own version",
+            Box::new(|| write("crates/a/Cargo.toml", &member("1.0.1"))),
+            "false",
+        ),
+        (
+            "docs only",
+            Box::new(|| write("docs/x.md", "changed")),
+            "false",
+        ),
+        ("no change", Box::new(|| {}), "false"),
+        (
+            "a manifest with two versions",
+            Box::new(|| {
+                write(
+                    "Cargo.toml",
+                    &manifest("0.9.0", "1.85", "\n[package]\nversion = \"0.9.0\"\n"),
+                );
+            }),
+            "true",
+        ),
+        (
+            "the manifest deleted",
+            Box::new(|| {
+                git(&origin, &["rm", "--quiet", "Cargo.toml"]);
+            }),
+            "true",
+        ),
+    ];
+
+    let mut wrong = Vec::new();
+    for (index, (name, change, expected)) in cases.iter().enumerate() {
+        let branch = format!("case-{index}");
+        git(&origin, &["checkout", "--quiet", "-b", &branch, &base]);
+        change();
+        git(&origin, &["add", "--all"]);
+        git(
+            &origin,
+            &["commit", "--quiet", "--allow-empty", "--message", name],
+        );
+        git(&origin, &["checkout", "--quiet", "--detach", "main"]);
+        git(
+            &origin,
+            &["merge", "--quiet", "--no-ff", "--message", name, &branch],
+        );
+        git(&origin, &["branch", &format!("merge-{index}"), "HEAD"]);
+        let checkout = plan_only_checkout(&case.0, &origin, &format!("merge-{index}"), 2);
+        let (decision, log) = run_plan_only_step(&case.0, &checkout, "version");
+        if decision != *expected {
+            wrong.push(format!("{name}: {decision}, expected {expected}\n{log}"));
+        }
+    }
+
+    // A base without the manifest: a pull request that adds it is compared with nothing.
+    git(&origin, &["checkout", "--quiet", "--detach", &base]);
+    git(&origin, &["rm", "--quiet", "Cargo.toml"]);
+    git(&origin, &["commit", "--quiet", "--message", "no manifest"]);
+    let manifestless = git(&origin, &["rev-parse", "HEAD"]);
+    git(&origin, &["checkout", "--quiet", "-b", "adds-the-manifest"]);
+    write("Cargo.toml", &manifest("0.9.0", "1.85", ""));
+    git(&origin, &["add", "--all"]);
+    git(&origin, &["commit", "--quiet", "--message", "adds it"]);
+    git(&origin, &["checkout", "--quiet", "--detach", &manifestless]);
+    git(
+        &origin,
+        &[
+            "merge",
+            "--quiet",
+            "--no-ff",
+            "--message",
+            "adds",
+            "adds-the-manifest",
+        ],
+    );
+    git(&origin, &["branch", "merge-bare", "HEAD"]);
+
+    let shallow = plan_only_checkout(&case.0, &origin, "merge-0", 1);
+    let plain = plan_only_checkout(&case.0, &origin, "case-0", 2);
+    let added = plan_only_checkout(&case.0, &origin, "merge-bare", 2);
+    let empty = case.0.join("no-repository");
+    fs::create_dir_all(&empty).unwrap();
+    for (name, checkout) in [
+        ("a checkout without the base", shallow),
+        ("a head that is no merge commit", plain),
+        ("a base without the manifest", added),
+        ("no repository", empty),
+    ] {
+        let (decision, log) = run_plan_only_step(&case.0, &checkout, "version");
+        if decision != "true" {
+            wrong.push(format!("{name}: {decision}, expected true\n{log}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the version step decides wrongly:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// `Gate` requires the performance lane on a pull request that moves the version and passes it
+/// only on its success. It passes the lane skipped only when the deciding job succeeded and either
+/// said the pull request keeps the version, or made no version decision because the run is no
+/// pull request (`release.yml` runs the lane on the tag), and it says which in its log.
+#[test]
+fn the_gate_passes_a_skipped_performance_lane_only_when_the_version_stays_or_no_pull_request_runs()
+{
+    let ci = yaml(".github/workflows/ci.yml");
+    let needs = needs_of(&ci["jobs"]["gate"]);
+    assert!(needs.contains("perf"), "Gate does not need `perf`");
+    let case = Scratch::new("perf-gate");
+    let with = |changes: &[(&str, &str)]| {
+        let mut results: BTreeMap<String, String> = needs
+            .iter()
+            .map(|need| (need.clone(), "success".to_owned()))
+            .collect();
+        for (job, result) in changes {
+            results.insert((*job).to_owned(), (*result).to_owned());
+        }
+        results
+    };
+    let mut wrong = Vec::new();
+    let mut expect = |name: &str, changes: &[(&str, &str)], version: &str, pass: bool| {
+        let (passed, log) = run_gate(&case.0, &with(changes), "", "", version);
+        if passed != pass {
+            wrong.push(format!("{name}: passed {passed}, expected {pass}\n{log}"));
+        }
+        log
+    };
+    expect("the lane passed on a moved version", &[], "true", true);
+    for result in ["failure", "cancelled", "skipped"] {
+        expect(
+            &format!("the lane {result} on a moved version"),
+            &[("perf", result)],
+            "true",
+            false,
+        );
+    }
+    let kept = expect(
+        "the lane skipped on a kept version",
+        &[("perf", "skipped")],
+        "false",
+        true,
+    );
+    assert!(
+        kept.contains(
+            "the perf job was skipped because the pull request does not change the workspace \
+             version"
+        ),
+        "Gate does not say why `perf` was skipped on a kept version: {kept}"
+    );
+    let none = expect(
+        "the lane skipped on a run that is no pull request",
+        &[("perf", "skipped")],
+        "",
+        true,
+    );
+    assert!(
+        none.contains("the perf job was skipped because the run is no pull request"),
+        "Gate does not say why `perf` was skipped without a decision: {none}"
+    );
+    for version in ["false", ""] {
+        for result in ["failure", "cancelled"] {
+            expect(
+                &format!("the lane {result} on version `{version}`"),
+                &[("perf", result)],
+                version,
+                false,
+            );
+        }
+        for result in ["failure", "cancelled", "skipped"] {
+            expect(
+                &format!("diff {result} and the lane skipped on version `{version}`"),
+                &[("perf", "skipped"), ("diff", result)],
+                version,
+                false,
+            );
+        }
     }
     assert!(
         wrong.is_empty(),
@@ -8088,11 +8504,12 @@ fn assert_the_archive_jobs_have_the_shards_compilers(ci: &Value) {
 }
 
 /// The synthesis performance lane (`perf.yml`, `docs/design/performance-tracking.md`) runs on every
-/// release candidate — the pull request of a `queue/` head of this repository, and the release
-/// workflow on the tagged commit — nightly, on a dispatch, and on a pull request labelled `perf`;
-/// on no other pull request. It is no job of `ci.yml`, so `Gate` neither runs nor carries it,
-/// and the release's preparation waits for it. It measures the commit, the last release and the floor
-/// releases on one runner, from checked downloads, and fails on `perf synth --compare`.
+/// release candidate — through `ci.yml`'s `perf` job on a pull request that moves the workspace
+/// version (`a_pull_request_that_moves_the_version_runs_the_performance_lane_of_a_release`), and
+/// from the release workflow on the tagged commit — nightly, on a dispatch, and on a pull request
+/// labelled `perf`; on no other pull request of its own. No step of `ci.yml` measures, and the
+/// release's preparation waits for the lane. It measures the commit, the last release and the
+/// floor releases on one runner, from checked downloads, and fails on `perf synth --compare`.
 #[test]
 // One lane's whole contract: triggers, the job's condition, its steps and the release's wait.
 #[allow(clippy::too_many_lines)]
@@ -8168,7 +8585,8 @@ fn the_synthesis_performance_lane_holds_release_candidates_and_nightly_runs_to_t
             "",
             true,
         ),
-        ("pull_request", "", "queue/pr-119", own, "", true),
+        // A release candidate runs the lane through `ci.yml`'s call, whatever its head is named.
+        ("pull_request", "", "queue/pr-119", own, "", false),
         (
             "pull_request",
             "",
@@ -8176,6 +8594,15 @@ fn the_synthesis_performance_lane_holds_release_candidates_and_nightly_runs_to_t
             "fork/repository",
             "",
             false,
+        ),
+        // `ci.yml`'s call on a pull request that moves the version.
+        (
+            "pull_request",
+            "3ec2deb977bb19c292a611dcf92a3e676352864a",
+            "integration/0.99.26",
+            own,
+            "",
+            true,
         ),
         ("pull_request", "", "feat/x", own, "perf", true),
         (
@@ -8225,6 +8652,12 @@ fn the_synthesis_performance_lane_holds_release_candidates_and_nightly_runs_to_t
         wrong.join("\n")
     );
 
+    assert_eq!(
+        job["timeout-minutes"].as_u64(),
+        Some(150),
+        "the lane is not bounded at 150 minutes, the bound `ci.yml`'s call cannot set"
+    );
+
     let steps: Vec<&Value> = job["steps"].as_sequence().into_iter().flatten().collect();
     let (_, checkout) = step_using(job, "actions/checkout").expect("the lane checks out");
     assert_eq!(
@@ -8262,6 +8695,13 @@ fn the_synthesis_performance_lane_holds_release_candidates_and_nightly_runs_to_t
          and the commit, and compares, in that order"
     );
     assert!(
+        scripts[named].contains("/releases\"")
+            && scripts[named].contains("perf releases --published"),
+        "the last release is named among the tags whose release is published; a tag whose release \
+         run failed has no archive to download: {}",
+        scripts[named]
+    );
+    assert!(
         scripts[compare].contains("baseline.json")
             && scripts[compare].contains("head.json")
             && scripts[compare].contains("--floor"),
@@ -8275,7 +8715,7 @@ fn the_synthesis_performance_lane_holds_release_candidates_and_nightly_runs_to_t
         scripts[head]
     );
 
-    // `Gate` neither waits for the lane nor carries it.
+    // `ci.yml` measures nothing itself: its `perf` job calls this workflow.
     for (id, job) in ci["jobs"].as_mapping().into_iter().flatten() {
         let steps = job["steps"].as_sequence().into_iter().flatten();
         for step in steps {

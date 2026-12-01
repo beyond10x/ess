@@ -2,7 +2,25 @@
 
 ## [Unreleased]
 
+## [0.99.27] — 2026-12-01
+
+### Added
+
+- A pull request that changes the workspace version runs the synthesis performance lane before it merges, whatever its head branch is named, and `Gate` needs its result. The lane ran on a release candidate only for a `queue/` head, so a release pull request merged green and the tag's release run failed it after the merge. The lane measures against the newest published release merged into the base, so a tag whose release run failed (`0.99.26`) is passed over (`cargo xtask perf releases --published`).
+
+### Changed
+
+- Carries every change of 0.99.26, which was not published because its release run failed the synthesis performance lane: `split_part` and the `when_related` bare-word refusal of `ess/40`, and the synthesis fixes below and under 0.99.26.
+
+### Fixed
+
+- `ess verify conform synthesize` no longer drives a run again with its `Optional` references left out where the caller chose a value for one of them, and writes the same suite. A row-set refusal steering a creator through one chosen input after another drove that run after each, and a downstream specification took 3.6 times as long as on 0.99.25.
+
+Language: 0 general, 0 one-to-one, 0 part (general share 0%; cumulative 17%).
+
 ## [0.99.26] — 2026-11-30
+
+The tag `0.99.26` was not published: its release run failed the synthesis performance lane, and 0.99.27 carries all of it.
 
 ### Added
 

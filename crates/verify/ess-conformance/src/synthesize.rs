@@ -3765,6 +3765,15 @@ pub fn failed_beside_arrangements<R>(run: impl FnOnce() -> R) -> (R, (u64, u64))
     related_guard::strict_beside_refusals(run)
 }
 
+/// What `run` returns, and how many runs of a command reading several rows were driven on this
+/// thread while it ran with their `Optional` input references left out, after the strict search
+/// and the branch's own scenario found none: the work a test bounds where a wall-clock bound would
+/// depend on the machine. Not part of the suite.
+#[doc(hidden)]
+pub fn left_out_runs<R>(run: impl FnOnce() -> R) -> (R, u64) {
+    related_guard::left_out_runs(run)
+}
+
 /// What `run` returns, how many rows of creating branches it asked for on this thread, and how
 /// many of them were made rather than answered from what the synthesis made before: the work a
 /// test bounds. Not part of the suite.
