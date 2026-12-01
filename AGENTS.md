@@ -122,6 +122,14 @@ once, as `plan` and `tested` at the top of the `plan-only` step. `ci_lanes.rs` r
 and `Gate`'s step against canned inputs, and fails when an archived test reads the plan store
 outside `.engineering/repro/`.
 
+**A pull request that changes the version runs the performance lane, and `Gate` carries it.** On
+every pull request the `version` step of `diff` compares the workspace version in `Cargo.toml` at
+the merge commit with its base's; when it moved, or the step cannot read it, the `perf` job calls
+`perf.yml` on that merge commit with the inputs `release.yml` passes, so the benchmarks and
+thresholds are the release's (`docs/design/performance-tracking.md`). `Gate` passes `perf` only on
+success, or skipped when the version stays or the run is no pull request, and says which. Release
+run 46548927353 (0.99.26) failed the lane after its pull request had merged green.
+
 **Every test-running step has a limit, and so has every test** (the organization rule `Tests stay
 fast`; story:the-test-step-meets-the-test-budget). Each task that runs tests in a lane runs its
 test command as `{{.TEST_STEP}} <task> <seconds> <command>` (`TEST_STEP` in `Taskfile.yml`), locally
@@ -269,9 +277,9 @@ stories and ends in one release.
 commit's `ess`, the last release and each gate input's floor release on one runner over
 `perf/benchmarks.yaml`, and fails when time per scenario or peak memory grows over the set's
 threshold, when a gate input costs more than twice its floor per scenario, or when a synthesis
-does not finish. It runs on every `queue/` head's pull request, nightly, on a dispatch, on a pull
-request labelled `perf` and in `release.yml`, whose preparation waits for it; it is not part of
-`Gate`. The release preparation commit appends the release's line to `perf/synthesis.jsonl`
+does not finish. It runs on every pull request that changes the version, whose `Gate` carries it
+(§ Gate), nightly, on a dispatch, on a pull request labelled `perf` and in `release.yml`, whose
+preparation waits for it. The release preparation commit appends the release's line to `perf/synthesis.jsonl`
 (`cargo build --release --locked -p ess-cli --bin ess`, then `cargo xtask perf synth --ess
 target/release/ess --record`). Locally, `cargo xtask perf synth --set neutral` is the fast check and
 `--compare <old> <new>` holds two records to each other (`docs/design/performance-tracking.md`).

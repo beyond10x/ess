@@ -9,7 +9,9 @@
 #   build-tests        test-archive-workspace: the workspace test binaries, compiled once, in two archives
 #   build-feature-off  test-archive-feature-off: the feature-off test binaries, beside it
 #   test (m/20)        test-shard: part k/10 of workspace group a or b; test-feature-off: slice m/20
-#   diff               whether a pull request changes only the plan store, which skips the three above
+#   diff               whether a pull request changes only the plan store, which skips the three above,
+#                      and whether it moves the workspace version
+#   perf               the synthesis performance lane (`perf.yml`) on a pull request that moves it
 #
 # `crates/edge/ess-xtask/tests/ci_lanes.rs` fails when a step of `task check` runs in no job, when
 # the shards leave a partition unrun, or when `Gate` does not carry a job's result.
@@ -63,21 +65,28 @@ jobs:
   # On the same runs its `synthesis` step decides whether the slow lane runs the synthesis sweeps:
   # `false` when the synthesis sources stamp is the base's and no file holding a sweep changed;
   # anything it cannot read decides `true`, and every other run leaves it empty and runs them.
+  # On every pull request, a `queue/` head's and a fork's included, its `version` step decides
+  # whether the merge commit moves the workspace version against its base, which starts `perf`;
+  # anything it cannot read decides `true`. Every other run leaves it empty: release.yml measures
+  # the tag itself.
   diff:
     name: Changed paths
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       PLAN_ONLY_CANDIDATE: ${{ inputs.checkout-ref == '' && github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'queue/') && github.event.pull_request.head.repo.full_name == github.repository) }}
+      VERSION_CANDIDATE: ${{ inputs.checkout-ref == '' && github.event_name == 'pull_request' }}
     outputs:
       plan-only: ${{ steps.plan-only.outputs.plan-only }}
       slow: ${{ steps.slow.outputs.slow }}
       synthesis: ${{ steps.synthesis.outputs.synthesis }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: ${{ env.PLAN_ONLY_CANDIDATE == 'true' }}
+        if: ${{ env.PLAN_ONLY_CANDIDATE == 'true' || env.VERSION_CANDIDATE == 'true' }}
         with:
-          # The merge commit and its parents, trees only: the diff names paths and reads no file.
+          # The merge commit and its parents, trees only: the diff names paths, and the `version`
+          # step fetches the one base blob it reads, `Cargo.toml`, when it reads it.
           fetch-depth: 2
           filter: blob:none
           sparse-checkout: .github
@@ -212,6 +221,57 @@ jobs:
             decide true "running the synthesis sweeps: $path holds a sweep and changed"
           done < "$list"
           decide false "skipping the synthesis sweeps: $stamp is the base's and no file that holds a sweep changed"
+
+      - name: Decide whether the pull request moves the workspace version
+        id: version
+        if: ${{ env.VERSION_CANDIDATE == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A pull request that moves the workspace version is a release candidate, whatever its
+          # head is named, and runs the synthesis performance lane before it merges. The version
+          # is the one `version = "…"` line of the root manifest, `[workspace.package]`'s.
+          manifest=Cargo.toml
+          decide() {
+            echo "$2"
+            echo "version=$1" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          # Prints the workspace version at commit $1; fails when there is not exactly one.
+          version_at() {
+            local found
+            found=$(git show "$1:$manifest" 2> /dev/null | sed -n 's/^version = "\(.*\)"$/\1/p') \
+              || return 1
+            if [ -z "$found" ] || [ "$(printf '%s\n' "$found" | wc -l)" -ne 1 ]; then
+              return 1
+            fi
+            printf '%s\n' "$found"
+          }
+          parents=$(git rev-list --parents --max-count=1 HEAD 2> /dev/null) \
+            || decide true "running the performance lane: HEAD cannot be read"
+          read -r -a commits <<< "$parents"
+          [ "${#commits[@]}" -eq 3 ] \
+            || decide true "running the performance lane: HEAD is not the two-parent merge commit of a pull request"
+          base=$(version_at HEAD^1) \
+            || decide true "running the performance lane: the base's $manifest declares no single workspace version"
+          head=$(version_at HEAD) \
+            || decide true "running the performance lane: HEAD's $manifest declares no single workspace version"
+          [ "$base" = "$head" ] \
+            || decide true "running the performance lane: the pull request moves the workspace version from $base to $head"
+          decide false "skipping the performance lane: the workspace version stays $head"
+
+  # The synthesis performance lane (`perf.yml`, docs/design/performance-tracking.md) on a pull
+  # request that moves the workspace version, so a release candidate is held to the last release
+  # before it merges, not only on its tag. It measures the merge commit the pull request tests and
+  # passes the lane what release.yml's call passes and nothing else, so the benchmarks and the
+  # thresholds are the release's, `perf/benchmarks.yaml`. Every other run skips it, and `Gate`
+  # passes it skipped only on a decision that the version stays or on a run that made none.
+  perf:
+    needs: [diff]
+    if: ${{ needs.diff.outputs.version == 'true' }}
+    uses: ./.github/workflows/perf.yml
+    with:
+      checkout-ref: ${{ github.sha }}
 
   checks:
     name: Checks
@@ -963,11 +1023,13 @@ jobs:
 
   gate:
     name: Gate
-    needs: [diff, checks, build-tests, build-feature-off, test, slow, transport-network, msrv]
+    needs: [diff, checks, build-tests, build-feature-off, test, slow, transport-network, msrv, perf]
     # A skipped required check reads as passing, so this runs whatever the jobs did and fails
     # unless every one of them succeeded. The exceptions are the three jobs a plan-only pull
-    # request skips (`diff`), skipped when `diff` succeeded and said so, and `slow`, skipped when
-    # `diff` succeeded and said that no changed path can reach a slow test.
+    # request skips (`diff`), skipped when `diff` succeeded and said so, `slow`, skipped when
+    # `diff` succeeded and said that no changed path can reach a slow test, and `perf`, skipped
+    # when `diff` succeeded and said the version stays or made no version decision, which only a
+    # run that is no pull request does.
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -984,6 +1046,8 @@ jobs:
           SLOW_SKIPPABLE: ${{ needs.diff.outputs.slow }}
           TRANSPORT_NETWORK: ${{ needs.transport-network.result }}
           MSRV: ${{ needs.msrv.result }}
+          PERF: ${{ needs.perf.result }}
+          VERSION: ${{ needs.diff.outputs.version }}
         run: |
           status=0
           plan_only=false
@@ -991,7 +1055,7 @@ jobs:
             plan_only=true
             echo "diff decided that the pull request changes only plan-only paths"
           fi
-          for job in "diff=$DIFF" "checks=$CHECKS" "build-tests=$BUILD_TESTS" "build-feature-off=$BUILD_FEATURE_OFF" "test=$TEST" "slow=$SLOW" "transport-network=$TRANSPORT_NETWORK" "msrv=$MSRV"; do
+          for job in "diff=$DIFF" "checks=$CHECKS" "build-tests=$BUILD_TESTS" "build-feature-off=$BUILD_FEATURE_OFF" "test=$TEST" "slow=$SLOW" "transport-network=$TRANSPORT_NETWORK" "msrv=$MSRV" "perf=$PERF"; do
             echo "$job"
             name="${job%%=*}"
             result="${job#*=}"
@@ -1010,6 +1074,18 @@ jobs:
               case "$name" in
                 slow)
                   echo "the slow job was skipped because no changed path can reach a slow test"
+                  continue
+                  ;;
+              esac
+            fi
+            if [ "$result" = skipped ] && [ "$DIFF" = success ] && [ "$name" = perf ]; then
+              case "$VERSION" in
+                false)
+                  echo "the perf job was skipped because the pull request does not change the workspace version"
+                  continue
+                  ;;
+                "")
+                  echo "the perf job was skipped because the run is no pull request; release.yml runs the lane on the tag"
                   continue
                   ;;
               esac

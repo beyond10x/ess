@@ -4,9 +4,9 @@
 # last release and to the floors with `cargo xtask perf synth --compare`. It fails on a regression
 # and on a synthesis that does not finish.
 #
-# It runs nightly, on a manual dispatch, on the pull request of a `queue/` head of this repository
-# (every release candidate), on a pull request labelled `perf`, and inside the release workflow,
-# whose preparation waits for it. It is not part of `Gate` and runs no test.
+# It runs nightly, on a manual dispatch, on a pull request labelled `perf`, from `ci.yml` on a pull
+# request that moves the workspace version (every release candidate, whose `Gate` carries it), and
+# inside the release workflow, whose preparation waits for it. It runs no test.
 # `crates/edge/ess-xtask/tests/ci_lanes.rs` holds when it runs and what it compares.
 name: Synthesis performance
 
@@ -19,7 +19,7 @@ on:
   workflow_call:
     inputs:
       checkout-ref:
-        description: Exact tag or commit to measure when called by the release workflow.
+        description: Exact tag or commit to measure when called by the release or the CI workflow.
         required: false
         type: string
         default: ""
@@ -37,7 +37,7 @@ env:
 jobs:
   synthesis:
     name: Synthesis performance
-    if: ${{ inputs.checkout-ref != '' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (startsWith(github.head_ref, 'queue/') && github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'perf')) }}
+    if: ${{ inputs.checkout-ref != '' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'perf') }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
