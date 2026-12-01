@@ -144,6 +144,11 @@ pub(super) const STATE: &[(&str, &str, Handling)] = &[
         "FIXED_TRIED",
         Handling::Counter,
     ),
+    (
+        "synthesize/related_guard.rs",
+        "LEFT_OUT_DRIVEN",
+        Handling::Counter,
+    ),
     ("synthesize/related_guard.rs", "OWN_OPEN", Handling::Scope),
     (
         "synthesize/related_guard.rs",
@@ -524,6 +529,7 @@ work! {
     companion_searched: u64 = related_guard::taken_companion_work().1;
     fixed_searched: u64 = related_guard::taken_fixed_tried().0;
     fixed_tried: u64 = related_guard::taken_fixed_tried().1;
+    left_out_driven: u64 = related_guard::taken_left_out_driven();
     own_overlay_built: u64 = related_guard::taken_own_overlay_work().0;
     own_overlay_asked_at_the_bound: u64 = related_guard::taken_own_overlay_work().1;
     own_overlay_asked: u64 = related_guard::taken_own_overlay_work().2;
@@ -585,6 +591,7 @@ impl Work {
         "synthesize/related_guard.rs:BESIDE_CHECKS",
         "synthesize/related_guard.rs:COMPANION_WORK",
         "synthesize/related_guard.rs:FIXED_TRIED",
+        "synthesize/related_guard.rs:LEFT_OUT_DRIVEN",
         "synthesize/related_guard.rs:OWN_OVERLAY_WORK",
         "synthesize/related_guard.rs:OWN_WORK",
         "synthesize/related_guard.rs:STRICT_REFUSED",
@@ -639,6 +646,7 @@ impl Work {
         related_guard::add_beside_checks(self.beside_checks);
         related_guard::add_companion_work((self.companion_asked, self.companion_searched));
         related_guard::add_fixed_tried((self.fixed_searched, self.fixed_tried));
+        related_guard::add_left_out_driven(self.left_out_driven);
         related_guard::add_own_overlay_work((
             self.own_overlay_built,
             self.own_overlay_asked_at_the_bound,
