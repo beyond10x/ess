@@ -354,15 +354,15 @@ is refused as `ESS-AUTHOR-042`, naming the field and the branch that mints it:
 ```
 
 The same holds for an error's fields, a member of a struct the outcome fills member by member,
-`{input: f, else: {generated: true}}` where the act sends no `f`, `{generated: true, present:
-true}`, and a view row's stored field every branch the scenario reaches mints, also through
-`{payload: <Event>.<field>}`. In an event's payload or an error's fields, drop the field, and the
-suite still checks its presence and type there, or relate it with `capture:` on the event. In a
-view row, which a read checks only as claimed, drop the field and assert `satisfies:
-defined(<field>)`, every row holding it and at least one row, or relate it with `{$observed:
-{event: …, field: …}}`. `defined()` needs a present mint: `{generated: true}` alone lets an
-`Optional` field stay absent, on an update as on a creation, so mint it `{generated: true,
-present: true}`. A value a `setup:` states, or one a branch fills from the input, keeps its claim.
+`{input: f, else: {generated: true}}` where the act sends no `f`, `{generated: true, present: true}`,
+and a view row's stored field every branch the scenario reaches mints, also through
+`{payload: <Event>.<field>}`. In an event's payload or an error's fields, drop the field, and the suite
+still checks its presence and type there, or relate it with `capture:` on the event. In a view row,
+which a read checks only as claimed, drop the field and assert `satisfies: defined(<field>)`, every row
+holding it and at least one row, or relate it with `{$observed: {event: …, field: …}}`. `defined()`
+needs a present mint: `{generated: true}` alone lets an `Optional` field stay absent, on an update as on
+a creation, so mint it `{generated: true, present: true}`. A value a `setup:` states, or one a branch
+fills from the input, keeps its claim.
 
 ### From `ess/30`: a minted value the scenario determines
 
