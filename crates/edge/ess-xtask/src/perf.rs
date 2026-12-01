@@ -48,9 +48,10 @@ pub enum Command {
     /// Measure an `ess` binary over the benchmark set, or compare two records.
     Synth(SynthArgs),
     /// Print `floors=<versions>` and `baseline=<version>`: the releases the CI lane measures
-    /// beside the commit under test. The baseline is the newest version tag merged into `HEAD`
-    /// that does not point at `HEAD`.
-    Releases,
+    /// beside the commit under test. The baseline is the newest version tag merged into `HEAD^1`,
+    /// the first parent of the commit under test; with `--published <file>`, the newest of those
+    /// the file lists, one tag a line, so a tag whose release was never published is passed over.
+    Releases(ReleasesArgs),
     /// Run one command, kill it at a time or memory cap, and print its usage as JSON.
     #[command(hide = true)]
     Child(ChildArgs),
@@ -107,6 +108,14 @@ pub struct SynthArgs {
     /// With `--compare`: fail when a suite's digest changed.
     #[arg(long, requires = "compare")]
     pub same_suites: bool,
+}
+
+/// `cargo xtask perf releases`.
+#[derive(Debug, ClapArgs)]
+pub struct ReleasesArgs {
+    /// A file of the tags whose release is published, one a line.
+    #[arg(long)]
+    pub published: Option<PathBuf>,
 }
 
 /// `cargo xtask perf child`.
@@ -347,7 +356,7 @@ pub fn run(built: &Path, command: &Command) -> Result<String> {
             }
             None => synth(root, args),
         },
-        Command::Releases => releases(root),
+        Command::Releases(args) => releases(root, args),
         Command::Child(args) => child(args),
     }
 }
@@ -1207,32 +1216,54 @@ fn version_of(tag: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(version)
 }
 
-/// The newest version tag of `merged` that is not one of `at_head`.
-pub fn baseline<'a>(merged: &'a [String], at_head: &[String]) -> Option<&'a str> {
+/// The newest version tag of `merged`.
+pub fn baseline(merged: &[String]) -> Option<&str> {
     merged
         .iter()
-        .filter(|tag| !at_head.contains(tag))
         .filter_map(|tag| version_of(tag).map(|version| (version, tag.as_str())))
         .max()
         .map(|(_, tag)| tag)
 }
 
-fn releases(root: &Path) -> Result<String> {
+fn releases(root: &Path, args: &ReleasesArgs) -> Result<String> {
     let manifest = read_manifest(root)?;
     let floors: BTreeSet<&str> = manifest
         .inputs
         .iter()
         .filter_map(|input| input.floor.as_deref())
         .collect();
-    let lines = |text: String| -> Vec<String> { text.lines().map(str::to_owned).collect() };
-    let merged = lines(git(root, &["tag", "--merged", "HEAD"])?);
-    let at_head = lines(git(root, &["tag", "--points-at", "HEAD"])?);
-    let base = baseline(&merged, &at_head)
-        .ok_or_else(|| anyhow!("no version tag is merged into HEAD besides its own"))?;
+    let published = match &args.published {
+        Some(path) => Some(
+            fs::read_to_string(path)
+                .with_context(|| format!("cannot read {}", path.display()))?
+                .lines()
+                .map(|line| line.trim().to_owned())
+                .filter(|line| !line.is_empty())
+                .collect::<BTreeSet<String>>(),
+        ),
+        None => None,
+    };
+    let base = last_release(root, published.as_ref())?;
     Ok(format!(
         "floors={}\nbaseline={base}\n",
         floors.into_iter().collect::<Vec<_>>().join(" ")
     ))
+}
+
+/// The release the commit under test was made on: the newest version tag merged into `HEAD^1`, its
+/// first parent. A tag at `HEAD` is the release being measured. A pull request's merge commit
+/// carries its head's tags through its second parent, and a hotfix is tagged before its pull
+/// request runs, while its release is not published yet. With `published`, only a tag it holds
+/// counts: a release whose run failed leaves its tag on `main` and no archive to measure against.
+fn last_release(root: &Path, published: Option<&BTreeSet<String>>) -> Result<String> {
+    let merged: Vec<String> = git(root, &["tag", "--merged", "HEAD^1"])?
+        .lines()
+        .filter(|tag| published.is_none_or(|published| published.contains(*tag)))
+        .map(str::to_owned)
+        .collect();
+    baseline(&merged)
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow!("no version tag is merged into HEAD^1, the first parent of HEAD"))
 }
 
 /// The resident memory of `pid` in KiB, on Linux.
@@ -1698,8 +1729,139 @@ inputs:
         assert!(pick_record(&text, Some("0.9.0")).is_err());
     }
 
+    /// Runs Git in `directory` with no user or system configuration and a fixed identity.
+    fn fixture_git(directory: &Path, args: &[&str]) {
+        let output = Process::new("git")
+            .args(args)
+            .current_dir(directory)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "ESS")
+            .env("GIT_AUTHOR_EMAIL", "ess@example.org")
+            .env("GIT_COMMITTER_NAME", "ESS")
+            .env("GIT_COMMITTER_EMAIL", "ess@example.org")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// The last release is the one the commit under test was made on, read from its first
+    /// parent. A pull request's merge commit is measured against the newest release of its base,
+    /// not against a tag its head carries: a hotfix is tagged before its pull request runs, and
+    /// that release is not published yet. A tagged commit is measured against the release before
+    /// it, and a later commit against the newest release below it.
     #[test]
-    fn the_baseline_is_the_newest_release_tag_besides_the_one_at_head() {
+    fn the_last_release_is_the_newest_tag_its_first_parent_holds() {
+        let scratch = crate::scratch::Scratch::new("ess-xtask-perf-last-release");
+        let root = scratch.path();
+        let commit = |message: &str| {
+            fixture_git(
+                root,
+                &["commit", "--quiet", "--allow-empty", "--message", message],
+            );
+        };
+        let merge = |branch: &str| {
+            fixture_git(
+                root,
+                &["merge", "--quiet", "--no-ff", "--message", branch, branch],
+            );
+        };
+        fixture_git(root, &["init", "--quiet", "--initial-branch=main"]);
+        commit("0.1.0");
+        fixture_git(root, &["tag", "0.1.0"]);
+
+        // A hotfix, tagged on its branch before its pull request opens.
+        fixture_git(root, &["checkout", "--quiet", "-b", "hotfix/0.1.1"]);
+        commit("0.1.1");
+        fixture_git(root, &["tag", "0.1.1"]);
+        assert_eq!(
+            last_release(root, None).unwrap(),
+            "0.1.0",
+            "the hotfix's tag"
+        );
+
+        // Its pull request's merge commit, after `main` moved on.
+        fixture_git(root, &["checkout", "--quiet", "main"]);
+        commit("main moves on");
+        merge("hotfix/0.1.1");
+        assert_eq!(
+            last_release(root, None).unwrap(),
+            "0.1.0",
+            "the merge commit of the hotfix's pull request"
+        );
+
+        // A release merged, then tagged at its merge commit.
+        fixture_git(root, &["checkout", "--quiet", "-b", "integration/0.2.0"]);
+        commit("0.2.0");
+        fixture_git(root, &["checkout", "--quiet", "main"]);
+        merge("integration/0.2.0");
+        assert_eq!(
+            last_release(root, None).unwrap(),
+            "0.1.1",
+            "the merge commit of a release's pull request"
+        );
+        fixture_git(root, &["tag", "0.2.0"]);
+        assert_eq!(
+            last_release(root, None).unwrap(),
+            "0.1.1",
+            "the tagged merge commit"
+        );
+        commit("after 0.2.0");
+        assert_eq!(
+            last_release(root, None).unwrap(),
+            "0.2.0",
+            "a later commit of main"
+        );
+    }
+
+    /// A tag on `main` whose release run failed has no archive: with the published tags named, the
+    /// last release is the newest of those, and a tag left out is passed over wherever it sits.
+    #[test]
+    fn the_last_release_passes_over_a_tag_that_was_never_published() {
+        let scratch = crate::scratch::Scratch::new("ess-xtask-perf-last-published");
+        let root = scratch.path();
+        let commit = |message: &str| {
+            fixture_git(
+                root,
+                &["commit", "--quiet", "--allow-empty", "--message", message],
+            );
+        };
+        fixture_git(root, &["init", "--quiet", "--initial-branch=main"]);
+        commit("0.1.0");
+        fixture_git(root, &["tag", "0.1.0"]);
+        commit("0.1.1");
+        fixture_git(root, &["tag", "0.1.1"]);
+        commit("a pull request's merge commit");
+        let published = |tags: &[&str]| -> BTreeSet<String> {
+            tags.iter().map(|tag| (*tag).to_owned()).collect()
+        };
+        assert_eq!(last_release(root, None).unwrap(), "0.1.1", "no list given");
+        assert_eq!(
+            last_release(root, Some(&published(&["0.1.0", "0.1.1"]))).unwrap(),
+            "0.1.1",
+            "every tag published"
+        );
+        assert_eq!(
+            last_release(root, Some(&published(&["0.1.0"]))).unwrap(),
+            "0.1.0",
+            "0.1.1 is tagged and has no release"
+        );
+        assert!(
+            last_release(root, Some(&published(&[]))).is_err(),
+            "no published tag is merged"
+        );
+    }
+
+    #[test]
+    fn the_baseline_is_the_newest_release_tag() {
         let tags = |names: &[&str]| {
             names
                 .iter()
@@ -1707,9 +1869,9 @@ inputs:
                 .collect::<Vec<_>>()
         };
         let merged = tags(&["0.9.0", "0.10.0", "0.10.1", "v2", "0.10.1-rc"]);
-        assert_eq!(baseline(&merged, &[]), Some("0.10.1"));
-        assert_eq!(baseline(&merged, &tags(&["0.10.1"])), Some("0.10.0"));
-        assert_eq!(baseline(&tags(&["0.9.0"]), &tags(&["0.9.0"])), None);
+        assert_eq!(baseline(&merged), Some("0.10.1"));
+        assert_eq!(baseline(&tags(&["v2", "0.10.1-rc"])), None);
+        assert_eq!(baseline(&[]), None);
     }
 
     #[test]

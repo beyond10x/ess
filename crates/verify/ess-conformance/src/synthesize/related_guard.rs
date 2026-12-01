@@ -3475,6 +3475,27 @@ thread_local! {
     /// and how many of them searched for the rows rather than answered from memory
     /// ([`strict_beside_refusals`]).
     static STRICT_REFUSED: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+    /// How many runs with their Optional references left out were driven on this thread
+    /// ([`drive_left_out`], [`left_out_runs`]).
+    static LEFT_OUT_DRIVEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// What `run` returns, and how many runs of a command reading several rows were driven on this
+/// thread while it ran with their Optional references left out ([`drive_left_out`]).
+pub(super) fn left_out_runs<R>(run: impl FnOnce() -> R) -> (R, u64) {
+    let before = LEFT_OUT_DRIVEN.with(std::cell::Cell::get);
+    let out = run();
+    (out, LEFT_OUT_DRIVEN.with(std::cell::Cell::get) - before)
+}
+
+/// The count of [`LEFT_OUT_DRIVEN`] on this thread.
+pub(super) fn taken_left_out_driven() -> u64 {
+    LEFT_OUT_DRIVEN.with(std::cell::Cell::get)
+}
+
+/// Adds `more` to the count of [`LEFT_OUT_DRIVEN`] on this thread.
+pub(super) fn add_left_out_driven(more: u64) {
+    LEFT_OUT_DRIVEN.with(|count| count.set(count.get() + more));
 }
 
 /// What `run` returns, how many strict searches of a run reading several rows found no row beside
@@ -3886,13 +3907,20 @@ fn tests_input_presence(
 /// ([`without_optional_references`]), which reads no row there and selects no `when_related`
 /// branch over it, as the branch's own scenario is sent where no arrangement with a row for every
 /// reference stands ([`optional_left_out`]). Refused where the branch reads every such reference,
-/// where the caller bound one, and where no row is read once they are left out.
+/// where the caller bound one or chose a value for one, and where no row is read once they are
+/// left out.
 ///
 /// A row beside whose guard compares it with the input (`delegate != input.poster`) holds for no
 /// input but some, so the strict search finds none, and the branch's own scenario is nested at
 /// most [`OWN_NESTING`] deep: a note arranged for a later run, posted on a board whose creator
 /// reads a row of its own beside another, was refused as reached by no input, though a note
 /// posted with no grant needs neither.
+///
+/// A chosen input is sent as it is ([`drive`]), so a run sent without a reference the caller chose
+/// a value for is not the caller's run. A row-set refusal's arrangement steers a creator with one
+/// chosen input after another, each naming such a reference: every one of them drove the run
+/// again without it after the strict search and the own scenario refused, and on a downstream
+/// specification those runs took about three quarters of the synthesis and found nothing.
 // One argument per thing an arranging run is told, as [`drive`] takes them.
 #[allow(clippy::too_many_arguments)]
 fn drive_left_out(
@@ -3912,6 +3940,13 @@ fn drive_left_out(
     if left.iter().any(|field| bound.contains_key(*field)) {
         return Err(unarranged());
     }
+    let chose_one = |chosen: &BTreeMap<String, Node>| {
+        left.iter()
+            .any(|field| chosen.get(*field).is_some_and(|value| *value != Node::Null))
+    };
+    if input.is_some_and(chose_one) {
+        return Err(unarranged());
+    }
     let reduced =
         without_optional_references(driver.command, driver.outcome).ok_or_else(unarranged)?;
     if rows(&reduced).is_empty() {
@@ -3927,6 +3962,7 @@ fn drive_left_out(
         outcome: kept(&reduced, driver.outcome)?,
         effect: driver.effect,
     };
+    LEFT_OUT_DRIVEN.with(|driven| driven.set(driven.get() + 1));
     drive(
         ir,
         &around,

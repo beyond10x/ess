@@ -27,6 +27,7 @@ const UNIT_SUITES: &[(&str, &str)] = &[
         "infra_acceptance::tests::a_scratch_below_",
     ),
     ("src/site_data.rs", "site_data::tests::"),
+    ("src/perf.rs", "perf::tests::the_last_release_"),
     ("src/support.rs", "support::tests::adversary_actual_help_"),
 ];
 
