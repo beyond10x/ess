@@ -72,7 +72,14 @@ jobs:
 
       - name: Name the floor releases and the last release
         id: releases
-        run: cargo xtask perf releases >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/perf"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.draft == false) | .tag_name' > "$RUNNER_TEMP/perf/published.txt"
+          cargo xtask perf releases --published "$RUNNER_TEMP/perf/published.txt" >> "$GITHUB_OUTPUT"
 
       - name: Download and check those releases
         env:

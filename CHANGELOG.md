@@ -6,7 +6,7 @@
 
 ### Added
 
-- A pull request that changes the workspace version runs the synthesis performance lane before it merges, whatever its head branch is named, and `Gate` needs its result. The lane ran on a release candidate only for a `queue/` head, so a release pull request merged green and the tag's release run failed it after the merge.
+- A pull request that changes the workspace version runs the synthesis performance lane before it merges, whatever its head branch is named, and `Gate` needs its result. The lane ran on a release candidate only for a `queue/` head, so a release pull request merged green and the tag's release run failed it after the merge. The lane measures against the newest published release merged into the base, so a tag whose release run failed (`0.99.26`) is passed over (`cargo xtask perf releases --published`).
 
 ### Changed
 

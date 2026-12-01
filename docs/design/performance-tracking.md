@@ -99,7 +99,9 @@ On one runner it builds the commit's `ess`, then names the releases with `cargo 
 releases`. The last release is the newest version tag merged into `HEAD^1`, the first parent of
 the commit under test: on a tag, the release before it; on a pull request's merge commit, the
 newest release of the base, never a tag the head carries (a hotfix is tagged before its pull
-request runs, and its release is not published yet). The floors are those of the gate inputs. It downloads each release's Linux archive, checks
+request runs, and its release is not published yet), among the tags whose release is published: the lane
+lists them with the API first (`--published`), because a release run that failed leaves its tag on `main` and no archive
+(0.99.26). The floors are those of the gate inputs. It downloads each release's Linux archive, checks
 it against `SHA256SUMS`, and measures:
 
 1. each floor on its gate inputs;

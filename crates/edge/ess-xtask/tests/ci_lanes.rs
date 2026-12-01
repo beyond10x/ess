@@ -8695,6 +8695,13 @@ fn the_synthesis_performance_lane_holds_release_candidates_and_nightly_runs_to_t
          and the commit, and compares, in that order"
     );
     assert!(
+        scripts[named].contains("/releases\"")
+            && scripts[named].contains("perf releases --published"),
+        "the last release is named among the tags whose release is published; a tag whose release \
+         run failed has no archive to download: {}",
+        scripts[named]
+    );
+    assert!(
         scripts[compare].contains("baseline.json")
             && scripts[compare].contains("head.json")
             && scripts[compare].contains("--floor"),
